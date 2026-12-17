@@ -70,27 +70,26 @@ export class Executor {
       case "attack": {
         const tile = intent.focusTile;
         if (
-          intent.paint &&
-          (intent.targetID !== player.id() ||
-            tile === undefined ||
-            player.type() !== PlayerType.Human ||
-            !this.mg.config().usesTroopFlow())
-        )
-          return new NoOpExecution();
-        if (
-          tile === undefined ||
           player.type() !== PlayerType.Human ||
           !this.mg.config().usesTroopFlow()
         ) {
-          return new AttackExecution(intent.troops, player, intent.targetID);
+          return intent.paint
+            ? new NoOpExecution()
+            : new AttackExecution(intent.troops, player, intent.targetID);
         }
+        if (tile === undefined && !intent.paint)
+          return new AttackExecution(intent.troops, player, intent.targetID);
         const map = this.mg.map();
         if (
+          (intent.paint && intent.targetID !== player.id()) ||
+          tile === undefined ||
           !map.isValidRef(tile) ||
           !map.isLand(tile) ||
           map.isImpassable(tile)
         ) {
-          return new NoOpExecution();
+          return intent.paint === "start"
+            ? AttackExecution.rejectedStrokeStart(player)
+            : new NoOpExecution();
         }
         return new AttackExecution(
           intent.troops,

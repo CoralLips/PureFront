@@ -86,6 +86,14 @@ export class AttackExecution implements Execution {
       : new FlatBinaryHeap();
   }
 
+  // Keep a rejected start in input order, including across a save taken
+  // before init. It has no target tile and must never dispatch troops.
+  static rejectedStrokeStart(owner: Player) {
+    const order = new AttackExecution(0, owner, owner.id());
+    order.paint = "start";
+    return order;
+  }
+
   public targetID(): PlayerID | null {
     return this._targetID;
   }
@@ -117,7 +125,11 @@ export class AttackExecution implements Execution {
     // An earlier attack can take the clicked tile on this very tick.
     // Drop stale orders before spending troops or merging an existing front.
     const focus = focusedQueue(this.toConquer);
-    if (focus && this.map.ownerID(focus.focusTile) !== this.targetSmallID) {
+    if (
+      (!focus && this.paint === "start") ||
+      (focus && this.map.ownerID(focus.focusTile) !== this.targetSmallID)
+    ) {
+      if (this.paint === "start") mg.troopFlow?.interruptStroke(this._owner);
       this.active = false;
       return;
     }

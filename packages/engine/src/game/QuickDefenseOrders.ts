@@ -62,6 +62,10 @@ export class QuickDefenseOrders {
     return { rallied, replaced };
   }
 
+  interruptStroke(player: Player) {
+    this.guards.get(player)?.interruptStroke();
+  }
+
   paint(
     player: Player,
     tile: TileRef,
@@ -74,8 +78,10 @@ export class QuickDefenseOrders {
       !(player.troops() > 0) ||
       !(troops > 0) ||
       this.map.ownerID(tile) !== player.smallID()
-    )
+    ) {
+      if (phase === "start") this.interruptStroke(player);
       return;
+    }
     this.field.sync(player);
     let field = this.guards.get(player);
     if (!field) this.guards.set(player, (field = new GuardField(this.map)));

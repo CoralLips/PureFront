@@ -25,6 +25,7 @@ const strokeState = z.object({
   // A capture after this tick's redistribution must wake the next tick.
   // Older snapshots and unmodified strokes have no pending work.
   eroded: z.literal(true).optional(),
+  closed: z.literal(true).optional(),
   tiles: zTiles(),
   weights: z.custom<Float64Array>((a) => a instanceof Float64Array),
 });
@@ -89,6 +90,12 @@ export class GuardField {
     });
   }
 
+  // A rejected start ends the previous gesture, not its defense. If the
+  // latest ink is overrun before the next sample, older lines stay closed too.
+  interruptStroke() {
+    for (const s of this.strokes) s.closed = true;
+  }
+
   paint(
     p: Player,
     tile: TileRef,
@@ -103,7 +110,12 @@ export class GuardField {
     const pulse = phase === "pulse";
     const sameShore = (s: Stroke) => !labels || labels[s.tile] === labels[tile];
     const start =
-      phase === "start" || pulse || !old || old.pulse || !sameShore(old);
+      phase === "start" ||
+      pulse ||
+      !old ||
+      old.closed === true ||
+      old.pulse ||
+      !sameShore(old);
     let stroke: Stroke;
     if (start) {
       const radius = Math.max(
@@ -125,6 +137,7 @@ export class GuardField {
         );
       if (previous) {
         this.strokes.splice(this.strokes.indexOf(previous), 1);
+        delete previous.closed;
         previous.age = 0;
         previous.samples = Math.min(GUARD_FULL_SAMPLES, previous.samples + 1);
         previous.share = share;
@@ -295,8 +308,9 @@ export class GuardField {
   }
 
   snapshot(): State {
-    return this.strokes.map(({ ink, ...s }) => ({
+    return this.strokes.map(({ ink, closed, ...s }) => ({
       ...s,
+      ...(closed && { closed }),
       tiles: Uint32Array.from(ink.keys()),
       weights: Float64Array.from(ink.values()),
     }));

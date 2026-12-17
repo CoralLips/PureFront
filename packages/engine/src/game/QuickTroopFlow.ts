@@ -51,6 +51,10 @@ export class QuickTroopFlow {
     this.occupation = new QuickOccupation(game, this.land, this.tracker);
   }
 
+  interruptStroke(player: Player) {
+    this.defense.interruptStroke(player);
+  }
+
   paint(
     player: Player,
     tile: TileRef,
