@@ -2,7 +2,7 @@ import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import type { Game, Player } from "./Game";
 import type { GuardField } from "./GuardField";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
-import type { Front } from "./QuickTroopFlow";
+import type { Front } from "./QuickTroopFlowSchema";
 
 // A field is only an allocation of the existing home army. Attacks have
 // already been paid for by Player.removeTroops and are kept separate.
