@@ -3,6 +3,7 @@ import { PlayerType } from "@openfront/engine-api/game/GameTypes";
 import { zTile } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
 import type { Game, Player } from "./Game";
+import type { GuardField } from "./GuardField";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
 import type { QuickMassField } from "./QuickMassField";
 
@@ -116,6 +117,12 @@ export class QuickRallies {
     this.advance(player, rally);
   }
 
+  hasOrder(player: Player) {
+    for (const owner of this.rallies.values())
+      if (owner === player) return true;
+    return false;
+  }
+
   prepare(p: Player) {
     // When two isolated armies meet, only the last order on this land
     // is active. An idle reunited army also takes time to spread out.
@@ -167,11 +174,12 @@ export class QuickRallies {
     }
   }
 
-  advanceAll() {
-    for (const [rally, player] of this.rallies) this.advance(player, rally);
+  advanceAll(guards: ReadonlyMap<Player, GuardField>) {
+    for (const [rally, player] of this.rallies)
+      this.advance(player, rally, guards.get(player));
   }
 
-  private advance(player: Player, rally: Rally) {
+  private advance(player: Player, rally: Rally, guard?: GuardField) {
     if (!player.isAlive()) {
       this.rallies.delete(rally);
       this.field.stationed.delete(player);
@@ -206,7 +214,7 @@ export class QuickRallies {
         : rally.strength;
     rally.age++;
     if (rally.age > HOLD_TICKS) {
-      this.relax(player, rally);
+      this.relax(player, rally, guard);
       return;
     }
     const strength = Math.max(target, rally.strength - FOCUS_RETURN_PER_TICK);
@@ -295,7 +303,7 @@ export class QuickRallies {
 
   // Fade deviations from the mean without moving any troops across a cut.
   // New recruits are already uniform and need not be materialized again.
-  private relax(player: Player, rally: Rally) {
+  private relax(player: Player, rally: Rally, guard?: GuardField) {
     const remaining = HOLD_TICKS + RELEASE_TICKS - rally.age;
     const blend = 1 - remainingWave(remaining) / remainingWave(remaining + 1);
     const { mass } = this.field;
@@ -317,7 +325,7 @@ export class QuickRallies {
     } else {
       // A cut can leave part of a wave without a rally centre. Relax that
       // part too, once, while allowing independent orders on other shores.
-      const other = new Set<number>();
+      const other = guard?.regions(labels) ?? new Set<number>();
       let first: Rally | undefined;
       for (const [r, owner] of this.rallies) {
         if (owner !== player) continue;

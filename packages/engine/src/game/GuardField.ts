@@ -65,6 +65,14 @@ export class GuardField {
     return this.strokes.length === 0;
   }
 
+  // An overrun endpoint need not be on the same shore as the remaining ink.
+  regions(labels: Readonly<Uint32Array>) {
+    const regions = new Set<number>();
+    for (const s of this.strokes)
+      for (const t of s.ink.keys()) regions.add(labels[t]);
+    return regions;
+  }
+
   // Reuse the same land traversal as rallies. The compact, smooth kernel
   // reaches zero at the edge, with no border or cursor drawn over the map.
   private stamp(s: Stroke, at: TileRef, owner: number, visit: Visit) {
@@ -88,18 +96,21 @@ export class GuardField {
     focus: number,
     phase: GuardPaint | "pulse",
     visit: Visit,
+    labels?: Readonly<Uint32Array>,
   ) {
     const map = this.map;
     const old = this.strokes[this.strokes.length - 1];
     const pulse = phase === "pulse";
-    const start = phase === "start" || pulse || !old || old.pulse;
+    const sameShore = (s: Stroke) => !labels || labels[s.tile] === labels[tile];
+    const start =
+      phase === "start" || pulse || !old || old.pulse || !sameShore(old);
     let stroke: Stroke;
     if (start) {
       const radius = Math.max(
         3,
         Math.sqrt(p.numTilesOwned()) * (0.32 - 0.18 * focus),
       );
-      this.strokes = this.strokes.filter((s) => !s.pulse);
+      this.strokes = this.strokes.filter((s) => !s.pulse || !sameShore(s));
       // Renew an unchanged point, never an entire old path just because
       // the new press happens to begin at its endpoint.
       const previous =
@@ -200,7 +211,12 @@ export class GuardField {
     return best;
   }
 
-  distribute(p: Player, mass: Float64Array, links: QuickLandLinks) {
+  distribute(
+    p: Player,
+    mass: Float64Array,
+    links: QuickLandLinks,
+    rallied?: ReadonlySet<number>,
+  ) {
     const labels = links.islandLabels(p);
     const tiles = p.tiles();
     if (!tiles.size) return;
@@ -269,6 +285,7 @@ export class GuardField {
       return;
     }
     tiles.forEach((t) => {
+      if (rallied?.has(labels[t])) return;
       const g = region(t);
       mass[t] =
         g.total *

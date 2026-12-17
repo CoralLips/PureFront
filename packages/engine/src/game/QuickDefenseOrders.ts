@@ -14,9 +14,8 @@ import { HOLD_TICKS, QuickRallies, type Rally } from "./QuickRallies";
 
 type GuardState = ReturnType<GuardField["snapshot"]>;
 
-// Each player starts in rally mode. The first valid paint replaces their
-// rallies on all islands. Subsequent clicks are pulses until the guard field
-// expires. Never advance the two representations concurrently for that player.
+// Paint replaces rallies on its connected land only. The two orders may
+// coexist on different shores but must never redistribute the same reserve.
 export class QuickDefenseOrders {
   private readonly waves: QuickRallies;
   private readonly guards = new Map<Player, GuardField>();
@@ -40,6 +39,29 @@ export class QuickDefenseOrders {
     return this.guards.get(player);
   }
 
+  // Component labels can change after a capture. Recheck live ink when a
+  // bridge reconnects a rally to a painted shore, giving paint priority.
+  private reconcile(player: Player, field: GuardField) {
+    let rallied: Set<number> | undefined;
+    let guarded: Set<number> | undefined;
+    let replaced = false;
+    for (const [rally, owner] of this.waves.rallies) {
+      if (owner !== player) continue;
+      const labels = this.land.links.islandLabels(player);
+      if (labels) {
+        guarded ??= field.regions(labels);
+        const label = labels[rally.tile];
+        if (!guarded.has(label)) {
+          (rallied ??= new Set()).add(label);
+          continue;
+        }
+      }
+      this.waves.rallies.delete(rally);
+      replaced = true;
+    }
+    return { rallied, replaced };
+  }
+
   paint(
     player: Player,
     tile: TileRef,
@@ -56,11 +78,7 @@ export class QuickDefenseOrders {
       return;
     this.field.sync(player);
     let field = this.guards.get(player);
-    if (!field) {
-      this.guards.set(player, (field = new GuardField(this.map)));
-      for (const [rally, owner] of this.waves.rallies)
-        if (owner === player) this.waves.rallies.delete(rally);
-    }
+    if (!field) this.guards.set(player, (field = new GuardField(this.map)));
     field.paint(
       player,
       tile,
@@ -75,15 +93,21 @@ export class QuickDefenseOrders {
         );
         for (let i = 0; i < count; i++) visit(this.land.order[i]);
       },
+      this.land.links.islandLabels(player),
     );
-    field.distribute(player, this.field.mass, this.land.links);
+    const { rallied } = this.reconcile(player, field);
+    field.distribute(player, this.field.mass, this.land.links, rallied);
     this.changed();
   }
 
   rally(player: Player, tile: TileRef, troops: number, strength: number) {
-    if (this.guards.has(player)) {
-      this.paint(player, tile, troops, strength, "pulse");
-      return;
+    const field = this.guards.get(player);
+    if (field) {
+      const labels = this.land.links.islandLabels(player);
+      if (!labels || field.regions(labels).has(labels[tile])) {
+        this.paint(player, tile, troops, strength, "pulse");
+        return;
+      }
     }
     this.waves.rally(player, tile, troops, strength);
   }
@@ -98,27 +122,40 @@ export class QuickDefenseOrders {
       }
       const field = this.guards.get(p);
       if (field) {
-        if (field.tick() || p.troops() !== this.field.stationed.get(p)) {
-          this.field.sync(p);
-          field.distribute(p, this.field.mass, this.land.links);
+        const dirty = field.tick();
+        // Losing a whole guarded island also leaves one connected mainland.
+        // Without surviving ink it is no longer a guard/rally conflict.
+        if (field.empty && !this.land.links.hasIslands(p)) {
+          this.guards.delete(p);
           this.changed();
-        }
-        if (!field.empty) continue;
-        this.guards.delete(p);
-        if (!this.land.links.hasIslands(p)) {
-          p.tiles().forEach((t) => {
-            this.field.mass[t] = 0;
-          });
-          this.field.stationed.delete(p);
+          if (this.waves.hasOrder(p)) {
+            this.waves.prepare(p);
+          } else {
+            p.tiles().forEach((t) => {
+              this.field.mass[t] = 0;
+            });
+            this.field.stationed.delete(p);
+          }
           continue;
         }
+        const { rallied, replaced } = this.reconcile(p, field);
+        if (dirty || replaced || p.troops() !== this.field.stationed.get(p)) {
+          this.field.sync(p);
+          field.distribute(p, this.field.mass, this.land.links, rallied);
+          this.changed();
+        }
+        if (!field.empty) {
+          if (rallied) this.waves.prepare(p);
+          continue;
+        }
+        this.guards.delete(p);
       }
       this.waves.prepare(p);
     }
   }
 
   advance() {
-    this.waves.advanceAll();
+    this.waves.advanceAll(this.guards);
   }
 
   loseGuard(tile: TileRef, oldID: number) {
