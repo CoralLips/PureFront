@@ -77,6 +77,8 @@ import {
   DoGroundAttackEvent,
   DoRequestAllianceEvent,
   DoTargetPlayerEvent,
+  DragEvent,
+  InputHandler,
   MouseMoveEvent,
   MouseUpEvent,
 } from "../../src/client/InputHandler";
@@ -93,9 +95,10 @@ import {
 const TILE = 77 as TileRef;
 const CLICK = { x: 10, y: 20 };
 
-// Runner around fully mocked collaborators; started so clicks are handled.
+// Use the actual input handler and a 1:1 coordinate transform for DOM gestures.
 function makeRunner(overrides: {
   quickPlay?: boolean;
+  canvas?: HTMLCanvasElement;
   isLocal?: boolean;
   replay?: boolean;
   inSpawnPhase?: boolean;
@@ -122,7 +125,7 @@ function makeRunner(overrides: {
     inSpawnPhase: () => overrides.inSpawnPhase ?? false,
     myPlayer: (): typeof myPlayer | null => null,
     isValidCoord: () => true,
-    ref: () => TILE,
+    ref: (x: number) => (overrides.canvas ? (x as TileRef) : TILE),
     isLand: () => true,
     isImpassable: () => false,
     ownerID: () => 0,
@@ -138,7 +141,13 @@ function makeRunner(overrides: {
     destroy: vi.fn(),
     setQuickPaused: vi.fn(),
   };
-  const uiState = { attackRatio: 0.5, focusStrength: 15, ghostStructure: null };
+  const uiState = {
+    attackRatio: 0.5,
+    focusStrength: 15,
+    ghostStructure: null,
+    rocketDirectionUp: true,
+    upgradeMultiplier: 1,
+  };
   const runner = new ClientGameRunner(
     { gameID: "game1234" } as LobbyConfig,
     "c0000001",
@@ -148,10 +157,14 @@ function makeRunner(overrides: {
       tick: vi.fn(),
       uiState,
       transformHandler: {
-        screenToWorldCoordinates: vi.fn(() => ({ x: 1, y: 2 })),
+        screenToWorldCoordinates: vi.fn((x: number, y: number) =>
+          overrides.canvas ? { x, y } : { x: 1, y: 2 },
+        ),
       },
     } as never,
-    input as never,
+    overrides.canvas
+      ? new InputHandler(gameView as never, uiState, overrides.canvas, eventBus)
+      : (input as never),
     {
       updateCallback: vi.fn(),
       rejoinGame: vi.fn(),
@@ -228,6 +241,76 @@ describe("left click", () => {
 });
 
 describe("quick play", () => {
+  it("keeps a quick tap, a map drag and a guard stroke distinct from pointer to order", async () => {
+    vi.useFakeTimers();
+    const canvas = document.createElement("canvas");
+    const { runner, eventBus, gameView, myPlayer, uiState } = makeRunner({
+      quickPlay: true,
+      canvas,
+      hasOwner: true,
+      actions: { canAttack: true },
+    });
+    const orders: SendAttackIntentEvent[] = [];
+    const drag = vi.fn();
+    eventBus.on(SendAttackIntentEvent, (order) => orders.push(order));
+    eventBus.on(DragEvent, drag);
+    function pointer(
+      type: "pointerdown" | "pointermove" | "pointerup",
+      x: number,
+    ) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        button: 0,
+        pointerType: "mouse",
+        pointerId: 1,
+        x,
+        clientX: x,
+        y: 20,
+        clientY: 20,
+      });
+      (type === "pointerdown" ? canvas : window).dispatchEvent(event);
+    }
+    try {
+      uiState.focusStrength = 0;
+      pointer("pointerdown", 120);
+      pointer("pointerup", 120);
+      uiState.focusStrength = 100;
+      pointer("pointerdown", 160);
+      pointer("pointerup", 160);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(orders).toEqual([
+        new SendAttackIntentEvent("enemy1", 50, 120 as TileRef, 0),
+        new SendAttackIntentEvent("enemy1", 50, 160 as TileRef, 100),
+      ]);
+      gameView.myPlayer = () => myPlayer;
+      gameView.owner = () => myPlayer;
+      gameView.ownerID = () => myPlayer.smallID();
+      pointer("pointerdown", 20);
+      vi.advanceTimersByTime(399);
+      pointer("pointermove", 30);
+      vi.advanceTimersByTime(101);
+      pointer("pointerup", 30);
+      expect(drag).toHaveBeenCalledOnce();
+      expect(orders).toHaveLength(2);
+
+      pointer("pointerdown", 40);
+      vi.advanceTimersByTime(400);
+      pointer("pointermove", 62);
+      vi.advanceTimersByTime(100);
+      pointer("pointerup", 73);
+      vi.advanceTimersByTime(500);
+      expect(drag).toHaveBeenCalledOnce();
+      expect(orders.slice(2)).toEqual([
+        new SendAttackIntentEvent("me", 50, 40 as TileRef, 100, "start"),
+        new SendAttackIntentEvent("me", 50, 62 as TileRef, 100, "move"),
+        new SendAttackIntentEvent("me", 50, 73 as TileRef, 100, "move"),
+      ]);
+    } finally {
+      runner.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("arms the brush only for a live local player on owned passable land", () => {
     const { runner, eventBus, gameView, myPlayer, input, uiState } = makeRunner(
       {
