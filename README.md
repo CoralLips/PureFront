@@ -8,29 +8,8 @@
 
 [OpenFront.io](https://openfront.io/) is an online real-time strategy game focused on territorial control and alliance building. Players compete to expand their territory, build structures, and form strategic alliances in various maps based on real-world geography.
 
-This is a fork/rewrite of WarFront.io. Credit to https://github.com/WarFrontIO.
-
 ![CI](https://github.com/openfrontio/OpenFrontIO/actions/workflows/ci.yml/badge.svg)
 [![Crowdin](https://badges.crowdin.net/openfront-mls/localized.svg)](https://crowdin.com/project/openfront-mls)
-[![CLA assistant](https://cla-assistant.io/readme/badge/openfrontio/OpenFrontIO)](https://cla-assistant.io/openfrontio/OpenFrontIO)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Assets: CC BY-SA 4.0](https://img.shields.io/badge/Assets-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
-
-## License
-
-OpenFront source code is licensed under the **GNU Affero General Public License v3.0**
-
-Current copyright notices appear in:
-
-- Footer: "© OpenFront and Contributors"
-- Loading screen: "© OpenFront and Contributors"
-
-Modified versions must preserve these notices in reasonably visible locations.
-
-See the [LICENSE](LICENSE) for complete requirements.
-
-For asset licensing, see [LICENSE-ASSETS](LICENSE-ASSETS).  
-For license history, see [LICENSING.md](LICENSING.md).
 
 ## 🌟 Features
 
@@ -86,6 +65,17 @@ This will:
 - Start the webpack dev server for the client
 - Launch the game server with development settings
 - Open the game in your default browser (to disable this behavior, set `SKIP_BROWSER_OPEN=true` in your environment)
+
+### LAN multiplayer
+
+On Windows, double-click `start-lan.cmd` (checks Node/npm and installs missing
+dependencies on first launch), or run `npm run lan` on the host computer.
+Friends on the same local network
+open the address shown in the console or on the home page, choose nicknames,
+and join a room. The host must keep the server running. LAN mode uses local
+guest identities and does not need the official account or matchmaking API.
+Normal `npm run dev` and production modes keep their existing behavior.
+See [the LAN guide](docs/LAN.md) for setup and verification.
 
 ### Client Only
 

@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Du kannst Verräter verraten, ohne selbst Verräter zu werden."
   },
   "cosmetics": {
-    "adfree": "Lebenslang Werbefrei!",
     "ai_label": "Mithilfe von AI erstellt",
     "artist_label": "Künstler:",
     "color_label": "Farben:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Einheit freiwillig gelöscht",
     "wants_to_renew_alliance": "{name} möchte eure Allianz erneuern"
   },
-  "featured_stream": {
-    "expand": "Ausklappen",
-    "hide_today": "Für heute ausblenden",
-    "live": "LIVE",
-    "minimize": "Minimieren",
-    "open_on_twitch": "Öffne {channel} auf Twitch"
-  },
   "free_play": {
     "account": "Dein Konto, Statistiken, Freunde und Kosmetik",
-    "ad_free_steam": "Keine Werbung in der Steam‑App. Niemals",
     "after_grant_heading": "Nachdem es endet, bekommst du trotzdem weiterhin",
     "custom_lobbies": "Private benutzerdefinierte Lobbys mit Freunden",
     "free_heading": "Kostenloses Spielen beinhaltet",
@@ -1005,8 +996,6 @@
     "water_nukes": "Wasser Bomben"
   },
   "game_starting_modal": {
-    "code_license": "Code lizenziert unter AGPL-3.0 (ohne Gewährleistung)",
-    "credits": "Credits",
     "title": "Das Spiel startet..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Account",
     "clans": "Clans",
-    "copyright": "©️ OpenFront™ und Mitwirkende",
     "create": "Lobby erstellen",
     "discord_avatar_alt": "Discord Profilbild",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "Kategorie"
-  },
-  "marketing_consent": {
-    "body": "Erhalte Neuigkeiten und Updates per E‑Mail. Du kannst das jederzeit in deinem Konto wieder ändern.",
-    "dismiss": "Schließen",
-    "error": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
-    "no": "Nein danke",
-    "title": "Mit OpenFront weitermachen?",
-    "yes": "Ja bitte"
   },
   "matchmaking_modal": {
     "clan_queue_size": "Von [{clan}] in der Warteschlange: {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "Demnächst",
     "waiting_for_players": "Warte auf Spieler"
   },
-  "purchase_nudge": {
-    "body": "Es scheint, als würde dir OpenFront Spaß machen! Bitte überlege, uns zu helfen, indem du einen Einkauf tätigst — jeder Einkauf entfernt alle Werbung für dich, für immer.",
-    "close": "Schließen",
-    "title": "Gefällt dir OpenFront?",
-    "visit_store": "Zum Shop"
-  },
   "radial_menu": {
     "delete_unit_description": "Klicken, um die nächstgelegene Einheit zu löschen",
     "delete_unit_title": "Einheit löschen",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Steam Avatar",
     "default_name": "Steam-Spieler"
   },
-  "steam_wishlist": {
-    "buy_cta": "Auf Steam kaufen",
-    "buy_on_steam": "OpenFront auf Steam kaufen"
-  },
   "store": {
     "already_owned": "Du besitzt diesen Gegenstand bereits. Es wurde nichts berechnet.",
     "already_subscribed": "Bereits abonniert.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Dein Name wird in echten Mehrspieler‑Spielen einem Bot‑Stamm zugewiesen. Er ist sofort live.",
     "tribes_purchase_heading": "Stammnamen kaufen",
     "your_tribes_heading": "Deine Stammnamen"
-  },
-  "streaming_now": {
-    "live_count": "{count} Streaming",
-    "title": "Jetzt Streamen",
-    "viewers": "{count} zuschauen",
-    "watch": "{name} ansehen"
   },
   "subscription_modal": {
     "browse": "Abonnements ansehen",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Du bist gestorben",
-    "discord_description": "Verbinde dich mit Spielern, entdecke neue Features und gewinne Preise!",
     "exit": "Spiel verlassen",
-    "join_discord": "Tritt unserer Discord-Community bei!",
-    "join_server": "Server beitreten",
     "keep": "Weiterspielen",
     "match_cancelled": "Spiel abgebrochen — nicht alle Spieler gespawnt",
     "nation_won": "Nation {nation} hat gewonnen!",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} hat gewonnen!",
     "requeue": "Spiel nochmal",
     "spectate": "Zuschauen",
-    "support_openfront": "Unterstütze OpenFront!",
-    "territory_pattern": "Kaufe ein Gebietsmuster, um werbefrei zu spielen!",
     "you_won": "Du hast gewonnen!",
     "your_team": "Dein Team hat gewonnen!",
     "youtube_tutorial": "Brauchst du Hilfe?"

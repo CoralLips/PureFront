@@ -27,7 +27,10 @@ import {
   mapFilesTransfer,
 } from "@openfront/shared/GameMapLoader";
 import { generateID } from "@openfront/shared/SharedUtil";
-import { terrainMapFileLoader } from "./TerrainMapFileLoader";
+import {
+  loadQuickMapFiles,
+  terrainMapFileLoader,
+} from "./TerrainMapFileLoader";
 
 // Inlined as a same-origin Blob (Vite's `?worker&inline`), sidestepping the
 // cross-origin `new Worker(url)` restriction that would otherwise apply when
@@ -95,6 +98,7 @@ export class WorkerClient {
     private clientID: ClientID | undefined,
     /** Resume from this game snapshot instead of starting a new game. */
     private snapshotToRestore?: Uint8Array,
+    private quickPlay = false,
   ) {
     this.messageHandlers = new Map();
   }
@@ -138,7 +142,9 @@ export class WorkerClient {
     const created = createGameWorker();
     let map: MapFiles;
     try {
-      map = await loadMapFiles(terrainMapFileLoader, gameMap, gameMapSize);
+      map = this.quickPlay
+        ? await loadQuickMapFiles(gameMap, gameMapSize)
+        : await loadMapFiles(terrainMapFileLoader, gameMap, gameMapSize);
     } catch (err) {
       // Nothing will use the worker; don't leave it running.
       created.then(
@@ -172,6 +178,7 @@ export class WorkerClient {
         clientID: this.clientID,
         map,
         snapshot: this.snapshotToRestore,
+        ...(this.quickPlay && { quickPlay: true }),
       };
       worker.postMessage(init, mapFilesTransfer(map));
 
@@ -191,7 +198,7 @@ export class WorkerClient {
     this.gameUpdateCallback = gameUpdate;
   }
 
-  sendTurn(turn: Turn) {
+  sendTurn(turn: Turn, quickFocusStrength?: number) {
     if (!this.isInitialized) {
       throw new Error("Worker not initialized");
     }
@@ -199,6 +206,8 @@ export class WorkerClient {
     this.worker!.postMessage({
       type: "turn",
       turn,
+      ...(this.quickPlay &&
+        quickFocusStrength !== undefined && { quickFocusStrength }),
     });
   }
 

@@ -527,7 +527,6 @@
     "traitor_neighbor_info": "Zrádce můžete zradit, aniž byste sami dostali status zrádce."
   },
   "cosmetics": {
-    "adfree": "bez reklam navždy!",
     "artist_label": "Umělec:",
     "color_label": "Barva:",
     "common": "Běžný",
@@ -775,13 +774,6 @@
     "unit_voluntarily_deleted": "Jednotka dobrovolně odstraněna",
     "wants_to_renew_alliance": "{name} s vámi chce obnovit spojenectví"
   },
-  "featured_stream": {
-    "expand": "Rozbalit",
-    "hide_today": "Dnes skrýt",
-    "live": "ŽIVĚ",
-    "minimize": "Minimalizovat",
-    "open_on_twitch": "Otevřít {channel} na Twitchi"
-  },
   "friends": {
     "accept": "Přijmout",
     "add_friend": "Přidat přítele",
@@ -872,8 +864,6 @@
     "water_nukes": "Vodní atomovky"
   },
   "game_starting_modal": {
-    "code_license": "Kód je licencován pod AGPL-3.0 (bez záruky)",
-    "credits": "Poděkování",
     "title": "Hra začíná..."
   },
   "game_timer": {
@@ -1263,7 +1253,6 @@
   "main": {
     "account": "Účet",
     "clans": "Klany",
-    "copyright": "© OpenFront™ a přispěvatelé",
     "create": "Vytvořit lobby",
     "discord_avatar_alt": "Profilový obrázek na Discordu",
     "github": "GitHub",
@@ -1452,14 +1441,6 @@
   },
   "map_layers": {
     "label": "Popisek"
-  },
-  "marketing_consent": {
-    "body": "Novinky a aktualizace e-mailem. Tuto volbu můžete kdykoli změnit ve svém účtu.",
-    "dismiss": "Zavřít",
-    "error": "Nastavení se nepodařilo uložit. Zkuste to znovu.",
-    "no": "Ne, děkuji",
-    "title": "Chcete dostávat novinky z OpenFrontu?",
-    "yes": "Ano, prosím"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "Členství v klanu nelze ověřit. Zkuste prosím znovu vyhledat hru.",
@@ -1762,12 +1743,6 @@
     "upcoming": "Nadcházející",
     "waiting_for_players": "Čeká se na hráče"
   },
-  "purchase_nudge": {
-    "body": "Vypadá to, že vás OpenFront baví! Zvažte prosím, zda nás nepodpořit nákupem — jakýkoli nákup vám zajistí hraní bez reklam navždy.",
-    "close": "Zavřít",
-    "title": "Baví vás OpenFront?",
-    "visit_store": "Navštívit obchod"
-  },
   "radial_menu": {
     "delete_unit_description": "Kliknutím odstraníte nejbližší jednotku",
     "delete_unit_title": "Smazat jednotku",
@@ -1858,12 +1833,6 @@
   "steam_user_header": {
     "avatar_alt": "Profilový obrázek na Steamu",
     "default_name": "Hráč na Steamu"
-  },
-  "steam_wishlist": {
-    "cta": "Přidat do seznamu přání",
-    "on_steam": "OpenFront na Steamu",
-    "release": "Dostupné ve 3. čtvrtletí 2026",
-    "title": "Přidejte si OpenFront do seznamu přání na Steamu!"
   },
   "store": {
     "already_owned": "Tuto položku již vlastníte. Nic vám nebylo účtováno.",
@@ -1977,12 +1946,6 @@
     "tribes_purchase_description": "Vaše jméno bude přiřazeno kmenu ovládanému botem ve skutečných multiplayerových hrách. Ve hrách se začne zobrazovat okamžitě.",
     "tribes_purchase_heading": "Koupit jméno kmene",
     "your_tribes_heading": "Vaše jména kmenů"
-  },
-  "streaming_now": {
-    "live_count": "Živě vysílá: {count}",
-    "title": "Živé přenosy",
-    "viewers": "Sledujících: {count}",
-    "watch": "Sledovat {name}"
   },
   "subscription_modal": {
     "browse": "Procházet předplatná",
@@ -2323,10 +2286,7 @@
   },
   "win_modal": {
     "died": "Byli jste poraženi",
-    "discord_description": "Spojte se s hráči, objevte nové funkce a vyhrajte ceny!",
     "exit": "Ukončit hru",
-    "join_discord": "Připojte se k naší Discord komunitě!",
-    "join_server": "Připojit se k serveru",
     "keep": "Pokračovat ve hře",
     "match_cancelled": "Zápas zrušen — ne všichni hráči se objevili ve hře",
     "nation_won": "Národ {nation} vyhrál!",
@@ -2335,8 +2295,6 @@
     "other_won": "{player} vítězí!",
     "requeue": "Hrát znovu",
     "spectate": "Sledovat",
-    "support_openfront": "Podpořte OpenFront!",
-    "territory_pattern": "Kupte si vzor území a hrajte bez reklam!",
     "you_won": "Vítězství!",
     "your_team": "Váš tým vyhrál!",
     "youtube_tutorial": "Potřebujete pomoc?"

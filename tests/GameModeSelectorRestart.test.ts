@@ -226,8 +226,11 @@ describe("GameModeSelector lobby feed while the desktop session is gated", () =>
     document.body.appendChild(selector);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     document.body.innerHTML = "";
+    // Disconnection does not cancel an already queued Lit update. Keep its
+    // injected configuration alive until that update has settled.
+    await selector.updateComplete;
     window.BOOTSTRAP_CONFIG = undefined;
     ClientEnv.reset();
   });

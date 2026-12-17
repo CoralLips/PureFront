@@ -166,6 +166,9 @@ export class MapRenderer {
 
   // ---- Data upload ----
 
+  updateQuickTroopDensity(density: Uint8Array): void {
+    this.renderer?.updateQuickTroopDensity(density);
+  }
   uploadLiveDelta(
     tileState: Uint16Array,
     changedTiles: readonly number[],

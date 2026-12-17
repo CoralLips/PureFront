@@ -3,6 +3,7 @@ import type winston from "winston";
 import { z } from "zod";
 import { registeredSite } from "./ClusterCheckin";
 import type { GameManager } from "./GameManager";
+import { isLanMode } from "./LanMode";
 import type { MapPlaylist } from "./MapPlaylist";
 import { startPolling } from "./PollingLoop";
 import { ServerEnv } from "./ServerEnv";
@@ -301,6 +302,7 @@ function createClanWarsGame(
  * mode — over a single shared gate, so a drain is announced once.
  */
 export function startRankedCheckinLoops(deps: RankedCheckinDeps): void {
+  if (isLanMode()) return;
   const gate = new RankedCheckinGate(deps.isActive, deps.log);
   for (const mode of ["1v1", "2v2", "ffa", "clanwars"] as const) {
     startPolling(

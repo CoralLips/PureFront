@@ -2,6 +2,7 @@ import { ReservedClanTagsResponseSchema } from "@openfront/shared/ClanApiSchemas
 import { CosmeticsSchema } from "@openfront/shared/CosmeticSchemas";
 import { base64url } from "jose";
 import { Logger } from "winston";
+import { isLanMode } from "./LanMode";
 import { startPolling } from "./PollingLoop";
 import {
   FailOpenPrivilegeChecker,
@@ -29,6 +30,7 @@ export class PrivilegeRefresher {
   }
 
   public async start() {
+    if (isLanMode()) return;
     this.log.info(
       `Starting privilege refresher with interval ${this.refreshInterval}`,
     );

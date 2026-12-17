@@ -173,10 +173,6 @@ country, use a script or community icon rather than a national flag — for exam
 
 Feel free to ask questions in the translation Discord server!
 
-## License
-
-By contributing, you agree that your contributions will be licensed under the [GNU Affero General Public License v3.0 (AGPL v3.0)](LICENSE).
-
 ## Final Notes
 
 Remember that maintaining this project requires significant effort. The maintainer appreciates your contributions but must prioritize long-term project health and stability. Not all contributions will be accepted, and that's okay.

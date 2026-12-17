@@ -17,6 +17,7 @@ import type { SpiralRibbon } from "./SpiralTrails";
  * Satisfied by GameView through TypeScript structural typing.
  */
 export interface FrameUploadTarget {
+  updateQuickTroopDensity(density: Uint8Array): void;
   uploadTileAndTrailState(
     tileState: Uint16Array,
     trailState: Uint16Array,
@@ -77,6 +78,10 @@ export function uploadFrameData(
     }
   } else {
     view.uploadTileAndTrailState(frame.tileState, frame.trailState);
+  }
+  // Troops can move even when no tile changes hands.
+  if (frame.quickTroopDensity) {
+    view.updateQuickTroopDensity(frame.quickTroopDensity);
   }
   // Live refs into SpiralTrails; streams only newly appended samples, and a
   // no-op while no spiral nuke is in flight.

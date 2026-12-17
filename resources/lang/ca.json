@@ -38,7 +38,6 @@
     "wiki": "Wiki",
     "privacy_policy": "Política de Privacitat",
     "terms_of_service": "Condicions de Servei",
-    "copyright": "© OpenFront™ i Col·laboradors",
     "play": "Jugar",
     "news": "Notícies",
     "store": "Botiga",
@@ -438,9 +437,7 @@
     "bot": "Bot"
   },
   "game_starting_modal": {
-    "title": "Iniciant la partida...",
-    "credits": "Crèdits",
-    "code_license": "Codi llicenciat sota l'AGPL-3.0 (sense garantia)"
+    "title": "Iniciant la partida..."
   },
   "difficulty": {
     "difficulty": "Dificultat de les Nacions",
@@ -681,8 +678,6 @@
     "not_enough_money": "No tens prou diners"
   },
   "win_modal": {
-    "support_openfront": "Dona suport a OpenFront!",
-    "territory_pattern": "Compra un Aspecte de Territori per eliminar els anuncis!",
     "died": "Has mort",
     "your_team": "El teu equip ha guanyat!",
     "other_team": "L'equip {team} ha guanyat!",
@@ -694,9 +689,6 @@
     "spectate": "Mira com a espectador",
     "requeue": "Torna a Jugar",
     "wishlist": "Afegeix-ho a la llista de desitjos a Steam!",
-    "join_discord": "Uneix-te a la nostra comunitat de Discord!",
-    "discord_description": "Connecta amb jugadors, descobreix noves funcions i guanya premis!",
-    "join_server": "Uneix-te al Servidor",
     "youtube_tutorial": "Necessites ajuda?"
   },
   "leaderboard": {

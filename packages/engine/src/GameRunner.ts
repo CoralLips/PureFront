@@ -47,8 +47,13 @@ export async function createGameRunner(
   clientID: ClientID | undefined,
   map: MapFiles,
   callBack: (gu: GameUpdateViewData | ErrorUpdate) => void,
+  quickPlay = false,
 ): Promise<GameRunner> {
   const config = new EngineConfig(gameStart.config, false, gameStart.listed);
+  config.quickPlay =
+    quickPlay &&
+    gameStart.config.gameType === GameType.Singleplayer &&
+    gameStart.config.rankedType === undefined;
   const gameMap = await loadGameMap(gameStart.config, map);
   const random = new PseudoRandom(simpleHash(gameStart.gameID));
 
@@ -145,7 +150,7 @@ export async function createGameRunnerFromSnapshot(
 }
 
 export class GameRunner {
-  private turns: Turn[] = [];
+  private turns: (Turn & { quickFocusStrength?: number })[] = [];
   private currTurn = 0;
   private isExecuting = false;
 
@@ -200,8 +205,18 @@ export class GameRunner {
     }
   }
 
-  public addTurn(turn: Turn): void {
-    this.turns.push(turn);
+  public addTurn(turn: Turn, quickFocusStrength?: number): void {
+    if (
+      quickFocusStrength !== undefined &&
+      this.game.config().quickPlay &&
+      Number.isInteger(quickFocusStrength) &&
+      quickFocusStrength >= 0 &&
+      quickFocusStrength <= 100
+    ) {
+      this.turns.push({ ...turn, quickFocusStrength });
+    } else {
+      this.turns.push(turn);
+    }
   }
 
   public executeNextTick(pendingTurns?: number): boolean {
@@ -213,9 +228,11 @@ export class GameRunner {
     }
     this.isExecuting = true;
 
-    this.game.addExecution(
-      ...this.execManager.createExecs(this.turns[this.currTurn]),
-    );
+    const turn = this.turns[this.currTurn];
+    if (this.game.config().quickPlay) {
+      this.game.config().quickFocusStrength = turn.quickFocusStrength;
+    }
+    this.game.addExecution(...this.execManager.createExecs(turn));
     this.currTurn++;
 
     const wasInSpawnPhase = this.game.inSpawnPhase();
@@ -272,6 +289,7 @@ export class GameRunner {
     }
 
     const packedTileUpdates = this.game.drainPackedTileUpdates();
+    const quickTroopDensity = this.game.troopFlow?.view();
     const packedMotionPlans = this.game.drainPackedMotionPlans();
     const packedPlayerUpdates = this.game.drainPackedPlayerUpdates();
     const packedAttackUpdates = this.game.drainPackedAttackUpdates();
@@ -282,6 +300,7 @@ export class GameRunner {
     this.callBack({
       tick: this.game.ticks(),
       packedTileUpdates,
+      ...(quickTroopDensity && { quickTroopDensity }),
       ...(packedMotionPlans ? { packedMotionPlans } : {}),
       ...(packedPlayerUpdates ? { packedPlayerUpdates } : {}),
       ...(packedAttackUpdates ? { packedAttackUpdates } : {}),

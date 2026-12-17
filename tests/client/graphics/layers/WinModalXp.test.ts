@@ -1353,6 +1353,20 @@ describe("WinModal XP section", () => {
     ).toBe('progression.share_moment_level:{"level":50}');
   });
 
+  it("keeps both solo rematches and Continue when a milestone appears", async () => {
+    stubXpEndpoint([() => json(reaching([25]))]);
+    await mount(makeGame({ ended: true, gameType: GameType.Singleplayer }));
+    await finishReveal();
+    expect(shareEl()).not.toBeNull();
+    const actions = [...modal.querySelectorAll("[data-win-action]")];
+    expect(actions.map((b) => b.getAttribute("data-win-action"))).toEqual([
+      "retry",
+      "next",
+      "exit",
+      "keep",
+    ]);
+  });
+
   it("also appears when the reveal plays out on its own", async () => {
     stubXpEndpoint([() => json(reaching([25]))]);
     await mount(makeGame({ ended: true }));

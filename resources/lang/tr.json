@@ -40,7 +40,6 @@
     "wiki": "Wiki",
     "privacy_policy": "Gizlilik Politikası",
     "terms_of_service": "Hizmet Şartları",
-    "copyright": "© OpenFront™ ve Katkıda Bulunanlar",
     "reddit": "Reddit",
     "play": "Oyna",
     "news": "Haberler",
@@ -392,9 +391,7 @@
     "bot": "Bot"
   },
   "game_starting_modal": {
-    "title": "Oyun Başlıyor...",
-    "credits": "Atıflar",
-    "code_license": "Kod AGPL-3.0 altında lisanslanmıştır (garanti yok)"
+    "title": "Oyun Başlıyor..."
   },
   "difficulty": {
     "difficulty": "Ülke Zorluğu",
@@ -633,8 +630,6 @@
     "not_enough_money": "Yeterli para yok"
   },
   "win_modal": {
-    "support_openfront": "OpenFront'u Destekle!",
-    "territory_pattern": "Bir toprak kaplaması alarak reklamlardan kurtul!",
     "died": "Öldün",
     "your_team": "Takımınız kazandı!",
     "other_team": "{team} takımı kazandı!",
@@ -648,9 +643,6 @@
     "ofm_winter": "OpenFront Masters Kış Turnuvası!",
     "ofm_winter_description": "Rekabetçi turnuvaya katıl ve en iyi oyunculara karşı mücadele et",
     "join_tournament": "Turnuvaya Katıl",
-    "join_discord": "Discord Topluluğumuza Katıl!",
-    "discord_description": "Oyuncularla bağlantı kurun, yeni özellikleri keşfedin ve ödüller kazanın!",
-    "join_server": "Sunucuya Katıl",
     "youtube_tutorial": "Yardım lazım mı?"
   },
   "leaderboard": {

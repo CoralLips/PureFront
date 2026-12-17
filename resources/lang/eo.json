@@ -349,7 +349,6 @@
     "target_dead_note": "Ne eblas sendi rimedojn al eliminita ludanto."
   },
   "cosmetics": {
-    "adfree": "sen-reklama eterne!",
     "artist_label": "Artisto:",
     "color_label": "Koloro:",
     "common": "Ordinara",
@@ -508,8 +507,6 @@
     "teams": "Teamoj"
   },
   "game_starting_modal": {
-    "code_license": "Kodo licencita sub AGPL-3.0 (neniu garantio)",
-    "credits": "Agnoskoj",
     "title": "Ludo komenciĝas..."
   },
   "graphics_setting": {
@@ -746,7 +743,6 @@
   "main": {
     "account": "Konto",
     "clans": "Klanoj",
-    "copyright": "© OpenFront™ kaj Kontribuantoj",
     "create": "Krei Ludejon",
     "discord_avatar_alt": "Profilbildo de Diskorda profilo",
     "game_info": "Informo pri ludo",
@@ -1366,18 +1362,13 @@
   },
   "win_modal": {
     "died": "Vi mortis",
-    "discord_description": "Diskutu kun ludantoj, malkovru novajn ludtrajtojn, kaj gajnu rekompencojn!",
     "exit": "Eliri el la ludo",
-    "join_discord": "Aliĝu al Nia Diskorda Komunumo!",
-    "join_server": "Aliĝi al la Servilo",
     "keep": "Daŭrigu ludi",
     "nation_won": "Nacio {nation} venkis!",
     "other_team": "{team} teamo venkis!",
     "other_won": "{player} venkis!",
     "requeue": "Reludi",
     "spectate": "Spekti",
-    "support_openfront": "Subtenu OpenFront!",
-    "territory_pattern": "Aĉetu teritorian haŭton por ludi sen reklamoj!",
     "wishlist": "Dezirlistu ĉe Steam!",
     "you_won": "Vi venkis!",
     "your_team": "Via teamo venkis!",

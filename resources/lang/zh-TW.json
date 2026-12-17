@@ -527,7 +527,6 @@
     "traitor_neighbor_info": "你可以背叛叛徒，而不會因此成為叛徒。"
   },
   "cosmetics": {
-    "adfree": "永久移除廣告！",
     "artist_label": "作者：",
     "color_label": "顏色：",
     "common": "普通",
@@ -775,13 +774,6 @@
     "unit_voluntarily_deleted": "單位已自毀",
     "wants_to_renew_alliance": "{name} 想與你續簽盟約"
   },
-  "featured_stream": {
-    "expand": "展開",
-    "hide_today": "今日不再顯示",
-    "live": "即時",
-    "minimize": "最小化",
-    "open_on_twitch": "在 Twitch 上開啟 {channel}"
-  },
   "friends": {
     "accept": "接受",
     "add_friend": "加好友",
@@ -872,8 +864,6 @@
     "water_nukes": "水核彈"
   },
   "game_starting_modal": {
-    "code_license": "代碼根據 AGPL-3.0 許可協議授權（無擔保）",
-    "credits": "鳴謝",
     "title": "遊戲正在開始……"
   },
   "game_timer": {
@@ -1263,7 +1253,6 @@
   "main": {
     "account": "帳號",
     "clans": "公會",
-    "copyright": "© OpenFront™ 及貢獻者們",
     "create": "創建大廳",
     "discord_avatar_alt": "Discord 頭像",
     "github": "GitHub",
@@ -1452,14 +1441,6 @@
   },
   "map_layers": {
     "label": "標籤"
-  },
-  "marketing_consent": {
-    "body": "透過電子信箱向您分享遊戲最新進展。隨時都可以在您的帳號中更改。",
-    "dismiss": "忽略",
-    "error": "無法儲存。請再試一次。",
-    "no": "不了，謝謝",
-    "title": "想收到 OpenFront 的一線消息嗎？",
-    "yes": "沒問題"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "公會成員資格無法被驗證。請再重新匹配。",
@@ -1762,12 +1743,6 @@
     "upcoming": "即將開始",
     "waiting_for_players": "正在等待玩家"
   },
-  "purchase_nudge": {
-    "body": "看起來您很喜歡 OpenFront！請考慮以購買支持我們──任何購買將會永遠移除廣告。",
-    "close": "關閉",
-    "title": "喜歡 OpenFront？",
-    "visit_store": "前往商店"
-  },
   "radial_menu": {
     "delete_unit_description": "點選刪除最近的單位",
     "delete_unit_title": "刪除單位",
@@ -1858,12 +1833,6 @@
   "steam_user_header": {
     "avatar_alt": "Steam 頭像",
     "default_name": "Steam 玩家"
-  },
-  "steam_wishlist": {
-    "cta": "立即加入願望清單",
-    "on_steam": "在 Steam 上開啟 OpenFront",
-    "release": "於 2026 年第三季度發布",
-    "title": "將 OpenFront 加入 Steam 願望清單！"
   },
   "store": {
     "already_owned": "您已經擁有該物品。沒有收取費用。",
@@ -1977,12 +1946,6 @@
     "tribes_purchase_description": "您可以將您註冊的名稱指定為多人遊戲中的部族名稱。該更改將會立即生效。",
     "tribes_purchase_heading": "購買部族名稱",
     "your_tribes_heading": "您的部族名稱"
-  },
-  "streaming_now": {
-    "live_count": "{count} 人正在實況中",
-    "title": "實況中",
-    "viewers": "{count} 人正在觀看",
-    "watch": "觀看 {name}"
   },
   "subscription_modal": {
     "browse": "瀏覽訂閱",
@@ -2323,10 +2286,7 @@
   },
   "win_modal": {
     "died": "你已經死了",
-    "discord_description": "與玩家交流，發現新功能，並贏取獎品！",
     "exit": "退出遊戲",
-    "join_discord": "加入我們的 Discord 社群！",
-    "join_server": "加入伺服器",
     "keep": "繼續遊戲",
     "match_cancelled": "對局已取消──有些玩家未能生成",
     "nation_won": "國家 {nation} 獲勝了！",
@@ -2335,8 +2295,6 @@
     "other_won": "{player} 獲勝了！",
     "requeue": "再玩一次",
     "spectate": "觀戰",
-    "support_openfront": "支持 OpenFront！",
-    "territory_pattern": "購買皮膚即可移除廣告！",
     "you_won": "你獲勝了！",
     "your_team": "你的隊伍獲勝了！",
     "youtube_tutorial": "需要幫助嗎？"

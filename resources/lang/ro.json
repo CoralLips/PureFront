@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Poți trăda trădători fără să devii singur trădător."
   },
   "cosmetics": {
-    "adfree": "Fără reclame pentru viață!",
     "ai_label": "Făcut cu asistență IA",
     "artist_label": "Artistul:",
     "color_label": "Culoarea:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Unitate ștearsă voluntar",
     "wants_to_renew_alliance": "{name} Dorește să reînnoiască alianța"
   },
-  "featured_stream": {
-    "expand": "Extindeți",
-    "hide_today": "Ascunde pentru astăzi",
-    "live": "ÎN DIRECT",
-    "minimize": "Micșorează",
-    "open_on_twitch": "Deschide {channel} pe Twitch"
-  },
   "free_play": {
     "account": "Contul tău, statisticile, prietenii și cosmeticele",
-    "ad_free_steam": "Fără reclame în aplicația Steam, vreodată",
     "after_grant_heading": "După ce se termină, încă mai primești",
     "custom_lobbies": "Camere personalizate private cu prieteni",
     "free_heading": "Se joacă gratuit include",
@@ -1005,8 +996,6 @@
     "water_nukes": "Bombă nucleară de apă"
   },
   "game_starting_modal": {
-    "code_license": "Licență cod sursă: AGPL-3.0 (fără garanție)",
-    "credits": "Credite",
     "title": "Începe jocul..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Cont",
     "clans": "Clanuri",
-    "copyright": "© OpenFront™ și Contribuitori",
     "create": "Creează cameră",
     "discord_avatar_alt": "Avatarul profilului de Discord",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "Etichetă"
-  },
-  "marketing_consent": {
-    "body": "Noutăți și actualizări prin e-mail. Modificați-le oricând în contul vostru.",
-    "dismiss": "Dezactivare",
-    "error": "Nu s-a putut iniția conectarea contului Google. Încercați din nou.",
-    "no": "Nu, mulțumesc",
-    "title": "Țineți pasul cu OpenFront?",
-    "yes": "Da vă rog"
   },
   "matchmaking_modal": {
     "clan_queue_size": "Din [{clan}] în coadă: {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "Următoare",
     "waiting_for_players": "Se așteaptă jucători"
   },
-  "purchase_nudge": {
-    "body": "Se pare că îți place să joci OpenFront! Te rugăm să iei în considerare să ne susții făcând o achiziție — orice achiziție te face fără publicitate pe viață.",
-    "close": "Închide",
-    "title": "Îți place de OpenFront?",
-    "visit_store": "Vizitează magazinul"
-  },
   "radial_menu": {
     "delete_unit_description": "Click pentru a șterge cea mai apropiată unitate",
     "delete_unit_title": "Șterge unitatea",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Avatarul Steam",
     "default_name": "Jucător Steam"
   },
-  "steam_wishlist": {
-    "buy_cta": "Cumpărați pe Steam",
-    "buy_on_steam": "Cumpărați OpenFront pe Steam"
-  },
   "store": {
     "already_owned": "Deții deja acest obiect. Nimic nu a fost taxat.",
     "already_subscribed": "Deja abonat",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Numele tău este atribuit unui bot trib în jocuri cu mai mulți jucători. Devine în direct imediat.",
     "tribes_purchase_heading": "Cumpără un nume de Trib",
     "your_tribes_heading": "Numele tribului tău"
-  },
-  "streaming_now": {
-    "live_count": "{count} Streaming",
-    "title": "Streaming acum",
-    "viewers": "{count} Vizionare",
-    "watch": "Urmărește {name}"
   },
   "subscription_modal": {
     "browse": "Vezi abonamentele",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Ai murit",
-    "discord_description": "Conectează-te cu alți jucători, descoperă funcții noi și câștigă premii!",
     "exit": "Închide jocul",
-    "join_discord": "Alătură-te comunității noastre de Discord!",
-    "join_server": "Intră pe Server",
     "keep": "Continuă să joci",
     "match_cancelled": "Meciul a fost anulat - nu toți jucătorii au apărut",
     "nation_won": "Națiunea {nation} a câștigat!",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} A câștigat!",
     "requeue": "Jucați din nou",
     "spectate": "Spectator",
-    "support_openfront": "Susține OpenFront!",
-    "territory_pattern": "Cumpără un skin de teritoriu pentru a scăpa de reclame!",
     "you_won": "Ai câștigat!",
     "your_team": "Echipa ta a câștigat!",
     "youtube_tutorial": "Ai nevoie de ajutor?"

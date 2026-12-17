@@ -318,6 +318,23 @@ describe("PlayerView emoji display setting (#4430)", () => {
 
   beforeEach(resetSettings);
 
+  it("hides legacy handshakes and requests on both initial and incremental quick play frames", () => {
+    const game = Object.assign(makeGameView(), { quickPlay: true });
+    const data = {
+      outgoingEmojis: [{ ...broadcastEmoji, message: "🤝" }],
+      outgoingAllianceRequests: ["human"],
+    };
+    const player = makePlayerView({ game, data });
+    expect(player.state.outgoingEmojis).toEqual([]);
+    expect(player.state.outgoingAllianceRequests).toEqual([]);
+    player.applyUpdate(makePlayerUpdate(data));
+    expect(player.state.outgoingEmojis).toEqual([]);
+    expect(player.state.outgoingAllianceRequests).toEqual([]);
+    const classic = makePlayerView({ data });
+    expect(classic.state.outgoingEmojis).toEqual(data.outgoingEmojis);
+    expect(classic.state.outgoingAllianceRequests).toEqual(["human"]);
+  });
+
   it("keeps outgoing emojis in view state when the setting is on (default)", () => {
     const p = makePlayerView({ data: { outgoingEmojis: [broadcastEmoji] } });
     expect(p.state.outgoingEmojis).toHaveLength(1);

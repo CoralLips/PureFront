@@ -63,8 +63,6 @@ function runFlagLatest(
   opts: { timeout?: number } = {},
 ): Result {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "flag-latest-"));
-  const binDir = path.join(tempDir, "bin");
-  fs.mkdirSync(binDir);
   const countFile = path.join(tempDir, "count");
   const logFile = path.join(tempDir, "requests");
   fs.writeFileSync(countFile, "0");
@@ -72,12 +70,14 @@ function runFlagLatest(
 
   // Writes the response body where -o points, logs the URL and payload, and
   // prints the scripted status code on stdout the way -w "%{http_code}" does.
-  const fakeCurl = `#!/bin/bash
+  // A Windows drive letter splits PATH in Git Bash. Define the fake in the
+  // test shell so a missing fixture can never fall through to the real curl.
+  const fakeCurl = `curl() (
 CODES=(${codes.map((c) => `'${c}'`).join(" ")})
-n="$(cat '${countFile}')"
+n="$(cat count)"
 idx="$n"
 if [ "$idx" -ge "\${#CODES[@]}" ]; then idx=$(( \${#CODES[@]} - 1 )); fi
-echo $(( n + 1 )) > '${countFile}'
+echo $(( n + 1 )) > count
 OUT=/dev/null
 URL=""
 DATA=""
@@ -89,7 +89,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-echo "\${URL} \${DATA}" >> '${logFile}'
+echo "\${URL} \${DATA}" >> requests
 CODE="\${CODES[$idx]}"
 case "$CODE" in
   nostatus)
@@ -104,21 +104,21 @@ case "$CODE" in
 esac
 printf 'scripted body for %s' "$CODE" > "$OUT"
 printf '%s' "$CODE"
+)
+readonly -f curl || exit 1
 `;
-  const curlPath = path.join(binDir, "curl");
-  fs.writeFileSync(curlPath, fakeCurl);
-  fs.chmodSync(curlPath, 0o755);
 
   const script = [
-    `export PATH='${binDir}':"$PATH"`,
+    fakeCurl,
     `FLAG_LATEST_TIMEOUT=${opts.timeout ?? 5}`,
     "FLAG_LATEST_RETRY_DELAY=0",
     extractFlagLatestBlock(),
-    `flag_latest 'openfront.io' 'abc123' 'https://api.openfront.io' 'k3y'`,
+    `flag_latest 'openfront.io' 'abc123' 'https://api.example.invalid' 'k3y'`,
     'echo "exit=$?"',
   ].join("\n");
 
   const output = execFileSync("bash", ["-c", script], {
+    cwd: tempDir,
     encoding: "utf8",
     // A run that hangs is a bug in the loop, not a slow machine: every sleep
     // is zero here.
@@ -145,7 +145,7 @@ describe("update.sh flag_latest", () => {
     expect(result.status).toBe(0);
     expect(result.requests).toHaveLength(1);
     expect(result.requests[0]).toContain(
-      "https://api.openfront.io/cluster/latest",
+      "https://api.example.invalid/cluster/latest",
     );
     expect(result.requests[0]).toContain('"site": "openfront.io"');
     expect(result.requests[0]).toContain('"version": "abc123"');

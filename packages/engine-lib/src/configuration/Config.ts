@@ -86,12 +86,25 @@ const OVERTIME_DEFAULTS = {
 
 export class Config {
   private unitInfoCache = new Map<UnitType, UnitInfo>();
+  private _quickPlay = false;
   constructor(
     protected _gameConfig: GameConfig,
     private _isReplay: boolean,
     public readonly listed: boolean = false,
     private _spectator: boolean = false,
   ) {}
+
+  // Local preset only. Identical lobby settings must retain classic rules.
+  get quickPlay(): boolean {
+    return this._quickPlay;
+  }
+
+  set quickPlay(enabled: boolean) {
+    this._quickPlay =
+      enabled &&
+      this._gameConfig.gameType === GameType.Singleplayer &&
+      this._gameConfig.rankedType === undefined;
+  }
 
   isReplay(): boolean {
     return this._isReplay;
@@ -149,7 +162,9 @@ export class Config {
     );
   }
   nationSpawnImmunityDuration(): Tick {
-    return DEFAULT_SPAWN_IMMUNITY_TICKS;
+    return this.quickPlay
+      ? this.spawnImmunityDuration()
+      : DEFAULT_SPAWN_IMMUNITY_TICKS;
   }
   hasExtendedSpawnImmunity(): boolean {
     return this.spawnImmunityDuration() > DEFAULT_SPAWN_IMMUNITY_TICKS;
@@ -340,17 +355,22 @@ export class Config {
           .map((city) => city.level())
           .reduce((a, b) => a + b, 0) * this.cityTroopIncrease()
       : 0;
+    if (
+      !this.quickPlay &&
+      player.type() === PlayerType.Human &&
+      this.hasInfiniteTroopsFor(player)
+    ) {
+      return 1_000_000_000;
+    }
     const maxTroops =
-      player.type() === PlayerType.Human && this.hasInfiniteTroopsFor(player)
-        ? 1_000_000_000
-        : 2 * (pow(player.numTilesOwned(), 0.6) * 1000 + 50000) + cityTroops;
+      2 * (pow(player.numTilesOwned(), 0.6) * 1000 + 50000) + cityTroops;
+
+    if (this.quickPlay || player.type() === PlayerType.Human) {
+      return maxTroops;
+    }
 
     if (player.type() === PlayerType.Bot) {
       return maxTroops / 3;
-    }
-
-    if (player.type() === PlayerType.Human) {
-      return maxTroops;
     }
 
     switch (this._gameConfig.difficulty) {
@@ -375,11 +395,11 @@ export class Config {
     const ratio = 1 - player.troops() / max;
     toAdd *= ratio;
 
-    if (player.type() === PlayerType.Bot) {
+    if (!this.quickPlay && player.type() === PlayerType.Bot) {
       toAdd *= 0.5;
     }
 
-    if (player.type() === PlayerType.Nation) {
+    if (!this.quickPlay && player.type() === PlayerType.Nation) {
       switch (this._gameConfig.difficulty) {
         case Difficulty.Easy:
           toAdd *= 0.9;

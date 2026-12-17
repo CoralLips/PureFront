@@ -8,7 +8,10 @@ import {
   UnitType,
 } from "@openfront/engine-api/game/GameTypes";
 import type { SnapshotHeader } from "@openfront/engine-api/game/SnapshotHeader";
-import { TeamCountConfig } from "@openfront/engine-api/Schemas";
+import type {
+  GameConfig,
+  TeamCountConfig,
+} from "@openfront/engine-api/Schemas";
 import { DoomsdayClockSpeed } from "@openfront/engine-lib/game/DoomsdayClock";
 import { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { assetUrl } from "@openfront/shared/AssetUrls";
@@ -36,6 +39,8 @@ import { showInGameAlert } from "./InGameModal";
 import { JoinLobbyEvent } from "./Main";
 import { fallbackPlayerName, ResolvedPlayerName } from "./PlayerName";
 import { downloadSavedGame } from "./SavedGamesApi";
+import { resolveQuickOpponents } from "./SoloRematch";
+import { isTerritoryHome } from "./TerritoryHome";
 import { lastUserMeResponse } from "./UserMeBroadcast";
 import { UsernameInput } from "./UsernameInput";
 import { UserSettings } from "./UserSettings";
@@ -47,11 +52,12 @@ import {
   parseBoundedFloatFromInput,
   parseBoundedIntegerFromInput,
   preventDisallowedKeys,
+  QUICK_DIFFICULTY,
+  QUICK_MAP_SIZE,
+  quickMapFor,
   sliderToNationsConfig,
   toOptionalNumber,
 } from "./utilities/GameConfigHelpers";
-
-import { terrainMapFileLoader } from "./TerrainMapFileLoader";
 
 /**
  * Ceiling on how long a Start Game click will wait for the player's name and
@@ -68,16 +74,6 @@ import { terrainMapFileLoader } from "./TerrainMapFileLoader";
  * rare rather than routine.
  */
 export const START_PREPARE_DEADLINE_MS = 15_000;
-
-/**
- * Ceiling on the portal midgame ad, deliberately far above
- * START_PREPARE_DEADLINE_MS: an ad creative routinely runs 15-30s and it has
- * to gate the start, because dispatching behind one puts gameplay — spawn
- * selection included — under a still-visible overlay. This exists only for an
- * SDK that never calls adFinished or adError at all. Off a portal,
- * requestMidgameAd() resolves immediately and none of this is reached.
- */
-export const MIDGAME_AD_DEADLINE_MS = 60_000;
 
 /**
  * `work`, or `onDeadline()` if it has not settled within `ms`. The timer is
@@ -136,48 +132,11 @@ const DEFAULT_OPTIONS = {
   overtimeStartMinutes: undefined as number | undefined,
 } as const;
 
-// A map earns achievements only if it has nations to conquer — the same rule
-// MapDisplay uses to decide whether to draw medals. Maps without nations (e.g.
-// Baikal Nuke Wars) must be excluded from the medal totals. The complete set is
-// cached for the page session and concurrent callers share the in-flight
-// promise so we never fetch the manifests twice. A load that hits any fetch
-// error resolves to null (not a partial set) and clears the shared promise, so
-// a transient failure retries on the next call rather than locking in an
-// undercount for the whole session.
-let eligibleMapsCache: Set<GameMapType> | null = null;
-let eligibleMapsPromise: Promise<Set<GameMapType> | null> | null = null;
-
-async function loadAchievementEligibleMaps(): Promise<Set<GameMapType> | null> {
-  if (eligibleMapsCache) return eligibleMapsCache;
-  eligibleMapsPromise ??= (async () => {
-    const eligible = new Set<GameMapType>();
-    let hadFailure = false;
-    await Promise.all(
-      maps.map(async (m) => {
-        try {
-          const manifest = await terrainMapFileLoader
-            .getMapData(m.type)
-            .manifest();
-          if (manifest.nations.length > 0) {
-            eligible.add(m.type);
-          }
-        } catch {
-          // A missing manifest would undercount the total; remember the failure
-          // so we don't cache this incomplete set below.
-          hadFailure = true;
-        }
-      }),
-    );
-    if (hadFailure) {
-      eligibleMapsPromise = null; // allow a later call to retry
-      return null;
-    }
-    eligibleMapsCache = eligible;
-    return eligible;
-  })();
-  return eligibleMapsPromise;
-}
-
+// The generated catalog is built from the same manifests as the maps. Reading
+// it here avoids a separate request per map when opening the medals panel.
+const eligibleMaps = new Set(
+  maps.filter((map) => map.defaultNationCount > 0).map((map) => map.type),
+);
 @customElement("single-player-modal")
 export class SinglePlayerModal extends BaseModal {
   protected routerName = "single-player";
@@ -201,9 +160,6 @@ export class SinglePlayerModal extends BaseModal {
   @state() private teamCount: TeamCountConfig = DEFAULT_OPTIONS.teamCount;
   @state() private showAchievements: boolean = false;
   @state() private mapWins: Map<GameMapType, Set<Difficulty>> = new Map();
-  // Maps that support achievements (have nations). null until loaded — the
-  // medal overview shows a placeholder total meanwhile.
-  @state() private eligibleMaps: Set<GameMapType> | null = null;
   @state() private userMeResponse: UserMeResponse | false = false;
   @state() private goldMultiplier: boolean = DEFAULT_OPTIONS.goldMultiplier;
   @state() private goldMultiplierValue: number | undefined =
@@ -238,8 +194,6 @@ export class SinglePlayerModal extends BaseModal {
   // cleanup cannot hide the overlay a newer attempt has shown.
   private overlayAttempt: number = 0;
 
-  private mapLoader = terrainMapFileLoader;
-
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener(
@@ -253,7 +207,7 @@ export class SinglePlayerModal extends BaseModal {
       this.userMeResponse = last.response;
       this.applyAchievements(last.response);
     }
-    void this.loadNationCount();
+    this.resetNationCount();
   }
 
   disconnectedCallback() {
@@ -266,17 +220,7 @@ export class SinglePlayerModal extends BaseModal {
 
   private toggleAchievements = () => {
     this.showAchievements = !this.showAchievements;
-    if (this.showAchievements) void this.ensureEligibleMaps();
   };
-
-  private async ensureEligibleMaps() {
-    if (this.eligibleMaps) return;
-    const eligible = await loadAchievementEligibleMaps();
-    // Leave eligibleMaps null on a failed/incomplete load so the overview keeps
-    // its placeholder total and the next toggle retries.
-    if (eligible) this.eligibleMaps = eligible;
-  }
-
   // Medals earned per difficulty, counted only on achievement-eligible maps.
   private medalCounts(): Record<Difficulty, number> {
     const counts: Record<Difficulty, number> = {
@@ -285,11 +229,8 @@ export class SinglePlayerModal extends BaseModal {
       [Difficulty.Hard]: 0,
       [Difficulty.Impossible]: 0,
     };
-    // Until eligibility is loaded, count nothing — otherwise the overview would
-    // briefly include wins on non-eligible maps before the manifests resolve.
-    if (!this.eligibleMaps) return counts;
     for (const [map, difficulties] of this.mapWins) {
-      if (!this.eligibleMaps.has(map)) continue;
+      if (!eligibleMaps.has(map)) continue;
       for (const difficulty of difficulties) counts[difficulty]++;
     }
     return counts;
@@ -379,7 +320,6 @@ export class SinglePlayerModal extends BaseModal {
   // "out of N maps" total (N = achievement-eligible maps).
   private renderMedalOverview(): TemplateResult {
     const counts = this.medalCounts();
-    const total = this.eligibleMaps?.size ?? null;
     return html`<div class="basis-full w-full">
       <div
         class="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 rounded-xl border border-yellow-500/20 bg-yellow-500/5"
@@ -398,7 +338,7 @@ export class SinglePlayerModal extends BaseModal {
           class="ml-auto text-[11px] font-semibold uppercase tracking-wider text-white/40 shrink-0"
         >
           ${translateText("single_modal.medals_of_maps", {
-            total: total ?? "…",
+            total: eligibleMaps.size,
           })}
         </span>
       </div>
@@ -506,6 +446,7 @@ export class SinglePlayerModal extends BaseModal {
     return html`
       <div class="flex flex-col h-full">
         <div
+          data-solo-scroll
           class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-6 pt-4 pb-6 mr-1 mx-auto w-full max-w-5xl"
         >
           <saved-games-panel
@@ -623,7 +564,7 @@ export class SinglePlayerModal extends BaseModal {
               this.starting ? "game_settings.starting" : "game_settings.start"
             }
             .disable=${this.starting}
-            @click=${this.startGame}
+            @click=${() => this.startGame()}
           ></o-button>
         </div>
       </div>
@@ -685,14 +626,60 @@ export class SinglePlayerModal extends BaseModal {
    * card for new players).
    */
   public async startTutorial(): Promise<void> {
-    // The modal never opens on this path, so onOpen's prewarm never runs.
-    // Overlap it with the manifest load below.
-    void prewarmCosmetics();
+    if (this.starting) return;
+    if (!isTerritoryHome()) void prewarmCosmetics();
     this.resetOptions();
-    // A nation count of 0 means "nations disabled"; wait for the real one.
-    await this.loadNationCount();
+    this.resetNationCount();
     new UserSettings().setTutorialDismissed(false);
     await this.startGame();
+  }
+
+  public async startQuickGame(
+    map: GameMapType,
+    opponents: GameConfig["nations"] = "default",
+    difficulty: Difficulty = QUICK_DIFFICULTY,
+  ): Promise<void> {
+    if (!maps.some((entry) => entry.type === map)) return;
+    // Quick play never inherits a timer or other options from the classic form.
+    const config: GameConfig = {
+      gameMap: quickMapFor(map),
+      gameMapSize: QUICK_MAP_SIZE,
+      gameType: GameType.Singleplayer,
+      gameMode: GameMode.FFA,
+      difficulty,
+      playerTeams: 2,
+      bots: 0,
+      nations: opponents,
+      randomSpawn: false,
+      infiniteGold: false,
+      infiniteTroops: false,
+      instantBuild: false,
+      donateGold: false,
+      donateTroops: false,
+      disabledUnits: Object.values(UnitType),
+      customAllianceDuration: 0,
+    };
+    await this.startNewGame(resolveQuickOpponents(config), true);
+  }
+
+  public async startRematch(
+    config: GameConfig,
+    quickPlay = false,
+  ): Promise<void> {
+    if (
+      config.gameType !== GameType.Singleplayer ||
+      config.rankedType !== undefined
+    )
+      return;
+    if (quickPlay) {
+      await this.startQuickGame(
+        config.gameMap,
+        config.nations,
+        config.difficulty,
+      );
+      return;
+    }
+    await this.startNewGame(structuredClone(config), false);
   }
 
   // Reset all transient form state to ensure clean slate
@@ -700,65 +687,72 @@ export class SinglePlayerModal extends BaseModal {
     // Belt and braces with the finally in startGame(): closing and reopening
     // the modal must always give the player a live Start button back, whatever
     // left the previous attempt in flight.
-    this.starting = false;
-    this.selectedMap = DEFAULT_OPTIONS.selectedMap;
-    this.selectedDifficulty = DEFAULT_OPTIONS.selectedDifficulty;
-    this.gameMode = DEFAULT_OPTIONS.gameMode;
-    this.useRandomMap = DEFAULT_OPTIONS.useRandomMap;
-    this.bots = DEFAULT_OPTIONS.bots;
-    this.nations = 0;
-    this.defaultNationCount = 0;
-    this.infiniteGold = DEFAULT_OPTIONS.infiniteGold;
-    this.infiniteTroops = DEFAULT_OPTIONS.infiniteTroops;
-    this.compactMap = DEFAULT_OPTIONS.compactMap;
-    this.maxTimer = DEFAULT_OPTIONS.maxTimer;
-    this.maxTimerValue = DEFAULT_OPTIONS.maxTimerValue;
-    this.instantBuild = DEFAULT_OPTIONS.instantBuild;
-    this.randomSpawn = DEFAULT_OPTIONS.randomSpawn;
-    this.teamCount = DEFAULT_OPTIONS.teamCount;
-    this.disabledUnits = [...DEFAULT_OPTIONS.disabledUnits];
-    this.goldMultiplier = DEFAULT_OPTIONS.goldMultiplier;
-    this.goldMultiplierValue = DEFAULT_OPTIONS.goldMultiplierValue;
-    this.startingGold = DEFAULT_OPTIONS.startingGold;
-    this.startingGoldValue = DEFAULT_OPTIONS.startingGoldValue;
-    this.customAlliances = DEFAULT_OPTIONS.customAlliances;
-    this.customAllianceMinutes = DEFAULT_OPTIONS.customAllianceMinutes;
-    this.waterNukes = DEFAULT_OPTIONS.waterNukes;
-    this.doomsdayClock = DEFAULT_OPTIONS.doomsdayClock;
-    this.doomsdayClockSpeed = DEFAULT_OPTIONS.doomsdayClockSpeed;
-    this.overtime = DEFAULT_OPTIONS.overtime;
-    this.overtimeStartMinutes = DEFAULT_OPTIONS.overtimeStartMinutes;
+    Object.assign(this, DEFAULT_OPTIONS, {
+      starting: false,
+      disabledUnits: [...DEFAULT_OPTIONS.disabledUnits],
+      nations: 0,
+      defaultNationCount: 0,
+    });
+  }
+
+  private formOptions() {
+    return {
+      selectedMap: this.selectedMap,
+      selectedDifficulty: this.selectedDifficulty,
+      gameMode: this.gameMode,
+      useRandomMap: this.useRandomMap,
+      bots: this.bots,
+      nations: this.nations,
+      defaultNationCount: this.defaultNationCount,
+      infiniteGold: this.infiniteGold,
+      infiniteTroops: this.infiniteTroops,
+      compactMap: this.compactMap,
+      maxTimer: this.maxTimer,
+      maxTimerValue: this.maxTimerValue,
+      instantBuild: this.instantBuild,
+      randomSpawn: this.randomSpawn,
+      teamCount: this.teamCount,
+      disabledUnits: this.disabledUnits,
+      goldMultiplier: this.goldMultiplier,
+      goldMultiplierValue: this.goldMultiplierValue,
+      startingGold: this.startingGold,
+      startingGoldValue: this.startingGoldValue,
+      customAlliances: this.customAlliances,
+      customAllianceMinutes: this.customAllianceMinutes,
+      waterNukes: this.waterNukes,
+      doomsdayClock: this.doomsdayClock,
+      doomsdayClockSpeed: this.doomsdayClockSpeed,
+      overtime: this.overtime,
+      overtimeStartMinutes: this.overtimeStartMinutes,
+    };
   }
 
   protected onOpen(args?: Record<string, unknown>): void {
     const save = args?.save;
     this.sharedSaveId = typeof save === "string" ? savedGameIdFrom(save) : null;
-    // Saves made since the list last loaded (a game played in between).
+    const body = this.querySelector<HTMLElement>("[data-solo-scroll]");
+    if (body) body.scrollTop = 0;
     void this.querySelector("saved-games-panel")?.refresh();
-    void this.loadNationCount();
+    this.resetNationCount();
     // Spend the cosmetics round trip while the player is picking a map, not
     // after they commit. startGame() still resolves cosmetics properly; this
     // only moves the network time off the click, for the slow-but-reachable
     // case. It does not help when the backend is unreachable: fetchCosmetics
     // deliberately does not cache a failure, so the click re-pays one bounded
     // attempt. Remembering an unreachable backend is OPE-403.
-    void prewarmCosmetics();
-  }
-
-  private handleSelectRandomMap() {
-    this.useRandomMap = true;
-    this.selectedMap = getRandomMapType();
-    void this.loadNationCount();
+    if (!isTerritoryHome()) void prewarmCosmetics();
   }
 
   private handleConfigRandomMapSelected = () => {
-    this.handleSelectRandomMap();
+    this.useRandomMap = true;
+    this.selectedMap = getRandomMapType(this.selectedMap);
+    this.resetNationCount();
   };
 
   private handleMapSelection(value: GameMapType) {
     this.selectedMap = value;
     this.useRandomMap = false;
-    void this.loadNationCount();
+    this.resetNationCount();
   }
 
   private handleConfigMapSelected = (e: Event) => {
@@ -1010,13 +1004,14 @@ export class SinglePlayerModal extends BaseModal {
    * START_PREPARE_DEADLINE_MS cuts it short rather than pinning Start at
    * "Starting…" for the rest of the session, which would take startTutorial()
    * down with it on the re-entrancy guard.
-   *
-   * The midgame ad is deliberately not part of this — see awaitMidgameAd.
    */
   private async resolveNameAndCosmetics(
     usernameInput: UsernameInput | null,
   ): Promise<StartPreparation> {
     const nameNow = () => usernameInput?.resolvedName() ?? fallbackPlayerName();
+    if (isTerritoryHome()) {
+      return { resolvedName: nameNow(), cosmetics: {} };
+    }
 
     const prepared = await withDeadline(
       (async (): Promise<StartPreparation> => {
@@ -1051,67 +1046,95 @@ export class SinglePlayerModal extends BaseModal {
     return prepared;
   }
 
-  /**
-   * The portal midgame ad, on a bound of its own.
-   *
-   * Separate from resolveNameAndCosmetics because an ad is not the same kind
-   * of wait. It is the player watching something, legitimately for longer than
-   * START_PREPARE_DEADLINE_MS — racing it there cut real creatives short and
-   * dropped the player into spawn selection underneath a live overlay. So the
-   * ad gates the start, the button staying busy while it plays is correct
-   * rather than a hang, and MIDGAME_AD_DEADLINE_MS is sized only to catch an
-   * SDK that has stopped answering (requestMidgameAd resolves solely from its
-   * adFinished/adError callbacks).
-   *
-   * Only ever called for a start that is still live — an ad shown for a game
-   * that will not start is worse than no ad. Off a portal this resolves
-   * immediately.
-   */
-  private awaitMidgameAd(): Promise<void> {
-    return withDeadline(
-      gamePortal.requestMidgameAd(),
-      MIDGAME_AD_DEADLINE_MS,
-      () => {
-        console.warn("Midgame ad never signalled completion; starting anyway");
-      },
-    );
+  private async startGame() {
+    if (this.starting) return;
+    if (this.maxTimer && (!this.maxTimerValue || this.maxTimerValue <= 0)) {
+      console.error("Max timer is enabled but no valid value is set");
+      await showInGameAlert(
+        translateText("single_modal.max_timer_invalid") ||
+          "Please enter a valid max timer value (1-120 minutes)",
+      );
+      const input = this.getEndTimerInput();
+      if (input) {
+        input.focus();
+        input.select();
+      }
+      return;
+    }
+    await this.startNewGame();
   }
 
-  private async startGame() {
-    // A second click while the first is still resolving would dispatch a
-    // second join-lobby for a different gameID.
-    if (this.starting) return;
-    // Validate and clamp maxTimer setting before starting
-    let finalMaxTimerValue: number | undefined = undefined;
-    if (this.maxTimer) {
-      if (!this.maxTimerValue || this.maxTimerValue <= 0) {
-        console.error("Max timer is enabled but no valid value is set");
-        await showInGameAlert(
-          translateText("single_modal.max_timer_invalid") ||
-            "Please enter a valid max timer value (1-120 minutes)",
-        );
-        // Focus the input
-        const input = this.getEndTimerInput();
-        if (input) {
-          input.focus();
-          input.select();
-        }
-        return;
-      }
-      // Clamp value to valid range
-      finalMaxTimerValue = Math.max(1, Math.min(120, this.maxTimerValue));
-    }
+  private gameConfig(options = this.formOptions()): GameConfig {
+    return {
+      gameMap: options.selectedMap,
+      gameMapSize: options.compactMap
+        ? GameMapSize.Compact
+        : GameMapSize.Normal,
+      gameType: GameType.Singleplayer,
+      gameMode: options.gameMode,
+      playerTeams: options.teamCount,
+      difficulty: options.selectedDifficulty,
+      maxTimerValue:
+        options.maxTimer && options.maxTimerValue !== undefined
+          ? Math.max(1, Math.min(120, options.maxTimerValue))
+          : undefined,
+      bots: options.bots,
+      infiniteGold: options.infiniteGold,
+      donateGold: options.gameMode === GameMode.Team,
+      donateTroops: options.gameMode === GameMode.Team,
+      infiniteTroops: options.infiniteTroops,
+      instantBuild: options.instantBuild,
+      randomSpawn: options.randomSpawn,
+      disabledUnits: options.disabledUnits.filter((unit): unit is UnitType =>
+        Object.values(UnitType).includes(unit),
+      ),
+      nations: sliderToNationsConfig(
+        options.nations,
+        options.defaultNationCount,
+      ),
+      ...(options.goldMultiplier && options.goldMultiplierValue
+        ? { goldMultiplier: options.goldMultiplierValue }
+        : {}),
+      ...(options.startingGold && options.startingGoldValue !== undefined
+        ? {
+            startingGold: Math.round(options.startingGoldValue * 1_000_000),
+          }
+        : {}),
+      ...(options.customAlliances
+        ? { customAllianceDuration: options.customAllianceMinutes ?? 0 }
+        : {}),
+      ...(options.waterNukes ? { waterNukes: true } : {}),
+      ...(options.doomsdayClock
+        ? {
+            doomsdayClock: {
+              enabled: true,
+              speed: options.doomsdayClockSpeed,
+            },
+          }
+        : {}),
+      ...(options.overtime
+        ? {
+            overtime: {
+              enabled: true,
+              startMinutes: options.overtimeStartMinutes ?? 30,
+            },
+          }
+        : {}),
+    };
+  }
 
+  private async startNewGame(preset?: GameConfig, quickPlay = false) {
+    const closeOnSuccess = !preset || this.isOpen();
     await this.launch(async ({ resolvedName, cosmetics }, usernameInput) => {
-      console.log(
-        `Starting single player game with map: ${GameMapType[this.selectedMap as keyof typeof GameMapType]}${this.useRandomMap ? " (Randomly selected)" : ""}`,
-      );
+      const config = preset ?? this.gameConfig();
+      console.log(`Starting single player game with map: ${config.gameMap}`);
       const clientID = generateID();
       const gameID = generateID();
       return {
-        gameID: gameID,
+        gameID,
+        ...(quickPlay && { quickPlay: true }),
         gameStartInfo: {
-          gameID: gameID,
+          gameID,
           players: [
             {
               clientID,
@@ -1120,64 +1143,12 @@ export class SinglePlayerModal extends BaseModal {
               cosmetics,
             },
           ],
-          config: {
-            gameMap: this.selectedMap,
-            gameMapSize: this.compactMap
-              ? GameMapSize.Compact
-              : GameMapSize.Normal,
-            gameType: GameType.Singleplayer,
-            gameMode: this.gameMode,
-            playerTeams: this.teamCount,
-            difficulty: this.selectedDifficulty,
-            maxTimerValue: finalMaxTimerValue,
-            bots: this.bots,
-            infiniteGold: this.infiniteGold,
-            donateGold: this.gameMode === GameMode.Team,
-            donateTroops: this.gameMode === GameMode.Team,
-            infiniteTroops: this.infiniteTroops,
-            instantBuild: this.instantBuild,
-            randomSpawn: this.randomSpawn,
-            disabledUnits: this.disabledUnits.filter((unit): unit is UnitType =>
-              Object.values(UnitType).includes(unit),
-            ),
-            nations: sliderToNationsConfig(
-              this.nations,
-              this.defaultNationCount,
-            ),
-            ...(this.goldMultiplier && this.goldMultiplierValue
-              ? { goldMultiplier: this.goldMultiplierValue }
-              : {}),
-            ...(this.startingGold && this.startingGoldValue !== undefined
-              ? {
-                  startingGold: Math.round(this.startingGoldValue * 1_000_000),
-                }
-              : {}),
-            ...(this.customAlliances
-              ? { customAllianceDuration: this.customAllianceMinutes ?? 0 }
-              : {}),
-            ...(this.waterNukes ? { waterNukes: true } : {}),
-            ...(this.doomsdayClock
-              ? {
-                  doomsdayClock: {
-                    enabled: true,
-                    speed: this.doomsdayClockSpeed,
-                  },
-                }
-              : {}),
-            ...(this.overtime
-              ? {
-                  overtime: {
-                    enabled: true,
-                    startMinutes: this.overtimeStartMinutes ?? 30,
-                  },
-                }
-              : {}),
-          },
-          lobbyCreatedAt: Date.now(), // ms; server should be authoritative in MP
+          config,
+          lobbyCreatedAt: Date.now(),
         },
         source: "singleplayer",
       };
-    });
+    }, closeOnSuccess);
   }
 
   private handleLoadSavedGame = (e: Event) => {
@@ -1261,16 +1232,18 @@ export class SinglePlayerModal extends BaseModal {
 
   /**
    * What every solo start shares: the busy button, the starting overlay, the
-   * player's name and cosmetics, the midgame ad and the join-lobby dispatch.
+   * player's name and cosmetics, and the join-lobby dispatch.
    * `build` makes the event once the name and cosmetics are known, before
-   * the ad; throwing from it abandons the start (and reaches the caller).
+   * dispatch; throwing from it abandons the start (and reaches the caller).
    */
   private async launch(
     build: (
       prepared: StartPreparation,
       usernameInput: UsernameInput | null,
     ) => Promise<JoinLobbyEvent>,
+    closeOnSuccess = true,
   ): Promise<void> {
+    if (this.starting) return;
     // Everything past this point awaits something, some of it network-bound.
     // Hold the button in its busy state until join-lobby is away so the wait
     // reads as loading rather than as a dead click.
@@ -1299,30 +1272,12 @@ export class SinglePlayerModal extends BaseModal {
       // Retired while this was resolving — the modal was closed, and possibly
       // reopened and started again. The live attempt owns the start; this one
       // would otherwise race it into join-lobby with stale settings.
-      //
-      // A start has exactly two side effects that leave this component, and
-      // BOTH must sit behind this check. Anything added here that escapes the
-      // component needs the same gate:
-      //   1. awaitMidgameAd() — shows the player a real ad, so an abandoned
-      //      attempt reaching it advertises a game that never starts, and a
-      //      reopened modal can put a second request in flight beside it.
-      //   2. the join-lobby dispatch — and everything downstream of it,
-      //      including Main's gameplayStart() and incrementGamesPlayed().
-      // resolveNameAndCosmetics() above is deliberately NOT gated: its only
-      // writes are validating stored cosmetic selections against the catalog
-      // and profile, which happens on any cosmetics resolution (menu
-      // background, store, inventory) rather than as a consequence of this
-      // start.
+
       if (attempt !== this.startAttempt) return;
 
       const detail = await build(prepared, usernameInput);
 
       // Building can wait on the network (a saved game's download).
-      if (attempt !== this.startAttempt) return;
-
-      await this.awaitMidgameAd();
-
-      // The ad is long enough that the modal can be closed while it runs.
       if (attempt !== this.startAttempt) return;
 
       this.dispatchEvent(
@@ -1336,7 +1291,8 @@ export class SinglePlayerModal extends BaseModal {
       // canPlay() refusal hides it. Disowning it keeps the close below (and
       // any later onClose) from taking it down mid game-load.
       this.overlayAttempt = 0;
-      this.close();
+      // A direct start from the menu has no form to reset or page to leave.
+      if (closeOnSuccess) this.close();
     } finally {
       // Only if this attempt is still the live one: a retired attempt
       // settling later must not clear the busy state of the one that
@@ -1353,21 +1309,14 @@ export class SinglePlayerModal extends BaseModal {
     }
   }
 
-  private async loadNationCount() {
-    const currentMap = this.selectedMap;
-    try {
-      const mapData = this.mapLoader.getMapData(currentMap);
-      const manifest = await mapData.manifest();
-      // Only update if the map hasn't changed
-      if (this.selectedMap === currentMap) {
-        this.defaultNationCount = manifest.nations.length;
-        this.nations = this.compactMap
-          ? Math.max(0, Math.floor(manifest.nations.length * 0.25))
-          : manifest.nations.length;
-      }
-    } catch (error) {
-      console.warn("Failed to load nation count", error);
-      // Leave existing values unchanged so the UI stays consistent
-    }
+  // Selecting a map and immediately pressing Start must use that map's
+  // nation count, even if the thumbnail or map files haven't loaded yet.
+  private resetNationCount() {
+    const map = maps.find((entry) => entry.type === this.selectedMap);
+    const count = map?.defaultNationCount ?? 0;
+    this.defaultNationCount = count;
+    this.nations = this.compactMap
+      ? getNationsForCompactMap(count, count, true)
+      : count;
   }
 }

@@ -240,6 +240,13 @@ describe("Impassable Terrain", () => {
     expect(player.canAttack(game.ref(WALL_X, 50))).toBe(false);
   });
 
+  test("quick-play neutral clicks cannot cross an impassable wall", () => {
+    game.config().quickPlay = true;
+    player.conquer(game.ref(10, 10));
+    expect(player.canAttack(game.ref(WALL_X - 1, 50))).toBe(true);
+    expect(player.canAttack(game.ref(WALL_X + WALL_WIDTH, 50))).toBe(false);
+  });
+
   test("canAttack returns false for impassable tiles even when adjacent to owned land", () => {
     player.conquer(game.ref(WALL_X - 1, 50));
     expect(player.canAttack(game.ref(WALL_X, 50))).toBe(false);

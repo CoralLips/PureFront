@@ -122,6 +122,25 @@ describe("GameRightSidebar end timer warnings", () => {
     expect(toasts).toHaveLength(0);
   });
 
+  it("freezes the elapsed quick clock at the winning tick without any countdown", async () => {
+    const { sidebar, state, eventBus } = createSidebar({ maxTimerValue: null });
+    Object.assign(sidebar.game, { quickPlay: true });
+    for (const seconds of [240, 300, 540, 600, 621]) {
+      state.elapsedSeconds = seconds;
+      sidebar.tick();
+      await sidebar.updateComplete;
+    }
+    expect(toasts).toHaveLength(0);
+    state.elapsedSeconds = 625;
+    eventBus.emit(new SendWinnerEvent(undefined, {}));
+    state.elapsedSeconds = 650;
+    sidebar.tick();
+    await sidebar.updateComplete;
+    expect(
+      sidebar.querySelector("[data-game-timer]")?.textContent?.trim(),
+    ).toBe("10:25");
+  });
+
   it("does not fire the toast after a winner is declared", async () => {
     const { eventBus, setRemainingSeconds } = createSidebar();
 

@@ -17,6 +17,7 @@ import { Client } from "./Client";
 import { GamePhase, GameServer, JoinResult } from "./GameServer";
 import { Gatekeeper, noopGatekeeper } from "./Gatekeeper";
 import { ClientAuth, clientAuth } from "./JoinVerify";
+import { isLanMode } from "./LanMode";
 
 export interface ClientSegmentCount {
   platform: Client["platform"];
@@ -49,7 +50,10 @@ export class GameManager {
   // Leaving the Lobby phase (start/fill/expiry) delists them automatically.
   public listedLobbies(): GameServer[] {
     return Array.from(this.games.values()).filter(
-      (g) => g.phase() === GamePhase.Lobby && !g.isPublic() && g.isListed(),
+      (g) =>
+        g.phase() === GamePhase.Lobby &&
+        !g.isPublic() &&
+        (isLanMode() || g.isListed()),
     );
   }
 

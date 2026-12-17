@@ -527,7 +527,6 @@
     "traitor_neighbor_info": "Вы можете безнаказанно разорвать союз с предателем."
   },
   "cosmetics": {
-    "adfree": "пожизненно без рекламы!",
     "artist_label": "Художник:",
     "color_label": "Цвет:",
     "common": "Обычный",
@@ -775,13 +774,6 @@
     "unit_voluntarily_deleted": "Юнит добровольно удалён",
     "wants_to_renew_alliance": "{name} хочет продлить ваш союз"
   },
-  "featured_stream": {
-    "expand": "Развернуть",
-    "hide_today": "Скрыть на сегодня",
-    "live": "В ЭФИРЕ",
-    "minimize": "Свернуть",
-    "open_on_twitch": "Открыть {channel} на Twitch"
-  },
   "friends": {
     "accept": "Принять",
     "add_friend": "Добавить друга",
@@ -872,8 +864,6 @@
     "water_nukes": "Водные бомбы"
   },
   "game_starting_modal": {
-    "code_license": "Код лицензирован согласно AGPL-3.0 (без гарантий)",
-    "credits": "Благодарности",
     "title": "Игра начинается..."
   },
   "game_timer": {
@@ -1263,7 +1253,6 @@
   "main": {
     "account": "Аккаунт",
     "clans": "Кланы",
-    "copyright": "© OpenFront™ и участники",
     "create": "Создать лобби",
     "discord_avatar_alt": "Аватар профиля Discord",
     "github": "GitHub",
@@ -1452,14 +1441,6 @@
   },
   "map_layers": {
     "label": "метка"
-  },
-  "marketing_consent": {
-    "body": "Новости и обновления по эл. почте. Можно изменить в любое время в профиле.",
-    "dismiss": "Отклонить",
-    "error": "Не удалось сохранить. Попробуйте снова.",
-    "no": "Нет, спасибо",
-    "title": "Хотите быть в курсе новостей OpenFront?",
-    "yes": "Да, пожалуйста"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "Не удалось проверить членство в клане. Попробуйте снова.",
@@ -1762,12 +1743,6 @@
     "upcoming": "Ожидаемые",
     "waiting_for_players": "Ожидание игроков"
   },
-  "purchase_nudge": {
-    "body": "Похоже, вам нравится играть в OpenFront! Пожалуйста, поддержите нас, сделав покупку — любая покупка пожизненно избавит вас от рекламы.",
-    "close": "Закрыть",
-    "title": "Нравится OpenFront?",
-    "visit_store": "Посетить магазин"
-  },
   "radial_menu": {
     "delete_unit_description": "Нажмите, чтобы удалить ближайший юнит",
     "delete_unit_title": "Удалить юнит",
@@ -1858,12 +1833,6 @@
   "steam_user_header": {
     "avatar_alt": "Аватар Steam",
     "default_name": "Игрок Steam"
-  },
-  "steam_wishlist": {
-    "cta": "Добавить в список желаемого",
-    "on_steam": "OpenFront в Steam",
-    "release": "Выпуск III квартала 2026",
-    "title": "Добавьте OpenFront в список желаемого в Steam!"
   },
   "store": {
     "already_owned": "Вы уже приобрели этот товар. Средства не списаны.",
@@ -1977,12 +1946,6 @@
     "tribes_purchase_description": "Ваше имя будет присвоено боту-племени в настоящих сетевых матчах. Оно станет доступно сразу же.",
     "tribes_purchase_heading": "Покупка названия племени",
     "your_tribes_heading": "Ваши названия племён"
-  },
-  "streaming_now": {
-    "live_count": "{count} в эфире",
-    "title": "Текущие эфиры",
-    "viewers": "Зрители: {count}",
-    "watch": "Смотреть {name}"
   },
   "subscription_modal": {
     "browse": "Просмотреть подписки",
@@ -2323,10 +2286,7 @@
   },
   "win_modal": {
     "died": "Вы погибли",
-    "discord_description": "Общайтесь с игроками, открывайте новые возможности и выигрывайте призы!",
     "exit": "Выйти из игры",
-    "join_discord": "Присоединяйтесь к нашему сообществу в Discord!",
-    "join_server": "Присоединиться к серверу",
     "keep": "Продолжить игру",
     "match_cancelled": "Матч отменён: не все игроки появились",
     "nation_won": "Нация {nation} победила!",
@@ -2335,8 +2295,6 @@
     "other_won": "Игрок {player} победил!",
     "requeue": "Играть снова",
     "spectate": "Наблюдать",
-    "support_openfront": "Поддержите OpenFront!",
-    "territory_pattern": "Купите скин территории, чтобы избавиться от рекламы!",
     "you_won": "Вы победили!",
     "your_team": "Ваша команда победила!",
     "youtube_tutorial": "Нужна помощь?"

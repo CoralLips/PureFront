@@ -128,6 +128,7 @@ export class UnitDisplay extends LitElement implements Controller {
   }
 
   render() {
+    if (this.game?.quickPlay) return null;
     const myPlayer = this.game?.myPlayer();
     if (
       !this.game ||

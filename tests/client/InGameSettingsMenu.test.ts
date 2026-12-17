@@ -18,6 +18,7 @@ import {
 import { PauseGameIntentEvent } from "../../src/client/Transport";
 import "../../src/client/UserSettingModal";
 import type { UserSettingModal } from "../../src/client/UserSettingModal";
+import type { GameView } from "../../src/client/view";
 
 type TestMenu = SettingsModal & { updateComplete: Promise<unknown> };
 type TestSettings = UserSettingModal & {
@@ -265,6 +266,100 @@ describe("in-game menu opens the shared settings modal", () => {
       "game_settings.infinite_troops",
       "game_settings.gold_multiplier: x3",
     ]);
+  });
+
+  it("omits unavailable controls only for the running quick game", async () => {
+    const config = {
+      ...publicFfa,
+      gameType: GameType.Singleplayer,
+      maxTimerValue: 5,
+      disableAlliances: true,
+      hostCheats: { infiniteTroops: true },
+      disabledUnits: Object.values(UnitType),
+    };
+    menu.gameConfig = config;
+    const game = (quickPlay: boolean) =>
+      ({
+        quickPlay,
+        config: () => ({ gameConfig: () => config, isReplay: () => false }),
+      }) as unknown as GameView;
+    menu.game = game(true);
+    await openMenu();
+    expect(menu.querySelector("[data-game-modifiers]")).toBeNull();
+    expect(menu.textContent).not.toContain("user_setting.development_only");
+    openSettingsRow()!.click();
+    await settle();
+    expect(settings.querySelector("#alert-frame-toggle")).not.toBeNull();
+    expect(settings.querySelector("#anonymous-names-toggle")).toBeNull();
+    expect(
+      settings.querySelector("#alert-frame-toggle[description]"),
+    ).toBeNull();
+    expect(settings.querySelector("#attack-ratio-slider")).not.toBeNull();
+    expect(
+      settings.querySelector("#attacking-troops-overlay-toggle"),
+    ).not.toBeNull();
+    expect(
+      settings.querySelector(
+        "#cursor_cost_label-toggle, #snap-build-preview-toggle, #left-click-toggle",
+      ),
+    ).toBeNull();
+    expect(
+      settings.querySelector(
+        '[label="user_setting.nuke_alliance_safety_label"]',
+      ),
+    ).toBeNull();
+
+    settings.setActiveTab("keybinds");
+    await settle();
+    const bind = (action: string) =>
+      settings.querySelector(`setting-keybind[action="${action}"]`);
+    for (const action of [
+      "groundAttack",
+      "retaliateAttack",
+      "attackRatioUp",
+      "pauseGame",
+      "zoomIn",
+    ]) {
+      expect(bind(action)).not.toBeNull();
+    }
+    const unavailable = [
+      "buildCity",
+      "buildMenuModifier",
+      "boatAttack",
+      "selectAllWarships",
+      "swapDirection",
+      "requestAlliance",
+      "quickChat",
+    ];
+    for (const action of unavailable) expect(bind(action)).toBeNull();
+
+    settings.setActiveTab("graphics");
+    await settle();
+    expect(settings.querySelector("#hud-opacity-slider")).not.toBeNull();
+    expect(settings.querySelector("graphics-preset-selector")).not.toBeNull();
+    expect(settings.textContent).not.toContain(
+      "user_setting.graphics_preset_desc",
+    );
+    expect(settings.querySelector("#graphics-advanced-toggle")).toBeNull();
+    settings.close();
+    await settle();
+    expect(menu.querySelector("[data-game-modifiers]")).toBeNull();
+    menu.game = game(false);
+    await settle();
+    expect(menu.querySelector("[data-disabled-units]")).not.toBeNull();
+    expect(menu.querySelector("[data-modifier-tags]")).not.toBeNull();
+    expect(menu.querySelector("[data-host-cheats]")).not.toBeNull();
+    expect(menu.textContent).toContain("user_setting.development_only");
+    openSettingsRow()!.click();
+    await settle();
+    expect(settings.querySelector("#snap-build-preview-toggle")).not.toBeNull();
+    expect(settings.querySelector("#anonymous-names-toggle")).not.toBeNull();
+    expect(
+      settings.querySelector("#alert-frame-toggle[description]"),
+    ).not.toBeNull();
+    settings.setActiveTab("keybinds");
+    await settle();
+    for (const action of unavailable) expect(bind(action)).not.toBeNull();
   });
 
   it("leaves the modifiers out of a game without any", async () => {

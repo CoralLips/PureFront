@@ -27,6 +27,7 @@ import type {
 } from "../../snapshot/SnapshotContext";
 import { AttackExecution } from "../AttackExecution";
 import { hasHighStartingGold } from "../nation/NationUtils";
+import { planQuickPush } from "../nation/QuickDefense";
 import { TransportShipExecution } from "../TransportShipExecution";
 import { closestTwoTiles } from "../Util";
 
@@ -192,11 +193,20 @@ export abstract class AiAttackBehavior {
       return false;
     }
 
+    const focus =
+      this.game.troopFlow &&
+      target.isPlayer() &&
+      this.player.type() === PlayerType.Nation
+        ? planQuickPush(this.game, this.player, target)
+        : undefined;
     this.game.addExecution(
       new AttackExecution(
         troops,
         this.player,
         target.isPlayer() ? target.id() : this.game.terraNullius().id(),
+        null,
+        true,
+        focus,
       ),
     );
     return true;

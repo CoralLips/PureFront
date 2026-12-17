@@ -1,11 +1,16 @@
-import { GameMapType, GameType } from "@openfront/engine-api/game/GameTypes";
+import {
+  Difficulty,
+  GameMapType,
+  GameType,
+  isDifficulty,
+} from "@openfront/engine-api/game/GameTypes";
 import { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { PublicGameInfo, PublicGames } from "@openfront/shared/WireSchemas";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import { ClientEnv } from "src/client/ClientEnv";
+import { keyed } from "lit/directives/keyed.js";
+import { ClientEnv, NoServerError } from "src/client/ClientEnv";
 import { getDesktopSessionState } from "./Auth";
-import "./components/IOSAddToHomeScreenBanner";
 import {
   canJoinTrustedLobby,
   lobbyCard,
@@ -15,6 +20,8 @@ import {
   viewerIsSignedIn,
   viewerIsTrusted,
 } from "./components/LobbyCard";
+import "./components/IOSAddToHomeScreenBanner";
+import "./components/LanConnectionInfo";
 import {
   getDesktopUpdateState,
   isDesktopShell,
@@ -27,7 +34,8 @@ import { gamePortal } from "./GamePortal";
 import type { HostLobbyModal } from "./HostLobbyModal";
 import { showInGameAlert } from "./InGameModal";
 import type { JoinLobbyModal } from "./JoinLobbyModal";
-import { whenModalLoaded } from "./LazyModals";
+import { isLanMode } from "./LanMode";
+import { loadModal, whenModalLoaded } from "./LazyModals";
 import { PublicLobbySocket } from "./LobbySocket";
 import { JoinLobbyEvent } from "./Main";
 import {
@@ -40,12 +48,26 @@ import {
   type BackendReachabilityDetail,
 } from "./ServerList";
 import type { SinglePlayerModal } from "./SinglePlayerModal";
+import { terrainMapFileLoader } from "./TerrainMapFileLoader";
+import { isTerritoryHome } from "./TerritoryHome";
+import "./components/TerritoryPreview";
+import "./styles/territory.css";
 import { lastUserMeResponse } from "./UserMeBroadcast";
-import { UsernameInput } from "./UsernameInput";
+import { type UsernameInput } from "./UsernameInput";
+import "./UsernameInput";
+import {
+  getQuickMap,
+  QUICK_DIFFICULTY,
+  QUICK_MAPS,
+  QUICK_OPPONENT_OPTIONS,
+  quickMapFor,
+  quickOpponentCount,
+} from "./utilities/GameConfigHelpers";
 import {
   calculateServerTimeOffset,
   getGameModeLabel,
   getGamesPlayed,
+  getMapName,
   getSecondsUntilServerTimestamp,
   reloadForUpdate,
   renderDuration,
@@ -297,6 +319,16 @@ export function shouldBlockJoin(
 
 @customElement("game-mode-selector")
 export class GameModeSelector extends LitElement {
+  @state() private quickMap = this.initialMap();
+  @state() private quickOpponents: number | "default" = "default";
+  @state() private quickDifficulty: Difficulty = QUICK_DIFFICULTY;
+
+  private initialMap() {
+    const remembered = document.documentElement.dataset.territoryMap;
+    return remembered ? quickMapFor(remembered as GameMapType) : getQuickMap();
+  }
+  @state() private choosingMap = false;
+  @state() private launchingSolo = false;
   @state() private lobbies: PublicGames | null = null;
   @state() private inputValid: boolean = true;
   @state() private desktopUpdateState: DesktopUpdateState | null = null;
@@ -316,6 +348,7 @@ export class GameModeSelector extends LitElement {
   // only stops it when a game actually starts (prestart/join), so it is still
   // listening during the whole lobby wait.
   private inLobby = false;
+  private joinSequence = 0;
   // Whether Main wants the feed open at all (false from game start until the
   // player is back at the menu). Kept apart from the socket's own state so a
   // session change can close and reopen the feed without forgetting that.
@@ -470,6 +503,7 @@ export class GameModeSelector extends LitElement {
   }
 
   private onJoinLobby = () => {
+    this.joinSequence++;
     this.inLobby = true;
   };
 
@@ -552,6 +586,7 @@ export class GameModeSelector extends LitElement {
    * snapshot and re-primes the list from the server.
    */
   public start() {
+    if (isTerritoryHome()) return;
     this.openLobbyFeed();
   }
 
@@ -649,13 +684,315 @@ export class GameModeSelector extends LitElement {
     }
   }
 
+  private renderRoomList() {
+    const rooms = this.lobbies?.games?.hosted ?? [];
+    let server: string | null = null;
+    let serverUrl: string | undefined;
+    try {
+      serverUrl = ClientEnv.serverHttpBase();
+      server = new URL(serverUrl).host;
+    } catch (error) {
+      // A static page may not know its game server until the list arrives.
+      if (!(error instanceof NoServerError)) throw error;
+    }
+    return html`<section
+      class="rounded-lg border border-white/10 bg-surface/60 px-3 py-2"
+      data-room-list
+    >
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+        <h2 class="text-white text-sm font-bold shrink-0">
+          ${translateText("room_list.title")}
+        </h2>
+        ${server ? html`<span class="min-w-0 truncate text-xs text-white/50" title=${serverUrl} data-room-server>${translateText("room_list.server", { server })}</span>` : nothing}
+        ${rooms.length === 0 ? html`<span class="text-xs text-white/50 ml-auto" data-room-empty>${translateText(this.lobbies === null ? "room_list.connecting" : "room_list.empty")}</span>` : nothing}
+      </div>
+      ${
+        rooms.length > 0
+          ? html`<div
+              class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3"
+              data-room-grid
+            >
+              ${rooms.map((room) => html`<div class="h-56 min-w-0">${this.renderLobbyCard(room, room.gameID)}</div>`)}
+            </div>`
+          : nothing
+      }
+    </section>`;
+  }
+
   render() {
+    if (isTerritoryHome()) return this.renderTerritoryHome();
+    return html`${this.renderMain()}
+      <div class="mt-4 flex flex-col gap-2 px-4 sm:px-0" data-room-browser>
+        ${isLanMode() ? html`<lan-connection-info></lan-connection-info>` : nothing}
+        ${this.renderRoomList()}
+      </div>`;
+  }
+
+  private renderTerritoryHome() {
+    const map = this.quickMap;
+    const name = getMapName(map) ?? map;
+    const busy = this.launchingSolo;
+    const recommended = quickOpponentCount(map);
+    const count =
+      this.quickOpponents === "default" ? recommended : this.quickOpponents;
+    const other = (offset: number) => {
+      const i = QUICK_MAPS.findIndex((type) => type === map);
+      this.quickMap =
+        QUICK_MAPS[(i + offset + QUICK_MAPS.length) % QUICK_MAPS.length];
+    };
+    const arrow = (direction: number) =>
+      html`<button
+        class="territory-arrow"
+        ?disabled=${busy}
+        type="button"
+        aria-label=${translateText(direction < 0 ? "quick_play.prev_map" : "quick_play.next_map")}
+        @click=${() => other(direction)}
+      >
+        <svg
+          width="19"
+          height="19"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d=${direction < 0 ? "m15 5-7 7 7 7" : "m9 5 7 7-7 7"} />
+        </svg>
+      </button>`;
+    return html`<section
+      class="territory-home"
+      data-quick-play
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key === "Escape" && this.choosingMap) this.closeMapList();
+      }}
+    >
+      <div class="territory-atlas">
+        <div class="territory-map-head">
+          <h2 aria-live="polite">${name}</h2>
+          <button
+            class="territory-shuffle"
+            data-quick-shuffle
+            type="button"
+            ?disabled=${busy}
+            @click=${() => {
+              this.quickMap = getQuickMap(map);
+              this.choosingMap = false;
+            }}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-3.5M14 9c1.7-2.4 3-3 5-3h2m-3-3 3 3-3 3"
+              />
+            </svg>
+            ${translateText("quick_play.roll")}
+          </button>
+        </div>
+        <div class="territory-map-frame">
+          <button
+            type="button"
+            class="territory-preview"
+            ?disabled=${busy}
+            aria-label=${translateText("quick_play.choose") + " · " + name}
+            aria-expanded=${this.choosingMap}
+            data-quick-pick
+            @click=${() => this.toggleMapList()}
+          >
+            ${keyed(
+              map,
+              html`<territory-preview .map=${map}>
+                <img
+                  src=${terrainMapFileLoader.getMapData(map).webpPath}
+                  alt=""
+                  draggable="false"
+                />
+              </territory-preview>`,
+            )}
+          </button>
+          ${
+            this.choosingMap
+              ? html`<div
+                  class="territory-choices"
+                  role="group"
+                  aria-label=${translateText("quick_play.choose")}
+                >
+                  ${QUICK_MAPS.map(
+                    (type) =>
+                      html`<button
+                        type="button"
+                        ?disabled=${busy}
+                        aria-pressed=${map === type}
+                        data-quick-map=${type}
+                        @click=${() => {
+                          this.quickMap = type;
+                          this.closeMapList();
+                        }}
+                      >
+                        <img
+                          draggable="false"
+                          alt=""
+                          src=${terrainMapFileLoader.getMapData(type).webpPath}
+                        />
+                        <span>${getMapName(type) ?? type}</span>
+                      </button>`,
+                  )}
+                </div>`
+              : nothing
+          }
+        </div>
+        <div class="territory-map-controls">
+          ${arrow(-1)}
+          <button
+            class="territory-choose"
+            type="button"
+            data-map-toggle
+            aria-expanded=${this.choosingMap}
+            @click=${() => this.toggleMapList()}
+            ?disabled=${busy}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              aria-hidden="true"
+            >
+              <rect x="1" y="1" width="5" height="5" rx="1" />
+              <rect x="10" y="1" width="5" height="5" rx="1" />
+              <rect x="1" y="10" width="5" height="5" rx="1" />
+              <rect x="10" y="10" width="5" height="5" rx="1" />
+            </svg>
+            ${translateText(this.choosingMap ? "common.back" : "quick_play.choose")}
+          </button>
+          ${arrow(1)}
+        </div>
+      </div>
+      <div class="territory-launch">
+        <h1>${translateText("quick_play.title")}</h1>
+        <p class="territory-rule">
+          ${translateText("quick_play.goal", { count })}
+        </p>
+        <p class="territory-rule">${translateText("quick_play.duel")}</p>
+        <username-input></username-input>
+        <div class="territory-settings">
+          <label>
+            <span>${translateText("quick_play.opponents")}</span>
+            <select
+              data-quick-opponents
+              ?disabled=${busy}
+              @change=${(e: Event) => {
+                const value = (e.currentTarget as HTMLSelectElement).value;
+                this.quickOpponents =
+                  QUICK_OPPONENT_OPTIONS.find((n) => String(n) === value) ??
+                  "default";
+              }}
+            >
+              <option
+                value="auto"
+                ?selected=${this.quickOpponents === "default"}
+              >
+                ${translateText("quick_play.auto")} · ${recommended}
+              </option>
+              ${QUICK_OPPONENT_OPTIONS.map(
+                (n) =>
+                  html`<option
+                    value=${n}
+                    ?selected=${this.quickOpponents === n}
+                  >
+                    ${n}
+                  </option>`,
+              )}
+            </select>
+          </label>
+          <label>
+            <span>${translateText("quick_play.difficulty")}</span>
+            <select
+              data-quick-difficulty
+              ?disabled=${busy}
+              @change=${(e: Event) => {
+                const value = (e.currentTarget as HTMLSelectElement).value;
+                if (isDifficulty(value)) this.quickDifficulty = value;
+              }}
+            >
+              ${Object.values(Difficulty).map(
+                (level) =>
+                  html`<option
+                    value=${level}
+                    ?selected=${this.quickDifficulty === level}
+                  >
+                    ${translateText(`difficulty.${level.toLowerCase()}`)}
+                  </option>`,
+              )}
+            </select>
+          </label>
+        </div>
+        <button
+          type="button"
+          class="territory-go"
+          data-quick-start
+          ?disabled=${busy || !this.inputValid}
+          aria-busy=${busy}
+          @click=${() => this.openQuickPlay()}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              d="M6 4.8a1.5 1.5 0 0 1 2.3-1.27l12 7.2a1.5 1.5 0 0 1 0 2.54l-12 7.2A1.5 1.5 0 0 1 6 19.2z"
+            />
+          </svg>
+          ${translateText(busy ? "game_settings.starting" : "quick_play.play")}
+        </button>
+      </div>
+    </section>`;
+  }
+
+  private async toggleMapList() {
+    if (this.choosingMap) return this.closeMapList();
+    this.choosingMap = true;
+    await this.updateComplete;
+    this.querySelector<HTMLElement>(
+      '[data-quick-map][aria-pressed="true"]',
+    )?.focus({ preventScroll: true });
+  }
+
+  private async closeMapList() {
+    this.choosingMap = false;
+    await this.updateComplete;
+    this.querySelector<HTMLElement>("[data-map-toggle]")?.focus({
+      preventScroll: true,
+    });
+  }
+
+  private renderMain() {
     const ffa = this.lobbies?.games?.["ffa"]?.[0];
     const teams = this.lobbies?.games?.["team"]?.[0];
     const special = this.lobbies?.games?.["special"]?.[0];
     // The hero slot holds the spinner, then the FFA card; loaded without one
     // it goes and the upcoming column takes the whole row.
-    const heroSlot = this.lobbies === null || ffa !== undefined;
+    // LAN hosts do not schedule public games. Never show placeholder cards
+    // for rooms this server is known not to create.
+    const showPublicLobbies = !isLanMode() || Boolean(ffa ?? teams ?? special);
+    const heroSlot =
+      showPublicLobbies && (this.lobbies === null || ffa !== undefined);
     // A lone secondary card takes both of the column's card rows.
     const cardRows =
       teams && special
@@ -669,31 +1006,38 @@ export class GameModeSelector extends LitElement {
     // reading-flow keeps focus order following the rows (Chromium only).
     return html`
       <div
-        class="flex flex-col gap-4 w-full px-4 pb-4 mx-auto sm:px-0 sm:pb-0 sm:grid sm:grid-cols-[2fr_1fr] sm:grid-rows-[auto_min(24rem,40vh)_auto_auto] desktop:sm:grid-rows-[auto_40vh_auto_auto] sm:[reading-flow:grid-rows]"
+        data-home-actions
+        class="flex flex-col gap-4 w-full px-4 pb-4 mx-auto sm:px-0 sm:pb-0 ${
+          showPublicLobbies
+            ? "sm:grid sm:grid-cols-[2fr_1fr] sm:grid-rows-[auto_min(24rem,40vh)_auto_auto] desktop:sm:grid-rows-[auto_40vh_auto_auto] sm:[reading-flow:grid-rows]"
+            : ""
+        }"
       >
         <ios-add-to-home-screen-banner
           class="no-game-portal [&:empty]:hidden sm:col-span-2 sm:row-start-1"
         ></ios-add-to-home-screen-banner>
 
-        <div class="flex gap-4 h-14 sm:col-span-2 sm:row-start-3">
-          <div class="flex-[2]">
-            ${this.renderSmallActionCard(
-              translateText("main.solo"),
-              this.openSinglePlayerModal,
-              PRIMARY_ACTION,
-            )}
+        <div class="flex flex-col gap-4 sm:col-span-2 sm:row-start-3">
+          <div class="flex gap-4 h-14">
+            <div class="flex-[2]">
+              ${this.renderSmallActionCard(
+                translateText("main.solo"),
+                this.openSinglePlayerModal,
+                PRIMARY_ACTION,
+              )}
+            </div>
+            ${
+              getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES
+                ? html`<div class="flex-1">
+                    ${this.renderSmallActionCard(
+                      translateText("main.tutorial"),
+                      this.startTutorial,
+                      TUTORIAL_ACTION,
+                    )}
+                  </div>`
+                : nothing
+            }
           </div>
-          ${
-            getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES
-              ? html`<div class="flex-1">
-                  ${this.renderSmallActionCard(
-                    translateText("main.tutorial"),
-                    this.startTutorial,
-                    TUTORIAL_ACTION,
-                  )}
-                </div>`
-              : nothing
-          }
         </div>
         <div class="grid grid-cols-3 gap-4 h-14 sm:col-span-2 sm:row-start-4">
           ${this.renderSmallActionCard(
@@ -754,36 +1098,41 @@ export class GameModeSelector extends LitElement {
               </div>`
             : nothing
         }
-
-        <!-- Always rendered: the heading is the only way into the lobby browser. -->
-        <section
-          class="flex flex-col gap-4 min-w-0 sm:grid sm:grid-rows-[auto_1fr_1fr] sm:row-start-2 sm:min-h-0 sm:[reading-flow:grid-rows] ${
-            heroSlot ? "sm:col-start-2" : "sm:col-start-1 sm:col-span-2"
-          }"
-        >
-          ${
-            teams
-              ? html`<div class="min-w-0 sm:min-h-0 ${cardRows.teams}">
-                  ${this.renderLobbyCard(
-                    teams,
-                    getGameModeLabel(teams.gameConfig!),
-                  )}
-                </div>`
-              : nothing
-          }
-          ${
-            special
-              ? html`<div class="min-w-0 sm:min-h-0 ${cardRows.special}">
-                  ${this.renderLobbyCard(
-                    special,
-                    getGameModeLabel(special.gameConfig!),
-                  )}
-                </div>`
-              : nothing
-          }
-          ${this.renderUpcomingHeading()}
-        </section>
-
+        ${
+          showPublicLobbies
+            ? html`
+                <section
+                  class="flex flex-col gap-4 min-w-0 sm:grid sm:grid-rows-[auto_1fr_1fr] sm:row-start-2 sm:min-h-0 sm:[reading-flow:grid-rows] ${
+                    heroSlot ? "sm:col-start-2" : "sm:col-start-1 sm:col-span-2"
+                  }"
+                >
+                  ${
+                    teams
+                      ? html`<div class="min-w-0 sm:min-h-0 ${cardRows.teams}">
+                          ${this.renderLobbyCard(
+                            teams,
+                            getGameModeLabel(teams.gameConfig!),
+                          )}
+                        </div>`
+                      : nothing
+                  }
+                  ${
+                    special
+                      ? html`<div
+                          class="min-w-0 sm:min-h-0 ${cardRows.special}"
+                        >
+                          ${this.renderLobbyCard(
+                            special,
+                            getGameModeLabel(special.gameConfig!),
+                          )}
+                        </div>`
+                      : nothing
+                  }
+                  ${this.renderUpcomingHeading()}
+                </section>
+              `
+            : nothing
+        }
         ${
           this.showTrustRequired
             ? trustRequiredDialog(
@@ -844,6 +1193,10 @@ export class GameModeSelector extends LitElement {
   }
 
   private openRankedMenu = () => {
+    if (isLanMode()) {
+      void showInGameAlert(translateText("lan.ranked_unavailable"));
+      return;
+    }
     if (this.blockedFromApiAction()) return;
     if (!this.validateUsername()) return;
     window.showPage?.("page-ranked");
@@ -856,22 +1209,59 @@ export class GameModeSelector extends LitElement {
 
   private openSinglePlayerModal = () => {
     if (!this.validateUsername()) return;
-    whenModalLoaded("single-player-modal", () =>
-      (
-        document.querySelector("single-player-modal") as SinglePlayerModal
-      )?.open(),
-    );
+    const sequence = ++this.joinSequence;
+    whenModalLoaded("single-player-modal", () => {
+      if (!this.canOpenSolo(sequence)) return;
+      document.querySelector<SinglePlayerModal>("single-player-modal")?.open();
+    });
   };
+
+  private canOpenSolo(sequence: number) {
+    return (
+      this.isConnected &&
+      sequence === this.joinSequence &&
+      !this.closest("#page-play")?.classList.contains("hidden") &&
+      this.validateUsername()
+    );
+  }
+
+  private async openQuickPlay() {
+    if (this.launchingSolo || !this.validateUsername()) return;
+    const sequence = ++this.joinSequence;
+    this.launchingSolo = true;
+    try {
+      await loadModal("single-player-modal");
+      // A newer join or another page supersedes this lazy load. A rejected
+      // join may not emit leave-lobby; it must not prevent a new click.
+      if (!this.canOpenSolo(sequence)) return;
+      const solo = document.querySelector<SinglePlayerModal>(
+        "single-player-modal",
+      );
+      if (!solo) throw new Error("Missing single-player modal");
+      await solo.startQuickGame(
+        this.quickMap,
+        this.quickOpponents,
+        this.quickDifficulty,
+      );
+    } catch (error) {
+      console.error("Could not start quick play", error);
+      showToast(translateText("quick_play.failed"), "red");
+    } finally {
+      this.launchingSolo = false;
+    }
+  }
 
   // Handled in Main, which also serves the help page's tutorial button.
   private startTutorial = () => {
     if (!this.validateUsername()) return;
+    this.joinSequence++;
     document.dispatchEvent(new CustomEvent("start-tutorial"));
   };
 
   private openHostLobby = () => {
     if (this.blockedFromApiAction()) return;
     if (!this.validateUsername()) return;
+    this.joinSequence++;
     whenModalLoaded("host-lobby-modal", () =>
       (document.querySelector("host-lobby-modal") as HostLobbyModal)?.open(),
     );
@@ -880,6 +1270,7 @@ export class GameModeSelector extends LitElement {
   private openJoinLobby = () => {
     if (this.blockedFromApiAction()) return;
     if (!this.validateUsername()) return;
+    this.joinSequence++;
     whenModalLoaded("join-lobby-modal", () =>
       (document.querySelector("join-lobby-modal") as JoinLobbyModal)?.open(),
     );
@@ -1004,7 +1395,9 @@ export class GameModeSelector extends LitElement {
 
     let timeDisplay: string;
     let timeDisplayUppercase = false;
-    if (timeRemaining === undefined) {
+    if (lobby.publicGameType === "hosted" && timeRemaining === undefined) {
+      timeDisplay = translateText("room_list.waiting");
+    } else if (timeRemaining === undefined) {
       timeDisplay = renderDuration(this.defaultLobbyTime);
     } else if (timeRemaining > 0) {
       timeDisplay = renderDuration(timeRemaining);
@@ -1041,6 +1434,15 @@ export class GameModeSelector extends LitElement {
     if (!this.validateUsername()) return;
     if (!canJoinTrustedLobby(lobby, this.viewerTrusted)) {
       this.showTrustRequired = true;
+      return;
+    }
+
+    if (lobby.publicGameType === "hosted") {
+      whenModalLoaded("join-lobby-modal", () =>
+        (document.querySelector("join-lobby-modal") as JoinLobbyModal)?.open({
+          lobbyId: lobby.gameID,
+        }),
+      );
       return;
     }
 

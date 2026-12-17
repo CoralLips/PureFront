@@ -6,7 +6,7 @@
 //
 // openfront-desktop's `src/main/displayTypes.ts` is the SOURCE OF TRUTH for
 // every shape below. The two repositories cannot import from each other -- the
-// client is a submodule built from a public AGPL repo -- so these are mirrored
+// client is maintained separately from the shell -- so these are mirrored
 // by hand, the same arrangement `DesktopUpdateState` in DesktopShell.ts
 // already relies on. If you change one, change both.
 

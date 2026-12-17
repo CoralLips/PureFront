@@ -1,3 +1,4 @@
+import { PlayerType } from "@openfront/engine-api/game/GameTypes";
 import {
   ClientID,
   GameID,
@@ -67,11 +68,37 @@ export class Executor {
     // create execution
     switch (intent.type) {
       case "attack": {
+        const tile = intent.focusTile;
+        if (
+          intent.paint &&
+          (intent.targetID !== player.id() ||
+            tile === undefined ||
+            player.type() !== PlayerType.Human ||
+            !this.mg.config().usesTroopFlow())
+        )
+          return new NoOpExecution();
+        if (
+          tile === undefined ||
+          player.type() !== PlayerType.Human ||
+          !this.mg.config().usesTroopFlow()
+        ) {
+          return new AttackExecution(intent.troops, player, intent.targetID);
+        }
+        const map = this.mg.map();
+        if (
+          !map.isValidRef(tile) ||
+          !map.isLand(tile) ||
+          map.isImpassable(tile)
+        ) {
+          return new NoOpExecution();
+        }
         return new AttackExecution(
           intent.troops,
           player,
           intent.targetID,
           null,
+          true,
+          { map, tile, strength: intent.focusStrength, paint: intent.paint },
         );
       }
       case "cancel_attack":

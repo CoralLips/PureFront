@@ -299,7 +299,7 @@ describe("subscription-panel", () => {
         el.sub = granted();
         el.requestUpdate();
         await el.updateComplete;
-        expect(text()).toContain("free_play.ad_free_steam");
+        expect(text()).not.toContain("free_play.ad_free_steam");
       } finally {
         delete (window as unknown as { openfrontDesktop?: unknown })
           .openfrontDesktop;

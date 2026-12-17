@@ -29,6 +29,9 @@ uniform float uSaturation;         // 1 = full color, 0 = grayscale
 uniform float uTerritoryAlpha;     // absolute fill opacity; 1 = fully opaque
 uniform sampler2D uAffiliation;    // RGBA8 — alt-view relation colors (row 0)
 uniform float uAltFillAlpha;       // alt-view translucent fill opacity
+uniform highp sampler2D uTroops;   // R8, 0 = no data, 128 = balanced
+uniform highp sampler2D uPreviousTroops;
+uniform vec3 uTroopShade;          // transition progress, darken, lighten (zero in classic games)
 
 in vec2 vWorldPos;
 out vec4 fragColor;
@@ -134,6 +137,25 @@ void main() {
   if (uSaturation != 1.0) {
     float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
     color.rgb = mix(vec3(luma), color.rgb, uSaturation);
+  }
+
+  // Filter inside the territory only. A newly occupied tile has no previous
+  // sample to fade from. Preserve the original alpha so terrain stays visible.
+  if (uTroopShade.yz != vec2(0.0) && texelFetch(uBorderTex, tc, 0).r <= 0.25 &&
+      texelFetch(uTroops, tc, 0).r > 0.0) {
+    vec2 uv = vWorldPos / uMapSize;
+    float density = textureLod(uTroops, uv, 0.0).r;
+    if (uTroopShade.x < 1.0 && texelFetch(uPreviousTroops, tc, 0).r > 0.0) {
+      density = mix(textureLod(uPreviousTroops, uv, 0.0).r, density, uTroopShade.x);
+    }
+    // Give small departures from even strength more contrast without
+    // clipping peaks. Bytes 1, 128 and 255 still map to -1, 0 and 1.
+    float delta = max(1.0, density * 255.0) - 128.0;
+    float d = 3.0 * delta / (127.0 + 2.0 * abs(delta));
+    // Darken the weaker channels a little more to keep dense areas vivid.
+    float darken = uTroopShade.y * max(d, 0.0);
+    color.rgb *= (1.0 - darken) * mix(vec3(1.0), color.rgb, darken);
+    color.rgb = mix(color.rgb, vec3(1.0), uTroopShade.z * max(-d, 0.0));
   }
 
   color.a = uTerritoryAlpha;

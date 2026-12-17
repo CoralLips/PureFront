@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Je kan verraders verraden zonder zelf een verrader te worden."
   },
   "cosmetics": {
-    "adfree": "advertentievrij voor altijd!",
     "ai_label": "Gemaakt met AI hulp",
     "artist_label": "Artiest:",
     "color_label": "Kleur:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Eenheid vrijwillig verwijderd",
     "wants_to_renew_alliance": "{name} wil jullie alliantie vernieuwen"
   },
-  "featured_stream": {
-    "expand": "Uitklappen",
-    "hide_today": "Verbergen voor vandaag",
-    "live": "LIVE",
-    "minimize": "Minimaliseren",
-    "open_on_twitch": "Open {channel} op Twitch"
-  },
   "free_play": {
     "account": "Jouw account, statistieken, vrienden en cosmetica",
-    "ad_free_steam": "Geen advertenties in de Steam app, nooit",
     "after_grant_heading": "Na afloop krijg je nog steeds",
     "custom_lobbies": "Privé aangepaste lobby's met vrienden",
     "free_heading": "Gratis spelen inclusief",
@@ -1005,8 +996,6 @@
     "water_nukes": "Water Kernbommen"
   },
   "game_starting_modal": {
-    "code_license": "Code gelicenseerd onder AGPL-3.0 (geen garantie)",
-    "credits": "Credits",
     "title": "Spel gaat starten..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Account",
     "clans": "Clans",
-    "copyright": "© OpenFront™ en Bijdragers",
     "create": "Lobby aanmaken",
     "discord_avatar_alt": "Avatar Discord profiel",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "label"
-  },
-  "marketing_consent": {
-    "body": "Nieuws en updates via e-mail. Wijzig het op elk moment in je account.",
-    "dismiss": "Negeren",
-    "error": "Kan dat niet opslaan. Probeer het opnieuw.",
-    "no": "Nee bedankt",
-    "title": "Blijf bij met OpenFront?",
-    "yes": "Ja graag"
   },
   "matchmaking_modal": {
     "clan_queue_size": "Van [{clan}] in wachtrij: {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "Aankomende",
     "waiting_for_players": "Wachten op spelers"
   },
-  "purchase_nudge": {
-    "body": "Het lijkt erop dat je geniet van het spelen van OpenFront! Overweeg om ons te steunen door een aankoop te doen - elke aankoop maakt je advertentievrij voor het leven.",
-    "close": "Sluiten",
-    "title": "Tevreden met OpenFront?",
-    "visit_store": "Bezoek winkel"
-  },
   "radial_menu": {
     "delete_unit_description": "Klik om het dichtstbijzijnde gebouw te verwijderen",
     "delete_unit_title": "Verwijder gebouw",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Steam avatar",
     "default_name": "Steam speler"
   },
-  "steam_wishlist": {
-    "buy_cta": "Koop op Steam",
-    "buy_on_steam": "Koop OpenFront op Steam"
-  },
   "store": {
     "already_owned": "Je bezit dit item al. Er is niets in rekening gebracht.",
     "already_subscribed": "Al geabonneerd.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Je naam wordt toegewezen aan een bot stam in echte multiplayer games. Het gaat direct live.",
     "tribes_purchase_heading": "Koop een stam naam",
     "your_tribes_heading": "Jou stam namen"
-  },
-  "streaming_now": {
-    "live_count": "{count} aan het streamen",
-    "title": "Nu aan het streamen",
-    "viewers": "{count} aan het kijken",
-    "watch": "Kijk {name}"
   },
   "subscription_modal": {
     "browse": "Blader door abonnementen",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Je bent dood",
-    "discord_description": "Maak contact met spelers, ontdek nieuwe functies en win prijzen!",
     "exit": "Verlaat spel",
-    "join_discord": "Word lid van onze Discord-gemeenschap!",
-    "join_server": "Word lid van server",
     "keep": "Blijf spelen",
     "match_cancelled": "Wedstrijd geannuleerd — niet alle spelers zijn geplaatst",
     "nation_won": "Natie {nation} heeft gewonnen!",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} heeft gewonnen!",
     "requeue": "Opnieuw spelen",
     "spectate": "Toekijken",
-    "support_openfront": "Steun OpenFront!",
-    "territory_pattern": "Koop een skin om advertentievrij te gaan!",
     "you_won": "Je hebt gewonnen!",
     "your_team": "Je team heeft gewonnen!",
     "youtube_tutorial": "Wat hulp nodig?"

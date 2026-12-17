@@ -1,0 +1,390 @@
+/* The classic lobby and the match HUD keep their own sizing and controls. */
+html[data-territory] body:not(.in-game) {
+  background:
+    radial-gradient(ellipse at 26% 44%, #1a4763aa, transparent 56%),
+    linear-gradient(111deg, #0c2438, #071727 78%);
+}
+
+html[data-territory] body:not(.in-game):not(.page-open)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(#b0daf509 1px, transparent 1px),
+    linear-gradient(90deg, #b0daf509 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+html[data-territory] body:not(.page-open) main-layout > main {
+  padding: 0;
+}
+
+html[data-territory] body:not(.page-open) main-layout > main > div {
+  width: 100%;
+  max-width: none;
+  padding: 0;
+}
+
+.territory-page:not(.hidden) {
+  display: grid;
+  align-items: center;
+  min-height: calc(
+    100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
+  padding: 40px clamp(22px, 6vw, 124px);
+  color: #f2f9ff;
+  font-family: Inter, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+
+.territory-home {
+  position: relative;
+  width: min(100%, 1370px);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.67fr) minmax(310px, 1fr);
+  gap: clamp(34px, 7vw, 110px);
+  align-items: center;
+}
+
+.territory-home button {
+  cursor: pointer;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+
+.territory-home button:focus-visible,
+.territory-settings select:focus-visible,
+.territory-identity:focus-within {
+  outline: 2px solid #67caff;
+  outline-offset: 3px;
+}
+.territory-home button:disabled,
+.territory-settings select:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.territory-atlas {
+  width: 100%;
+  min-width: 0;
+}
+.territory-map-head,
+.territory-map-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.territory-map-head {
+  margin-bottom: 16px;
+}
+.territory-map-head h2 {
+  margin: 0;
+  font-size: clamp(21px, 2.1vw, 32px);
+  font-weight: 670;
+  line-height: 1.25;
+}
+.territory-home .territory-shuffle {
+  color: #bcd6e9;
+  font-size: 14px;
+  white-space: nowrap;
+  padding: 8px 0 8px 10px;
+}
+.territory-home .territory-shuffle:hover {
+  color: #fff;
+}
+.territory-map-frame {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  height: clamp(320px, min(33vw, 60dvh), 540px);
+  background: #0c2e48;
+  border-radius: 9px;
+  box-shadow:
+    0 0 0 1px #82b2d07a,
+    0 0 0 5px #03162975,
+    0 28px 70px #020b151f;
+}
+.territory-preview,
+.territory-choices,
+.territory-preview::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.territory-preview::after {
+  content: "";
+  pointer-events: none;
+  background:
+    linear-gradient(to right, #daefff0e 1px, transparent 1px),
+    linear-gradient(#daefff0e 1px, transparent 1px);
+  background-size: 10% 16.6667%;
+  box-shadow: inset 0 0 56px #06132445;
+}
+.territory-home .territory-preview:focus-visible {
+  outline-offset: -3px;
+}
+territory-preview,
+territory-preview img,
+territory-preview canvas {
+  display: block;
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+}
+.territory-choices {
+  background: #092238;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  overflow: auto;
+}
+.territory-home .territory-choices button {
+  position: relative;
+  min-height: 0;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  background: #10334c;
+  border-radius: 5px;
+  border: 1px solid #a8cbe435;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.1;
+}
+.territory-choices button img {
+  height: 94%;
+  width: 100%;
+  position: absolute;
+  inset: 3% 0;
+  object-fit: contain;
+  z-index: -1;
+}
+.territory-choices button span {
+  background: linear-gradient(transparent, #061420ed 50%);
+  width: 100%;
+  padding: 13px 3px 6px;
+  text-shadow: 0 1px 2px #000;
+}
+.territory-home .territory-choices button:is(:hover, [aria-pressed="true"]) {
+  border-color: #7bddff;
+  background: #185678;
+}
+.territory-map-controls {
+  margin-top: 17px;
+}
+.territory-map-controls button,
+.territory-settings select,
+.territory-identity {
+  border: 1px solid #85bad054;
+  border-radius: 7px;
+  background-color: #0a1e31a8;
+  min-height: 44px;
+}
+.territory-map-controls button:hover,
+.territory-settings select:hover:not(:disabled) {
+  background-color: #1a405e;
+  border-color: #80c1e99c;
+}
+.territory-map-controls .territory-choose {
+  flex: 1;
+  gap: 10px;
+  color: #daf0ff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.territory-arrow {
+  width: 53px;
+}
+.territory-launch {
+  width: min(100%, 435px);
+  justify-self: center;
+}
+.territory-launch h1 {
+  margin: 0 0 clamp(16px, 2.2vw, 30px);
+  font-size: clamp(40px, 4.5vw, 66px);
+  font-weight: 750;
+  line-height: 1.08;
+  letter-spacing: 0.025em;
+  text-wrap: balance;
+}
+.territory-rule {
+  font-size: clamp(14px, 1.06vw, 17px);
+  line-height: 1.8;
+  color: #c6dced;
+  text-wrap: pretty;
+}
+.territory-launch username-input {
+  display: block;
+  position: relative;
+  margin-top: clamp(20px, 3.1vw, 42px);
+}
+.territory-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 51px;
+  padding: 5px 13px;
+  color: #aac7dc;
+  background: #051525b0;
+  font-size: 14px;
+}
+.territory-identity input {
+  width: 0;
+  flex: 1;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: white;
+  letter-spacing: 0.025em;
+  padding: 5px 1px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  text-shadow: none;
+}
+.territory-error {
+  display: block;
+  color: #ffbfaa;
+  font-size: 13px;
+  padding-top: 8px;
+}
+.territory-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.territory-settings label {
+  position: relative;
+}
+.territory-settings span {
+  position: absolute;
+  inset: 6px auto auto 13px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #aac7dc;
+  pointer-events: none;
+}
+.territory-settings select {
+  width: 100%;
+  padding: 22px 8px 6px;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.territory-settings option {
+  color: #f2f9ff;
+  background: #0a1e31;
+}
+.territory-home .territory-go {
+  width: 100%;
+  margin-top: 17px;
+  border: 1px solid #55bdfe;
+  background: linear-gradient(#139fe9, #087ccd);
+  min-height: 59px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px #bcf0ff52,
+    0 3px #03528e,
+    0 8px 22px #0285db25;
+}
+.territory-go:hover:not(:disabled) {
+  background: #15a3ef;
+}
+.territory-go:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+@media (max-width: 800px) {
+  .territory-page:not(.hidden) {
+    padding: 22px 5vw 30px;
+  }
+  .territory-home {
+    grid-template-columns: 1fr;
+    width: min(100%, 530px);
+    gap: 30px;
+  }
+  .territory-launch {
+    width: 100%;
+  }
+  .territory-launch h1 {
+    font-size: 31px;
+    margin-bottom: 10px;
+  }
+  .territory-map-frame {
+    height: clamp(204px, min(54vw, 40dvh), 342px);
+  }
+  .territory-map-head {
+    margin-bottom: 10px;
+  }
+  .territory-map-controls {
+    margin-top: 12px;
+  }
+  .territory-map-controls button {
+    min-height: 39px;
+  }
+  .territory-launch username-input {
+    margin-top: 18px;
+  }
+  .territory-home .territory-go {
+    min-height: 52px;
+    margin-top: 13px;
+  }
+  .territory-choices {
+    padding: 6px;
+    gap: 4px;
+  }
+  .territory-home .territory-choices button {
+    font-size: 11px;
+  }
+  .territory-choices button span {
+    padding: 5px 1px 4px;
+  }
+}
+@media (max-height: 730px) and (max-width: 800px) {
+  .territory-home {
+    gap: 19px;
+  }
+  .territory-page:not(.hidden) {
+    padding-block: 10px 20px;
+  }
+  .territory-launch h1 {
+    font-size: 25px;
+    margin-bottom: 7px;
+  }
+  .territory-rule {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .territory-launch username-input {
+    margin-top: 12px;
+  }
+  .territory-identity {
+    min-height: 41px;
+  }
+  .territory-settings {
+    margin-top: 8px;
+  }
+  .territory-settings select {
+    padding-block: 19px 3px;
+  }
+}

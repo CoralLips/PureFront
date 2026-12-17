@@ -29,6 +29,7 @@ import {
   GameSpeedUpIntentEvent,
   ReplaySpeedChangeEvent,
 } from "./InputHandler";
+import { QuickResultVisibilityEvent } from "./LobbyEvents";
 import { startSingleplayerHeartbeat } from "./SingleplayerHeartbeat";
 import {
   defaultReplaySpeedMultiplier,
@@ -56,6 +57,11 @@ export class LocalServer {
   private startedAt: number;
 
   private paused = false;
+  // Keep the result screen independent of the player's pause and speed.
+  private showingQuickResult = false;
+  private onQuickResult = (event: QuickResultVisibilityEvent) => {
+    this.showingQuickResult = event.visible;
+  };
   private replaySpeedMultiplier = defaultReplaySpeedMultiplier;
 
   private clientID: ClientID | undefined;
@@ -90,6 +96,9 @@ export class LocalServer {
 
   start() {
     console.log("local server starting");
+    if (this.lobbyConfig.quickPlay && !this.isReplay) {
+      this.eventBus.on(QuickResultVisibilityEvent, this.onQuickResult);
+    }
     this.turnCheckInterval = setInterval(() => {
       const turnIntervalMs =
         ClientEnv.turnIntervalMs() * this.replaySpeedMultiplier;
@@ -166,7 +175,7 @@ export class LocalServer {
       });
     }
     // Last, so a start() that throws above leaves no interval behind.
-    if (!this.isReplay) {
+    if (!this.isReplay && !this.lobbyConfig.quickPlay) {
       this.stopHeartbeat = startSingleplayerHeartbeat(
         this.lobbyConfig.gameStartInfo.gameID,
       );
@@ -187,6 +196,28 @@ export class LocalServer {
       } satisfies ServerStartGameMessage);
     }
     if (clientMsg.type === "intent") {
+      // Also enforce the short ruleset here in case a legacy shortcut
+      // fires while transitioning from the regular menu.
+      if (
+        this.lobbyConfig.quickPlay &&
+        !this.isReplay &&
+        clientMsg.intent.type !== "attack" &&
+        clientMsg.intent.type !== "spawn" &&
+        clientMsg.intent.type !== "cancel_attack" &&
+        clientMsg.intent.type !== "toggle_pause"
+      )
+        return;
+      // A settings overlay opened on the final turn can close while results
+      // are up. Queue only its unpause; endTurn still waits for Continue.
+      if (
+        this.showingQuickResult &&
+        !(
+          this.paused &&
+          clientMsg.intent.type === "toggle_pause" &&
+          !clientMsg.intent.paused
+        )
+      )
+        return;
       // Server stamps clientID - client doesn't send it
       const stampedIntent = {
         ...clientMsg.intent,
@@ -270,7 +301,7 @@ export class LocalServer {
   // endTurn in this context means the server has collected all the intents
   // and will send the turn to the client.
   private endTurn() {
-    if (this.paused) {
+    if (this.paused || this.showingQuickResult) {
       return;
     }
     if (this.replayTurns.length > 0) {
@@ -294,6 +325,7 @@ export class LocalServer {
 
   public endGame() {
     console.log("local server ending game");
+    this.eventBus.off(QuickResultVisibilityEvent, this.onQuickResult);
     clearInterval(this.turnCheckInterval);
     this.stopHeartbeat?.();
     this.stopHeartbeat = null;
@@ -306,6 +338,7 @@ export class LocalServer {
   }
 
   private archiveGameRecord(unloading: boolean) {
+    if (this.lobbyConfig.quickPlay) return;
     if (this.archived || this.archiveInFlight) {
       return;
     }

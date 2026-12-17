@@ -16,6 +16,7 @@ import {
   Trios,
   UnitType,
 } from "./game/GameTypes";
+import { guardPaintKinds } from "./game/QuickGuard";
 import { PlayerStatsSchema } from "./StatsSchemas";
 
 export type GameID = string;
@@ -416,6 +417,10 @@ export const AttackIntentSchema = z.object({
   type: z.literal("attack"),
   targetID: MappedID.nullable(),
   troops: zb.float({ min: 0 }).nullable(),
+  // Local quick play. Optional fields fit in the existing header byte.
+  focusTile: zb.uint().optional(),
+  focusStrength: zb.uint({ max: 100 }).optional(),
+  paint: z.enum(guardPaintKinds).optional(),
 });
 
 export const SpawnIntentSchema = z.object({

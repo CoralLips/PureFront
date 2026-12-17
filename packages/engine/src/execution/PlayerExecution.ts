@@ -179,6 +179,9 @@ export class PlayerExecution implements Execution {
         min: new Cell(boxes[0], boxes[1]),
         max: new Cell(boxes[2], boxes[3]),
       };
+      // A quick-game pocket is settled only by the order which pays for it.
+      // Keep the label bounds, but never grant an unpaid second capture here.
+      if (this.mg.troopFlow) return;
       const surroundedBy = this.surroundedBySamePlayer(
         clusters[0],
         boxes[0],
@@ -320,6 +323,7 @@ export class PlayerExecution implements Execution {
       min: new Cell(boxes[lIdx], boxes[lIdx + 1]),
       max: new Cell(boxes[lIdx + 2], boxes[lIdx + 3]),
     };
+    if (this.mg.troopFlow) return;
 
     const surroundedBy = this.surroundedBySamePlayer(
       largestCluster,

@@ -276,9 +276,7 @@
     "bot": "Bot"
   },
   "game_starting_modal": {
-    "title": "Το παιχνίδι ξεκινάει...",
-    "credits": "Συντελεστές",
-    "code_license": "Κώδικας με άδεια AGPL-3.0 (χωρίς εγγύηση)"
+    "title": "Το παιχνίδι ξεκινάει..."
   },
   "difficulty": {
     "difficulty": "Δυσκολία",
@@ -502,8 +500,6 @@
     "not_enough_money": "Όχι αρκετά χρήματα"
   },
   "win_modal": {
-    "support_openfront": "Υποστήριξε το OpenFront!",
-    "territory_pattern": "Αγόρασε ένα σχέδιο εδάφους για να αφαιρέσεις τις διαφημίσεις!",
     "died": "Πέθανες",
     "your_team": "Η ομάδα σου κέρδισε!",
     "other_team": "Η ομάδα {team} έχει κερδίσει!",

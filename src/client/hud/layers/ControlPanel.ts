@@ -1,6 +1,14 @@
 import { TileRef } from "@openfront/engine-api/game/GameMap";
-import { GameMode, GameType, Gold } from "@openfront/engine-api/game/GameTypes";
-import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
+import {
+  DEFAULT_FOCUS_STRENGTH,
+  GameMode,
+  GameType,
+  Gold,
+} from "@openfront/engine-api/game/GameTypes";
+import {
+  GameUpdateType,
+  type QuickRallyUpdate,
+} from "@openfront/engine-api/game/GameUpdates";
 import { ClientID } from "@openfront/engine-api/Schemas";
 import { Config } from "@openfront/engine-lib/configuration/Config";
 import { renderNumber, renderTroops } from "@openfront/engine-lib/Format";
@@ -10,7 +18,7 @@ import { LitElement, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { Controller } from "../../Controller";
-import { AttackRatioEvent } from "../../InputHandler";
+import { AttackRatioEvent, FocusStrengthEvent } from "../../InputHandler";
 import { UIState } from "../../UIState";
 import { USER_SETTINGS_CHANGED_EVENT, UserSettings } from "../../UserSettings";
 import { getGamesPlayed, translateText } from "../../Utils";
@@ -19,6 +27,11 @@ import { PlayerView } from "../../view/PlayerView";
 import { goldCoinIcon, soldierIcon } from "../HotbarIcons";
 import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
 const swordIcon = assetUrl("images/SwordIcon.svg");
+const FOCUS_STRENGTH_KEY = "territory.focusStrength";
+const FOCUS_STEP = 5;
+const MIN_ENCLOSURE_TILES = 20;
+const SHORTFALL_TICKS = 35;
+const OCCUPATION_TICKS = 25;
 
 @customElement("control-panel")
 export class ControlPanel extends LitElement implements Controller {
@@ -62,6 +75,19 @@ export class ControlPanel extends LitElement implements Controller {
   private _tutorialHighlight: TutorialHighlight | null = null;
 
   private _troopRateIsIncreasing: boolean = true;
+  private rally?: QuickRallyUpdate;
+  private enclosure: {
+    tiles: number;
+    tick: number;
+    shortfall?: { missing: number; cost: number };
+  } | null = null;
+  private occupation: {
+    tiles: number;
+    spent: number;
+    tick: number;
+    expires: number;
+    done: boolean;
+  } | null = null;
 
   private _lastTroopIncreaseRate: number;
 
@@ -86,9 +112,43 @@ export class ControlPanel extends LitElement implements Controller {
     );
   }
 
+  private readSetting<T>(read: () => T, fallback: T): T {
+    try {
+      return read();
+    } catch (error) {
+      if (!this.game?.quickPlay) throw error;
+      return fallback;
+    }
+  }
+
+  private storedFocusStrength(): number {
+    const stored = this.readSetting(
+      () => localStorage.getItem(FOCUS_STRENGTH_KEY),
+      null,
+    );
+    const value = Number(stored);
+    return stored?.trim() &&
+      value >= 0 &&
+      value <= 100 &&
+      value % FOCUS_STEP === 0
+      ? value
+      : DEFAULT_FOCUS_STRENGTH;
+  }
+
   init() {
-    this.attackRatio = new UserSettings().attackRatio();
-    this.uiState.attackRatio = this.attackRatio;
+    this.rally = undefined;
+    this.enclosure = null;
+    this.occupation = null;
+    this.eventBus.off(FocusStrengthEvent, this.onFocusStep);
+    if (this.game?.quickPlay) {
+      this._isVisible = false;
+      this._notification = null;
+      this.uiState.focusStrength = this.storedFocusStrength();
+      this.eventBus.on(FocusStrengthEvent, this.onFocusStep);
+    } else {
+      delete this.uiState.focusStrength;
+    }
+    this.onAttackRatioSettingChanged();
     this.eventBus.on(TutorialHighlightEvent, (e) => {
       this._tutorialHighlight = e.target;
     });
@@ -128,7 +188,6 @@ export class ControlPanel extends LitElement implements Controller {
 
     const config = this.game.config();
     this._maxTroops = config.maxTroops(player);
-    this._gold = player.gold();
     this._troops = player.troops();
     this._attackingTroops = player
       .outgoingAttacks()
@@ -136,7 +195,9 @@ export class ControlPanel extends LitElement implements Controller {
       .reduce((a, b) => a + b, 0);
     this.troopRate = config.troopIncreaseRate(player) * 10;
 
-    const helpEnabled = new UserSettings().helpMessages();
+    const helpEnabled =
+      !this.game.quickPlay &&
+      this.readSetting(() => new UserSettings().helpMessages(), false);
 
     // Don't target veteran players
     if (helpEnabled && getGamesPlayed() < 20) {
@@ -150,6 +211,88 @@ export class ControlPanel extends LitElement implements Controller {
       this._notification = this.computeNotification(player, config);
     }
 
+    if (this.game.quickPlay) this.updateQuickHints(player);
+    else this.updateGold(player);
+    this.requestUpdate();
+  }
+
+  private updateQuickHints(player: PlayerView) {
+    const updates = this.game.updatesSinceLastTick();
+    // A rally is a fresh measurement each tick, not a persistent notification.
+    this.rally = updates?.[GameUpdateType.QuickRally]?.find(
+      (event) => event.playerID === player.id(),
+    );
+    const payments = updates?.[GameUpdateType.QuickOccupation];
+    if (this.occupation || payments?.length) {
+      const tick = this.game.ticks();
+      if (this.occupation?.tick !== tick) {
+        for (const payment of payments ?? []) {
+          if (payment.playerID !== player.id()) continue;
+          if (!this.occupation || this.occupation.done)
+            this.occupation = {
+              tiles: 0,
+              spent: 0,
+              tick,
+              expires: 0,
+              done: false,
+            };
+          this.occupation.tiles += payment.tiles;
+          this.occupation.spent += payment.spent;
+          this.occupation.tick = tick;
+          this.occupation.expires = tick + OCCUPATION_TICKS;
+        }
+        if (this.occupation && tick >= this.occupation.expires)
+          this.occupation = null;
+      }
+      if (this.occupation && !this._attackingTroops)
+        this.occupation.done = true;
+    }
+    if (this.enclosure) {
+      // Share the hint line with the total cost, which already includes the pocket.
+      const duration = this.enclosure.shortfall
+        ? SHORTFALL_TICKS
+        : this.occupation
+          ? 10
+          : 30;
+      if (this.game.ticks() - this.enclosure.tick >= duration)
+        this.enclosure = null;
+    }
+    const events = updates?.[GameUpdateType.QuickEnclosure];
+    let tiles = 0;
+    for (const event of events ?? []) {
+      if (event.playerID === player.id()) tiles += event.tiles;
+    }
+    if (Math.abs(tiles) >= MIN_ENCLOSURE_TILES) {
+      this.enclosure = { tiles, tick: this.game.ticks() };
+      return;
+    }
+    // A second order can pay the bill in the very same tick. A warning
+    // must never replace its confirmation or become a paid tile count.
+    const gap = updates?.[GameUpdateType.QuickEnclosureShortfall]?.find(
+      (e) => e.playerID === player.id() && e.tiles >= MIN_ENCLOSURE_TILES,
+    );
+    if (gap) {
+      this.enclosure = {
+        tiles: gap.tiles,
+        tick: this.game.ticks(),
+        shortfall: { missing: gap.missing, cost: gap.cost },
+      };
+    }
+    // Allow the paid part of the push to be read after the longer warning.
+    if (
+      this.enclosure?.shortfall &&
+      this.occupation &&
+      this.occupation.tick >= this.enclosure.tick
+    ) {
+      this.occupation.expires = Math.max(
+        this.occupation.expires,
+        this.enclosure.tick + SHORTFALL_TICKS + 15,
+      );
+    }
+  }
+
+  private updateGold(player: PlayerView) {
+    this._gold = player.gold();
     const updates = this.game.updatesSinceLastTick();
     if (updates) {
       const myID = player.id();
@@ -182,8 +325,6 @@ export class ControlPanel extends LitElement implements Controller {
         }
       }
     }
-
-    this.requestUpdate();
   }
 
   // Last-wins: when multiple gold events arrive in one tick, the pip shows
@@ -306,6 +447,7 @@ export class ControlPanel extends LitElement implements Controller {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.eventBus?.off(FocusStrengthEvent, this.onFocusStep);
     globalThis.removeEventListener(
       `${USER_SETTINGS_CHANGED_EVENT}:settings.attackRatio`,
       this.onAttackRatioSettingChanged,
@@ -335,7 +477,10 @@ export class ControlPanel extends LitElement implements Controller {
 
   private onAttackRatioSettingChanged = () => {
     if (this.uiState === undefined) return;
-    this.attackRatio = new UserSettings().attackRatio();
+    this.attackRatio = this.readSetting(
+      () => new UserSettings().attackRatio(),
+      0.2,
+    );
     this.onAttackRatioChange(this.attackRatio);
     this.requestUpdate();
   };
@@ -354,6 +499,31 @@ export class ControlPanel extends LitElement implements Controller {
 
   private handleRatioSliderPointerUp(e: Event) {
     (e.target as HTMLInputElement).blur();
+  }
+
+  private onFocusStep = (event: FocusStrengthEvent) => {
+    const current = this.uiState.focusStrength ?? DEFAULT_FOCUS_STRENGTH;
+    void this.setFocusStrength(current + event.direction * FOCUS_STEP);
+  };
+
+  private handleFocusInput(e: Event) {
+    void this.setFocusStrength((e.target as HTMLInputElement).valueAsNumber);
+  }
+
+  private async setFocusStrength(strength: number) {
+    if (!this.game?.quickPlay || !Number.isFinite(strength)) return;
+    const rounded = Math.round(strength / FOCUS_STEP) * FOCUS_STEP;
+    const value = Math.max(0, Math.min(100, rounded));
+    if (value === this.uiState.focusStrength) return;
+    this.uiState.focusStrength = value;
+    this.requestUpdate();
+    await this.updateComplete;
+    if (this.uiState.focusStrength !== value) return;
+    try {
+      localStorage.setItem(FOCUS_STRENGTH_KEY, String(value));
+    } catch {
+      // The current match still uses the new value if storage is blocked.
+    }
   }
 
   private calculateTroopBar(): { greenPercent: number; orangePercent: number } {
@@ -503,9 +673,44 @@ export class ControlPanel extends LitElement implements Controller {
     `;
   }
 
-  private renderDesktop() {
+  private renderGold(mobile: boolean) {
+    if (this.game?.quickPlay) return null;
+    const layout = mobile
+      ? "justify-center p-1 gap-0.5 text-xs w-1/5"
+      : "gap-1 text-sm py-0.5 px-1 min-w-[4.5rem]";
     return html`
-      ${this.renderNotification()}
+      <div
+        class="flex items-center shrink-0 border rounded-md border-yellow-400 font-bold text-yellow-400 relative ${layout} ${this.tutorialHighlightClass(
+          "gold",
+        )}"
+        translate="no"
+      >
+        ${
+          this._goldGain !== null
+            ? keyed(
+                this._goldGainPulseId,
+                html`<span
+                  class="gold-gain-pop absolute -top-5 right-[5px] min-[1015px]:right-[9px] text-green-400 font-extrabold tabular-nums whitespace-nowrap pointer-events-none drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)]"
+                  >+${renderNumber(this._goldGain)}</span
+                >`,
+              )
+            : ""
+        }
+        <img
+          src=${goldCoinIcon}
+          width="13"
+          height="13"
+          class=${mobile ? "" : "shrink-0"}
+        />
+        <span class=${mobile ? "px-0.5" : "tabular-nums"}
+          >${renderNumber(this._gold)}</span
+        >
+      </div>
+    `;
+  }
+
+  private renderDesktopTroops() {
+    return html`
       <!-- Row 1: troop rate | troop bar | gold -->
       <div class="flex gap-1.5 items-center mb-1">
         <!-- Troop rate -->
@@ -543,28 +748,14 @@ export class ControlPanel extends LitElement implements Controller {
         <div class="flex-1 ${this.tutorialHighlightClass("troops")}">
           ${this.renderDesktopTroopBar()}
         </div>
-        <!-- Gold -->
-        <div
-          class="flex items-center gap-1 shrink-0 border rounded-md border-yellow-400 font-bold text-yellow-400 text-sm py-0.5 px-1 min-w-[4.5rem] relative ${this.tutorialHighlightClass(
-            "gold",
-          )}"
-          translate="no"
-        >
-          ${
-            this._goldGain !== null
-              ? keyed(
-                  this._goldGainPulseId,
-                  html`<span
-                    class="gold-gain-pop absolute -top-5 right-[5px] min-[1015px]:right-[9px] text-green-400 text-sm font-extrabold tabular-nums whitespace-nowrap pointer-events-none drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)]"
-                    >+${renderNumber(this._goldGain)}</span
-                  >`,
-                )
-              : ""
-          }
-          <img src=${goldCoinIcon} width="13" height="13" class="shrink-0" />
-          <span class="tabular-nums">${renderNumber(this._gold)}</span>
-        </div>
+        ${this.renderGold(false)}
       </div>
+    `;
+  }
+
+  private renderDesktop() {
+    return html`
+      ${this.renderNotification()} ${this.renderDesktopTroops()}
       <!-- Row 2: attack ratio | slider -->
       <div
         class="flex items-center gap-1.5 ${this.tutorialHighlightClass(
@@ -622,27 +813,7 @@ export class ControlPanel extends LitElement implements Controller {
     return html`
       ${this.renderNotification()}
       <div class="flex gap-2 items-center">
-        <!-- Gold -->
-        <div
-          class="flex items-center justify-center p-1 gap-0.5 border rounded-md border-yellow-400 font-bold text-yellow-400 text-xs w-1/5 shrink-0 relative ${this.tutorialHighlightClass(
-            "gold",
-          )}"
-          translate="no"
-        >
-          ${
-            this._goldGain !== null
-              ? keyed(
-                  this._goldGainPulseId,
-                  html`<span
-                    class="gold-gain-pop absolute -top-5 right-[5px] min-[1015px]:right-[9px] text-green-400 text-xs font-extrabold tabular-nums whitespace-nowrap pointer-events-none drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)]"
-                    >+${renderNumber(this._goldGain)}</span
-                  >`,
-                )
-              : ""
-          }
-          <img src=${goldCoinIcon} width="13" height="13" />
-          <span class="px-0.5">${renderNumber(this._gold)}</span>
-        </div>
+        ${this.renderGold(true)}
         <!-- Troop bar -->
         <div
           class="w-[40%] shrink-0 flex items-center ${this.tutorialHighlightClass(
@@ -687,6 +858,157 @@ export class ControlPanel extends LitElement implements Controller {
     `;
   }
 
+  private renderQuickEnclosure() {
+    if (!this.enclosure) return null;
+    const { tiles, shortfall } = this.enclosure;
+    if (shortfall) {
+      return html`<span class="text-amber-200" data-quick-shortfall>
+        ${translateText("quick_play.enclosure_shortfall", {
+          missing: (Math.ceil(shortfall.missing) / 10).toLocaleString(),
+          cost: (Math.ceil(shortfall.cost) / 10).toLocaleString(),
+        })}
+      </span>`;
+    }
+    return html`<span class=${tiles > 0 ? "text-green-300" : "text-rose-300"}>
+      ${translateText(
+        tiles > 0 ? "quick_play.enclosure_gain" : "quick_play.enclosure_loss",
+        { count: Math.abs(tiles).toLocaleString() },
+      )}
+    </span>`;
+  }
+
+  private renderQuickRally() {
+    const rally = this.rally;
+    if (!rally || this.enclosure) return null;
+    return html`<span class="text-cyan-200 font-semibold" data-quick-rally>
+      ${translateText(
+        rally.releasing ? "quick_play.rally_release" : "quick_play.rally",
+        { ratio: rally.densityRatio.toFixed(1) },
+      )}
+    </span>`;
+  }
+
+  private renderQuickActivity() {
+    // Only announce enclosures. The empty row takes no space between orders.
+    return html`
+      <div
+        data-quick-activity
+        class="flex flex-wrap justify-center gap-x-3 text-center text-[11px] leading-tight tabular-nums"
+      >
+        ${this.renderQuickRally()}
+        <span
+          role="status"
+          class="font-semibold ${this.enclosure ? "" : "sr-only"}"
+        >
+          ${this.renderQuickEnclosure()}
+        </span>
+        ${
+          this.occupation && !this.enclosure
+            ? html`<span class="text-slate-100" data-quick-occupation>
+                ${translateText(
+                  this.rally
+                    ? "quick_play.occupation_compact"
+                    : "quick_play.occupation",
+                  {
+                    count: this.occupation.tiles.toLocaleString(),
+                    troops: (this.occupation.spent / 10).toLocaleString(
+                      undefined,
+                      { maximumFractionDigits: 1 },
+                    ),
+                  },
+                )}
+              </span>`
+            : null
+        }
+      </div>
+    `;
+  }
+
+  private renderQuickPlay() {
+    const ratio = Math.round(this.attackRatio * 100);
+    const troops = renderTroops(
+      (this.game.myPlayer()?.troops() ?? 0) * this.attackRatio,
+    );
+    const sent = `${ratio}% (${troops})`;
+    const strength = this.uiState.focusStrength ?? DEFAULT_FOCUS_STRENGTH;
+    const focusLabelKey =
+      strength === 0
+        ? "quick_play.focus_even"
+        : strength < 35
+          ? "quick_play.focus_light"
+          : strength < 70
+            ? "quick_play.focus_medium"
+            : strength === 100
+              ? "quick_play.focus_point"
+              : "quick_play.focus_strong";
+    const focus = `${strength} · ${translateText(focusLabelKey)}`;
+    const attackLabel = translateText("quick_play.send_ratio");
+    const focusLabel = translateText("quick_play.focus_strength");
+    const attackHint = translateText("quick_play.send_hint");
+    const focusHint = translateText("quick_play.focus_tooltip");
+    return html`
+      ${this.renderNotification()}
+      <!-- Show reports above the controls so the sliders never shift. -->
+      ${this.renderQuickActivity()}
+      <div class="lg:hidden">${this.renderMobileTroopBar()}</div>
+      <div class="hidden lg:block">${this.renderDesktopTroops()}</div>
+      <div
+        class="grid grid-cols-[9.5rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)] items-center gap-x-2 text-xs lg:text-sm font-semibold tabular-nums text-white"
+      >
+        <label
+          for="quick-attack-ratio"
+          title=${attackHint}
+          class="flex items-center justify-between gap-2"
+        >
+          ${attackLabel}
+          <span translate="no" class="whitespace-nowrap text-cyan-200"
+            >${sent}</span
+          >
+        </label>
+        <input
+          id="quick-attack-ratio"
+          data-quick-slider="attackRatio"
+          type="range"
+          min="1"
+          max="100"
+          title=${attackHint}
+          aria-label=${attackLabel}
+          aria-valuetext=${sent}
+          .value=${String(ratio)}
+          @input=${this.handleRatioSliderInput}
+          @pointerup=${this.handleRatioSliderPointerUp}
+          @pointercancel=${this.handleRatioSliderPointerUp}
+          class="w-full min-w-0 h-8 lg:h-6 accent-aquarius cursor-pointer touch-none"
+        />
+        <label
+          for="quick-focus-strength"
+          title=${focusHint}
+          class="flex items-center justify-between gap-2"
+        >
+          ${focusLabel}
+          <span class="whitespace-nowrap text-amber-300">${focus}</span>
+        </label>
+        <input
+          id="quick-focus-strength"
+          data-quick-slider="focusStrength"
+          type="range"
+          min="0"
+          max="100"
+          step=${FOCUS_STEP}
+          title=${focusHint}
+          aria-label=${focusLabel}
+          aria-valuetext=${focus}
+          aria-description=${focusHint}
+          .value=${String(strength)}
+          @input=${this.handleFocusInput}
+          @pointerup=${this.handleRatioSliderPointerUp}
+          @pointercancel=${this.handleRatioSliderPointerUp}
+          class="w-full min-w-0 h-8 lg:h-6 accent-amber-300 cursor-pointer touch-none"
+        />
+      </div>
+    `;
+  }
+
   render() {
     return html`
       <style>
@@ -710,8 +1032,14 @@ export class ControlPanel extends LitElement implements Controller {
         }"
         @contextmenu=${(e: MouseEvent) => e.preventDefault()}
       >
-        <div class="lg:hidden">${this.renderMobile()}</div>
-        <div class="hidden lg:block">${this.renderDesktop()}</div>
+        ${
+          this.game?.quickPlay
+            ? this.renderQuickPlay()
+            : html`
+                <div class="lg:hidden">${this.renderMobile()}</div>
+                <div class="hidden lg:block">${this.renderDesktop()}</div>
+              `
+        }
       </div>
     `;
   }

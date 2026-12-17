@@ -152,6 +152,7 @@ export class GameView implements GameLike {
     private _gameID: GameID,
     humans: WirePlayer[],
     private _resumedFromSave = false,
+    readonly quickPlay = false,
   ) {
     this._map = this._mapData.gameMap;
     this.lastUpdate = null;
@@ -511,6 +512,10 @@ export class GameView implements GameLike {
     };
     f.tick = gu.tick;
     f.inSpawnPhase = this.startTick === null;
+    // Keep the last complete snapshot across quiet ticks and context restores.
+    if (this.quickPlay && gu.quickTroopDensity?.length === f.tileState.length) {
+      f.quickTroopDensity = gu.quickTroopDensity;
+    }
     f.railroadDirty = this.railroadCache.railroadDirty;
     f.trailDirtyRowMin = this.trailManager.dirtyRowMin;
     f.trailDirtyRowMax = this.trailManager.dirtyRowMax;
@@ -601,6 +606,9 @@ export class GameView implements GameLike {
         ownerSmallID: u.ownerID,
       });
     }
+    // Both remaining event types are payout popups. A land-only game
+    // doesn't have anything to spend gold on.
+    if (this.quickPlay) return;
     const myID = this._myPlayer?.id();
     for (const c of gu.updates[GameUpdateType.ConquestEvent] ?? []) {
       if (c.conquerorId !== myID) continue;

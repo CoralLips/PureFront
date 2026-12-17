@@ -9,6 +9,7 @@ import type { DesktopSessionState, SessionFailureKind } from "./DesktopShell";
 import { desktopLinkGate, isDesktopShell } from "./DesktopShell";
 import { gamePortal, type GamePortalName } from "./GamePortal";
 import { showInGameAlert } from "./InGameModal";
+import { isLanMode } from "./LanMode";
 import type { SteamTicketResult } from "./SteamSDK";
 import { steamSDK } from "./SteamSDK";
 import { generateCryptoRandomUUID, translateText } from "./Utils";
@@ -317,7 +318,7 @@ export async function logOut(allSessions: boolean = false): Promise<boolean> {
 //
 // Distinct from userMeResponse, which Main dispatches: account state lives
 // partly outside that event (the nav button's imperative avatar and its cached
-// profile, window.adsEnabled), so Main answers this by running the same
+// profile), so Main answers this by running the same
 // no-session path it runs at startup, which broadcasts userMeResponse itself.
 function announceLoggedOut(): void {
   document.dispatchEvent(
@@ -393,6 +394,7 @@ export function isSessionActive(sub: string): boolean {
 export async function userAuth(
   shouldRefresh: boolean = true,
 ): Promise<UserAuth> {
+  if (isLanMode()) return false;
   try {
     const jwt = __jwt;
     if (!jwt) {
@@ -786,6 +788,7 @@ export async function sendMagicLink(email: string): Promise<boolean> {
 
 // WARNING: DO NOT EXPOSE THIS ID
 export async function getPlayToken(): Promise<string> {
+  if (isLanMode()) return getPersistentIDFromLocalStorage();
   const result = await userAuth();
   if (result !== false) return result.jwt;
   return getPersistentIDFromLocalStorage();

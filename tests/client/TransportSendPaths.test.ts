@@ -1,3 +1,4 @@
+import { GameType } from "@openfront/engine-api/game/GameTypes";
 import { EventBus } from "@openfront/shared/EventBus";
 import { ServerMessage } from "@openfront/shared/WireSchemas";
 import {
@@ -173,6 +174,82 @@ describe("Transport send paths", () => {
   }
 
   describe("intents", () => {
+    it("only sends a brush path to local quick play and never downgrades it to an attack", () => {
+      const gameStartInfo = {
+        gameID: "game1234",
+        lobbyCreatedAt: 1_700_000_000_000,
+        config: testGameConfig({ gameType: GameType.Singleplayer }),
+        players: [],
+      };
+      const sample = new SendAttackIntentEvent("me", 12, 0, 0, "start");
+      for (const quickPlay of [false, true]) {
+        const { transport, eventBus } = makeTransport({
+          gameStartInfo,
+          quickPlay,
+        });
+        transports.push(transport);
+        transport.connect(vi.fn(), vi.fn());
+        eventBus.emit(
+          new SendAttackIntentEvent("me", 12, undefined, 0, "move"),
+        );
+        eventBus.emit(new SendAttackIntentEvent(null, 12, 0, 0, "resume"));
+        expect(localServer.onMessage).not.toHaveBeenCalled();
+        eventBus.emit(sample);
+        if (!quickPlay) {
+          expect(localServer.onMessage).not.toHaveBeenCalled();
+          continue;
+        }
+        expect(localServer.onMessage).toHaveBeenCalledExactlyOnceWith({
+          type: "intent",
+          intent: {
+            type: "attack",
+            targetID: "me",
+            troops: 12,
+            focusTile: 0,
+            focusStrength: 0,
+            paint: "start",
+          },
+        });
+      }
+      const { eventBus, ws } = connected();
+      eventBus.emit(sample);
+      expect(ws.sent).toHaveLength(0);
+    });
+
+    it.each([0, 20, 100])(
+      "sends the clicked tile and strength %i only for local quick play",
+      (focusStrength) => {
+        const gameStartInfo = {
+          gameID: "game1234",
+          lobbyCreatedAt: 1_700_000_000_000,
+          config: testGameConfig({ gameType: GameType.Singleplayer }),
+          players: [],
+        };
+        const attack = new SendAttackIntentEvent(null, 12.5, 0, focusStrength);
+        const intent = { type: "attack", targetID: null, troops: 12.5 };
+        for (const quickPlay of [false, true]) {
+          const { transport, eventBus } = makeTransport({
+            gameStartInfo,
+            quickPlay,
+          });
+          transports.push(transport);
+          transport.connect(vi.fn(), vi.fn());
+          eventBus.emit(attack);
+          expect(localServer.onMessage.mock.lastCall).toStrictEqual([
+            {
+              type: "intent",
+              intent: quickPlay
+                ? { ...intent, focusTile: 0, focusStrength }
+                : intent,
+            },
+          ]);
+        }
+        const { eventBus, ws } = connected();
+        eventBus.emit(attack);
+        expect(decodeFrames(ws)).toStrictEqual([{ type: "intent", intent }]);
+      },
+    );
+
     it("turns bus intent events into intent frames the server can decode", () => {
       const { eventBus, ws } = connected();
       eventBus.emit(new SendSpawnIntentEvent(123));

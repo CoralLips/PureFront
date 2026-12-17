@@ -527,7 +527,6 @@
     "traitor_neighbor_info": "Puedes traicionar a los traidores sin convertirte en traidor."
   },
   "cosmetics": {
-    "adfree": "¡Sin anuncios de por vida!",
     "artist_label": "Artista:",
     "color_label": "Color:",
     "common": "Común",
@@ -775,13 +774,6 @@
     "unit_voluntarily_deleted": "Unidad eliminada voluntariamente",
     "wants_to_renew_alliance": "{name} quiere renovar la alianza"
   },
-  "featured_stream": {
-    "expand": "Expandir",
-    "hide_today": "Esconder por hoy",
-    "live": "EN VIVO",
-    "minimize": "Minimizar",
-    "open_on_twitch": "Abrir {channel} en Twitch"
-  },
   "friends": {
     "accept": "Aceptar",
     "add_friend": "Añadir amigo",
@@ -872,8 +864,6 @@
     "water_nukes": "Nukes de agua"
   },
   "game_starting_modal": {
-    "code_license": "Código bajo licencia AGPL-3.0 (sin garantía)",
-    "credits": "Créditos",
     "title": "La partida está comenzando..."
   },
   "game_timer": {
@@ -1263,7 +1253,6 @@
   "main": {
     "account": "Cuenta",
     "clans": "Clanes",
-    "copyright": "© OpenFront™ y colaboradores",
     "create": "Crear lobby",
     "discord_avatar_alt": "Foto de perfil de Discord",
     "github": "GitHub",
@@ -1452,14 +1441,6 @@
   },
   "map_layers": {
     "label": "etiqueta"
-  },
-  "marketing_consent": {
-    "body": "Noticias y actualizaciones por correo electrónico. Cámbialo en cualquier momento en tu cuenta.",
-    "dismiss": "Descartar",
-    "error": "No se pudo guardar — inténtalo de nuevo.",
-    "no": "No, gracias",
-    "title": "¿Mantenerte al día con OpenFront?",
-    "yes": "Sí, por favor"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "La membresía del Clan no pudo ser verificada. Por favor intente emparejar de nuevo.",
@@ -1762,12 +1743,6 @@
     "upcoming": "Próximamente",
     "waiting_for_players": "Esperando jugadores"
   },
-  "purchase_nudge": {
-    "body": "Parece que disfrutas jugando OpenFront. Considera apoyarnos haciendo una compra: cualquier compra te deja libre de anuncios de por vida.",
-    "close": "Cerrar",
-    "title": "¿Disfrutando de OpenFront?",
-    "visit_store": "Visitar tienda"
-  },
   "radial_menu": {
     "delete_unit_description": "Clic para eliminar la unidad más cercana",
     "delete_unit_title": "Eliminar unidad",
@@ -1858,12 +1833,6 @@
   "steam_user_header": {
     "avatar_alt": "Avatar de Steam",
     "default_name": "Jugador de Steam"
-  },
-  "steam_wishlist": {
-    "cta": "Añadir a tu Lista de Deseados ahora",
-    "on_steam": "OpenFront en Steam",
-    "release": "Disponible Q3 2026",
-    "title": "¡Lista de deseos de OpenFront en Steam!"
   },
   "store": {
     "already_owned": "Ya tienes este artículo. No se realizó ningún cargo.",
@@ -1977,12 +1946,6 @@
     "tribes_purchase_description": "Tu nombre se asigna a una tribu de bots en partidas multijugador reales. Ve en vivo inmediatamente.",
     "tribes_purchase_heading": "Comprar un Nombre de Tribu",
     "your_tribes_heading": "Tus Nombres de Tribu"
-  },
-  "streaming_now": {
-    "live_count": "{count} en Transmisión",
-    "title": "Transmitiendo Ahora",
-    "viewers": "{count} viendo",
-    "watch": "Ver {name}"
   },
   "subscription_modal": {
     "browse": "Explorar suscripciones",
@@ -2323,10 +2286,7 @@
   },
   "win_modal": {
     "died": "Has muerto",
-    "discord_description": "¡Conéctate con jugadores, descubre nuevas funciones y gana premios!",
     "exit": "Salir del juego",
-    "join_discord": "¡Únete a nuestra comunidad de Discord!",
-    "join_server": "Unirse al servidor",
     "keep": "Seguir jugando",
     "match_cancelled": "Partida cancelada: no todos los jugadores aparecieron",
     "nation_won": "¡La nación {nation} ha ganado!",
@@ -2335,8 +2295,6 @@
     "other_won": "¡{player} ha ganado!",
     "requeue": "Jugar de nuevo",
     "spectate": "Espectador",
-    "support_openfront": "¡Apoya a OpenFront!",
-    "territory_pattern": "¡Compra una skin de territorio para estar libre de anuncios!",
     "you_won": "¡Has Ganado!",
     "your_team": "¡Tu equipo ha ganado!",
     "youtube_tutorial": "¿Necesitas ayuda?"

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import en from "../../resources/lang/en.json";
+import zh from "../../resources/lang/zh-CN.json";
 import { modalRouter } from "../../src/client/ModalRouter";
 import type { UIState } from "../../src/client/UIState";
 import "../../src/client/UserSettingModal";
@@ -40,6 +41,7 @@ describe("user-setting tabs", () => {
   });
 
   afterEach(() => {
+    delete document.body.dataset.halloweenSeason;
     vi.unstubAllGlobals();
   });
 
@@ -84,6 +86,69 @@ describe("user-setting tabs", () => {
     await el.updateComplete;
     expect(el.querySelector("#help-messages-toggle")).not.toBeNull();
     expect(el.querySelector("#attacking-troops-overlay-toggle")).not.toBeNull();
+  });
+
+  it.each([
+    {
+      tab: "gameplay",
+      hidden: ["#help-messages-toggle", "#halloween-theme-toggle"],
+      kept: ["#go-to-player-toggle", "#attacking-troops-overlay-toggle"],
+    },
+    {
+      tab: "graphics",
+      hidden: ["graphics-preset-tools"],
+      kept: ["graphics-preset-selector select", "#map-layers-toggle"],
+    },
+    {
+      tab: "keybinds",
+      hidden: ['[action="altKey"]', '[action="resetGfx"]'],
+      kept: ['[action="coordinateGrid"]', '[action="retaliateAttack"]'],
+    },
+  ])(
+    "hides classic-only $tab controls in quick play and restores them afterward",
+    async ({ tab, hidden, kept }) => {
+      document.body.dataset.halloweenSeason = "";
+      const el = await mount(false);
+      el.quickPlay = true;
+      el.open({ tab });
+      await el.updateComplete;
+      for (const selector of hidden) {
+        expect(el.querySelector(selector), selector).toBeNull();
+      }
+      for (const selector of kept) {
+        expect(el.querySelector(selector), selector).not.toBeNull();
+      }
+
+      el.quickPlay = false;
+      await el.updateComplete;
+      for (const selector of hidden) {
+        expect(el.querySelector(selector), selector).not.toBeNull();
+      }
+    },
+  );
+
+  it("covers the quick play menu and visible settings in Simplified Chinese", async () => {
+    const el = await mount(false);
+    el.quickPlay = true;
+    // Without a lang-selector, translations render as their lookup keys.
+    const keys = new Set([
+      "user_setting.game_menu_title",
+      "user_setting.open_settings_label",
+      "user_setting.open_settings_desc",
+    ]);
+    for (const tab of el.modalConfig().tabs ?? []) {
+      keys.add(tab.label);
+      el.open({ tab: tab.key });
+      await el.updateComplete;
+      const matches = el.textContent?.match(
+        /(?:user_setting|graphics_setting|help_modal)\.\w+/g,
+      );
+      expect(matches).toBeTruthy();
+      for (const key of matches ?? []) keys.add(key);
+    }
+    for (const key of keys) {
+      expect(zh).toHaveProperty(key, expect.stringMatching(/\p{Script=Han}/u));
+    }
   });
 
   // The visual switches live on Graphics and nowhere else. Each selector is

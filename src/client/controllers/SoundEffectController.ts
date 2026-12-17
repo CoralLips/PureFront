@@ -90,11 +90,12 @@ export class SoundEffectController implements Controller {
     if (myPlayer === null) return;
     for (const c of updates[GameUpdateType.ConquestEvent] ?? []) {
       if (c.conquerorId === myPlayer.id()) {
-        // Battle cue for conquering a real player; the ka-ching payout
-        // stays for bots and nations.
+        // No payout cue in a land-only game.
         const conquered = this.game.player(c.conqueredId);
         this.emit(
-          conquered.type() === PlayerType.Human ? "conquered" : "ka-ching",
+          this.game.quickPlay || conquered.type() === PlayerType.Human
+            ? "conquered"
+            : "ka-ching",
         );
       }
     }

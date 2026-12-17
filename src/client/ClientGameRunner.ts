@@ -1,6 +1,7 @@
 import { TileRef } from "@openfront/engine-api/game/GameMap";
 import {
   BuildableUnit,
+  PlayerID,
   PlayerType,
   Structures,
   UnitType,
@@ -78,6 +79,7 @@ import {
   counterAttackTroops,
   MoveWarshipIntentEvent,
   NewLobbyEvent,
+  PauseGameIntentEvent,
   SendAllianceExtensionIntentEvent,
   SendAllianceRequestIntentEvent,
   SendAttackIntentEvent,
@@ -115,6 +117,7 @@ export interface LobbyConfig {
   gameRecord?: GameRecord;
   // Set when resuming a saved singleplayer game: the snapshot to restore.
   snapshot?: Uint8Array;
+  quickPlay?: boolean;
   // Watch without playing.
   spectator?: boolean;
   // Host only: the play token the lobby was created under, used for the
@@ -188,7 +191,9 @@ export function joinLobby(
       terrainLoad = existing;
       return existing;
     }
-    const load = loadCachedTerrainMap(map, mapSize);
+    const load = lobbyConfig.quickPlay
+      ? loadCachedTerrainMap(map, mapSize, true)
+      : loadCachedTerrainMap(map, mapSize);
     terrainLoads.set(key, load);
     terrainLoad = load;
     void load.catch((e) => {
@@ -695,6 +700,7 @@ async function createClientGame(
     lobbyConfig.gameStartInfo.listed,
     lobbyConfig.spectator === true,
   );
+  config.quickPlay = lobbyConfig.quickPlay === true;
   let gameMap: TerrainMapData;
 
   if (terrainLoad) {
@@ -703,6 +709,7 @@ async function createClientGame(
     gameMap = await loadCachedTerrainMap(
       lobbyConfig.gameStartInfo.config.gameMap,
       lobbyConfig.gameStartInfo.config.gameMapSize,
+      lobbyConfig.quickPlay,
     );
   }
   // Kick off the font-atlas fetch so it overlaps with worker init; the
@@ -712,6 +719,7 @@ async function createClientGame(
     lobbyConfig.gameStartInfo,
     clientID,
     lobbyConfig.snapshot,
+    lobbyConfig.quickPlay,
   );
   await worker.initialize();
   await atlasDataLoad;
@@ -725,6 +733,7 @@ async function createClientGame(
     lobbyConfig.gameStartInfo.gameID,
     lobbyConfig.gameStartInfo.players,
     lobbyConfig.snapshot !== undefined,
+    lobbyConfig.quickPlay,
   );
 
   // Transparent fullscreen overlay used purely as the pointer-event /
@@ -991,34 +1000,47 @@ export class ClientGameRunner {
 
     this.eventBus.on(MouseUpEvent, this.inputEvent.bind(this));
     this.eventBus.on(MouseMoveEvent, this.onMouseMove.bind(this));
-    this.eventBus.on(AutoUpgradeEvent, this.autoUpgradeEvent.bind(this));
-    this.eventBus.on(
-      DoBoatAttackEvent,
-      this.doBoatAttackUnderCursor.bind(this),
-    );
-    this.eventBus.on(
-      DoGroundAttackEvent,
-      this.doGroundAttackUnderCursor.bind(this),
-    );
+    this.eventBus.on(DoGroundAttackEvent, () => this.doGroundAttack());
     this.eventBus.on(
       DoRetaliateAttackEvent,
       this.doRetaliateAttackMostRecent.bind(this),
     );
-    this.eventBus.on(
-      DoRequestAllianceEvent,
-      this.doRequestAllianceUnderCursor.bind(this),
-    );
-    this.eventBus.on(
-      DoBreakAllianceEvent,
-      this.doBreakAllianceUnderCursor.bind(this),
-    );
-    this.eventBus.on(
-      DoTargetPlayerEvent,
-      this.doTargetPlayerUnderCursor.bind(this),
-    );
+    if (!this.gameView.quickPlay) {
+      this.eventBus.on(AutoUpgradeEvent, this.autoUpgradeEvent.bind(this));
+      this.eventBus.on(
+        DoBoatAttackEvent,
+        this.doBoatAttackUnderCursor.bind(this),
+      );
+      this.eventBus.on(
+        DoRequestAllianceEvent,
+        this.doRequestAllianceUnderCursor.bind(this),
+      );
+      this.eventBus.on(
+        DoBreakAllianceEvent,
+        this.doBreakAllianceUnderCursor.bind(this),
+      );
+      this.eventBus.on(
+        DoTargetPlayerEvent,
+        this.doTargetPlayerUnderCursor.bind(this),
+      );
+    }
 
     this.renderer.initialize();
-    this.input.initialize();
+    if (
+      this.gameView.quickPlay &&
+      this.transport.isLocal &&
+      !this.lobby.spectator &&
+      !this.gameView.config().isReplay()
+    ) {
+      this.input.initialize({
+        tileAt: (x, y) => this.guardTileAt(x, y),
+        paint: (tile, phase) => this.doGroundAttack(tile, phase),
+      });
+      this.eventBus.on(PauseGameIntentEvent, this.onQuickPause);
+      if (this.lobby.snapshot) this.input.setQuickPaused(true);
+    } else {
+      this.input.initialize();
+    }
     this.worker.start((gu: GameUpdateViewData | ErrorUpdate) => {
       if (this.lobby.gameStartInfo === undefined) {
         throw new Error("missing gameStartInfo");
@@ -1029,6 +1051,8 @@ export class ClientGameRunner {
           gu.stack ?? "missing",
           this.lobby.gameStartInfo.gameID,
           this.clientID,
+          false,
+          !this.gameView.quickPlay,
         );
         console.error(gu.stack);
         this.stop();
@@ -1180,17 +1204,22 @@ export class ClientGameRunner {
             `got wrong turn have turns ${this.turnsSeen}, received turn ${message.turn.turnNumber}`,
           );
         } else {
-          this.worker.sendTurn(
-            // Filter out pause intents in replays
-            this.gameView.config().isReplay()
-              ? {
-                  ...message.turn,
-                  intents: message.turn.intents.filter(
-                    (i) => i.type !== "toggle_pause",
-                  ),
-                }
-              : message.turn,
-          );
+          if (this.gameView.config().isReplay()) {
+            this.worker.sendTurn({
+              ...message.turn,
+              intents: message.turn.intents.filter(
+                (i) => i.type !== "toggle_pause",
+              ),
+            });
+          } else if (this.gameView.quickPlay) {
+            // Sample the local slider once per turn, even without another tap.
+            this.worker.sendTurn(
+              message.turn,
+              this.renderer.uiState.focusStrength,
+            );
+          } else {
+            this.worker.sendTurn(message.turn);
+          }
           this.turnsSeen++;
         }
       }
@@ -1204,6 +1233,7 @@ export class ClientGameRunner {
   public stop() {
     this.soundManager.dispose();
     this.graphicsListenerAbort?.abort();
+    this.eventBus.off(PauseGameIntentEvent, this.onQuickPause);
     // Detach the input handler's window/canvas listeners and its EventBus
     // subscription. Nothing else ever did, and the bus is created once per
     // page, so a handler from a finished game kept translating keys into
@@ -1251,6 +1281,10 @@ export class ClientGameRunner {
       return;
     }
     if (this.gameView.inSpawnPhase()) {
+      return;
+    }
+    if (this.gameView.quickPlay) {
+      this.doGroundAttack(tile);
       return;
     }
     if (this.myPlayer === null) {
@@ -1417,9 +1451,38 @@ export class ClientGameRunner {
       });
   }
 
-  private doGroundAttackUnderCursor(): void {
-    const tile = this.getTileUnderCursor();
-    if (tile === null) {
+  private readonly onQuickPause = (event: PauseGameIntentEvent) => {
+    this.input.setQuickPaused(event.paused);
+  };
+
+  private guardTileAt(x: number, y: number): TileRef | null {
+    const game = this.gameView;
+    const me = game.myPlayer();
+    if (
+      !this.isActive ||
+      game.inSpawnPhase() ||
+      !me?.isAlive() ||
+      this.renderer.uiState.ghostStructure !== null
+    )
+      return null;
+    const cell = this.renderer.transformHandler.screenToWorldCoordinates(x, y);
+    if (!game.isValidCoord(cell.x, cell.y)) return null;
+    const tile = game.ref(cell.x, cell.y);
+    return game.isLand(tile) &&
+      !game.isImpassable(tile) &&
+      game.ownerID(tile) === me.smallID()
+      ? tile
+      : null;
+  }
+
+  private doGroundAttack(
+    tile = this.getTileUnderCursor(),
+    paint?: SendAttackIntentEvent["paint"],
+  ): void {
+    if (
+      tile === null ||
+      (this.gameView.quickPlay && !this.gameView.isLand(tile))
+    ) {
       return;
     }
 
@@ -1430,17 +1493,44 @@ export class ClientGameRunner {
       this.myPlayer = myPlayer;
     }
 
-    this.myPlayer
+    // A quick-play tap is a direct order. Don't redirect it if the border
+    // moves while the worker is checking whether the attack is possible.
+    const selection = this.gameView.quickPlay
+      ? {
+          targetID: this.gameView.owner(tile).id(),
+          ratio: this.renderer.uiState.attackRatio,
+          strength: this.renderer.uiState.focusStrength,
+        }
+      : null;
+    const myPlayer = this.myPlayer;
+    if (paint && (!this.isActive || selection?.targetID !== myPlayer.id()))
+      return;
+    const sendOrder = (targetID: PlayerID | null) => {
+      const ratio = selection?.ratio ?? this.renderer.uiState.attackRatio;
+      this.eventBus.emit(
+        new SendAttackIntentEvent(
+          targetID,
+          myPlayer.troops() * ratio,
+          selection ? tile : undefined,
+          selection?.strength,
+          paint,
+        ),
+      );
+    };
+    // Rallying on our own land is not an attackable action in the worker.
+    if (selection && selection.targetID === myPlayer.id()) {
+      if (myPlayer.isAlive() && !this.gameView.config().isReplay()) {
+        sendOrder(selection.targetID);
+      }
+      return;
+    }
+    myPlayer
       .actions(tile, null)
       .then((actions) => {
-        if (actions.canAttack) {
-          this.eventBus.emit(
-            new SendAttackIntentEvent(
-              this.gameView.owner(tile).id(),
-              this.myPlayer!.troops() * this.renderer.uiState.attackRatio,
-            ),
-          );
-        }
+        if (!actions.canAttack || !this.isActive) return;
+        const targetID = this.gameView.owner(tile).id();
+        if (selection && selection.targetID !== targetID) return;
+        sendOrder(targetID);
       })
       .catch((error) => {
         console.warn("Failed to check ground attack actions:", error);

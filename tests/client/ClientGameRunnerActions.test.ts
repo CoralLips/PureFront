@@ -72,12 +72,17 @@ import {
   LobbyConfig,
 } from "../../src/client/ClientGameRunner";
 import {
+  AutoUpgradeEvent,
+  DoBoatAttackEvent,
+  DoGroundAttackEvent,
   DoRequestAllianceEvent,
   DoTargetPlayerEvent,
   MouseMoveEvent,
   MouseUpEvent,
 } from "../../src/client/InputHandler";
+import type { QuickGuardMap } from "../../src/client/QuickGuardStroke";
 import {
+  PauseGameIntentEvent,
   SendAllianceRequestIntentEvent,
   SendAttackIntentEvent,
   SendBoatAttackIntentEvent,
@@ -90,6 +95,9 @@ const CLICK = { x: 10, y: 20 };
 
 // Runner around fully mocked collaborators; started so clicks are handled.
 function makeRunner(overrides: {
+  quickPlay?: boolean;
+  isLocal?: boolean;
+  replay?: boolean;
   inSpawnPhase?: boolean;
   hasOwner?: boolean;
   playerByClientID?: () => unknown;
@@ -98,22 +106,39 @@ function makeRunner(overrides: {
 }) {
   const eventBus = new EventBus();
   const myPlayer = {
+    id: () => "me",
+    smallID: () => 2,
+    isAlive: () => true,
     actions: vi.fn(async () => overrides.actions ?? {}),
+    buildables: vi.fn(async () => []),
     troops: () => 100,
   };
   const gameView = {
-    config: () => ({ isRandomSpawn: () => false, isReplay: () => false }),
+    quickPlay: overrides.quickPlay ?? false,
+    config: () => ({
+      isRandomSpawn: () => false,
+      isReplay: () => overrides.replay ?? false,
+    }),
     inSpawnPhase: () => overrides.inSpawnPhase ?? false,
-    myPlayer: () => null,
+    myPlayer: (): typeof myPlayer | null => null,
     isValidCoord: () => true,
     ref: () => TILE,
     isLand: () => true,
+    isImpassable: () => false,
+    ownerID: () => 0,
     hasOwner: () => overrides.hasOwner ?? false,
-    owner: () => ({ id: () => "enemy1" }),
+    owner: () => ({
+      id: (): string | null => (overrides.hasOwner ? "enemy1" : null),
+    }),
     playerByClientID: vi.fn(overrides.playerByClientID ?? (() => myPlayer)),
     euclideanDistSquared: () => overrides.boatDistSquared ?? 0,
   };
-  const input = { initialize: vi.fn(), destroy: vi.fn() };
+  const input = {
+    initialize: vi.fn(),
+    destroy: vi.fn(),
+    setQuickPaused: vi.fn(),
+  };
+  const uiState = { attackRatio: 0.5, focusStrength: 15, ghostStructure: null };
   const runner = new ClientGameRunner(
     { gameID: "game1234" } as LobbyConfig,
     "c0000001",
@@ -121,7 +146,7 @@ function makeRunner(overrides: {
     {
       initialize: vi.fn(),
       tick: vi.fn(),
-      uiState: { attackRatio: 0.5, ghostStructure: null },
+      uiState,
       transformHandler: {
         screenToWorldCoordinates: vi.fn(() => ({ x: 1, y: 2 })),
       },
@@ -131,7 +156,7 @@ function makeRunner(overrides: {
       updateCallback: vi.fn(),
       rejoinGame: vi.fn(),
       leaveGame: vi.fn(),
-      isLocal: true,
+      isLocal: overrides.isLocal ?? true,
     } as never,
     { start: vi.fn(), sendTurn: vi.fn(), cleanup: vi.fn() } as never,
     gameView as never,
@@ -139,7 +164,7 @@ function makeRunner(overrides: {
     { goToPlayer: () => false } as never,
   );
   runner.start();
-  return { runner, eventBus, gameView, myPlayer, input };
+  return { runner, eventBus, gameView, myPlayer, input, uiState };
 }
 
 const flushPromises = () => new Promise((r) => setTimeout(r, 0));
@@ -199,6 +224,227 @@ describe("left click", () => {
     expect(gameView.playerByClientID).toHaveBeenCalledWith("c0000001");
     expect(attacks).toHaveLength(0);
     expect(boats).toHaveLength(0);
+  });
+});
+
+describe("quick play", () => {
+  it("arms the brush only for a live local player on owned passable land", () => {
+    const { runner, eventBus, gameView, myPlayer, input, uiState } = makeRunner(
+      {
+        quickPlay: true,
+        hasOwner: true,
+      },
+    );
+    const map = input.initialize.mock.calls[0][0] as QuickGuardMap;
+    const hit = () => map.tileAt(CLICK.x, CLICK.y);
+    expect(hit()).toBeNull();
+    gameView.myPlayer = () => myPlayer;
+    expect(hit()).toBeNull();
+    gameView.ownerID = () => 3;
+    expect(hit()).toBeNull();
+    gameView.ownerID = () => myPlayer.smallID();
+    gameView.owner = () => myPlayer;
+    expect(hit()).toBe(TILE);
+    gameView.inSpawnPhase = () => true;
+    expect(hit()).toBeNull();
+    gameView.inSpawnPhase = () => false;
+    gameView.isLand = () => false;
+    expect(hit()).toBeNull();
+    gameView.isLand = () => true;
+    gameView.isImpassable = () => true;
+    expect(hit()).toBeNull();
+    gameView.isImpassable = () => false;
+    gameView.isValidCoord = () => false;
+    expect(hit()).toBeNull();
+    gameView.isValidCoord = () => true;
+    myPlayer.isAlive = () => false;
+    expect(hit()).toBeNull();
+    myPlayer.isAlive = () => true;
+
+    const orders: SendAttackIntentEvent[] = [];
+    eventBus.on(SendAttackIntentEvent, (event) => orders.push(event));
+    map.paint(TILE, "start");
+    uiState.focusStrength = 0;
+    uiState.attackRatio = 0.25;
+    map.paint(TILE, "move");
+    gameView.owner = () => ({ id: () => "enemy" });
+    map.paint(TILE, "resume");
+    expect(orders).toEqual([
+      new SendAttackIntentEvent("me", 50, TILE, 15, "start"),
+      new SendAttackIntentEvent("me", 25, TILE, 0, "move"),
+    ]);
+    expect(myPlayer.actions).not.toHaveBeenCalled();
+    eventBus.emit(new PauseGameIntentEvent(true));
+    expect(input.setQuickPaused).toHaveBeenCalledExactlyOnceWith(true);
+    runner.stop();
+    eventBus.emit(new PauseGameIntentEvent(false));
+    expect(input.setQuickPaused).toHaveBeenCalledOnce();
+    expect(hit()).toBeNull();
+  });
+
+  it.each([
+    { quickPlay: false },
+    { quickPlay: true, isLocal: false },
+    { quickPlay: true, replay: true },
+  ])("leaves the guard brush disabled in %o", (settings) => {
+    const { input, runner } = makeRunner(settings);
+    expect(input.initialize).toHaveBeenCalledExactlyOnceWith();
+    runner.stop();
+  });
+
+  it("rallies immediately on owned land using the current troops and focus", async () => {
+    const { eventBus, gameView, myPlayer, uiState } = makeRunner({
+      quickPlay: true,
+      hasOwner: true,
+      actions: { canAttack: false },
+    });
+    gameView.owner = () => myPlayer;
+    const attacks: SendAttackIntentEvent[] = [];
+    eventBus.on(SendAttackIntentEvent, (event) => attacks.push(event));
+
+    uiState.focusStrength = 0;
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    expect(attacks).toEqual([new SendAttackIntentEvent("me", 50, TILE, 0)]);
+
+    myPlayer.troops = () => 240;
+    uiState.attackRatio = 0.25;
+    uiState.focusStrength = 100;
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    await flushPromises();
+    expect(myPlayer.actions).not.toHaveBeenCalled();
+    expect(attacks).toEqual([
+      new SendAttackIntentEvent("me", 50, TILE, 0),
+      new SendAttackIntentEvent("me", 60, TILE, 100),
+    ]);
+  });
+
+  it("skips rallies on spawn, water, elimination and replay", () => {
+    const { eventBus, gameView, myPlayer } = makeRunner({
+      quickPlay: true,
+      hasOwner: true,
+      inSpawnPhase: true,
+    });
+    gameView.owner = () => myPlayer;
+    const order = vi.fn();
+    eventBus.on(SendAttackIntentEvent, order);
+    eventBus.on(SendSpawnIntentEvent, order);
+    const click = () => eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    click();
+    gameView.inSpawnPhase = () => false;
+    gameView.isLand = () => false;
+    click();
+    gameView.isLand = () => true;
+    myPlayer.isAlive = () => false;
+    click();
+    myPlayer.isAlive = () => true;
+    gameView.config = () => ({
+      isRandomSpawn: () => false,
+      isReplay: () => true,
+    });
+    click();
+    expect(order).not.toHaveBeenCalled();
+    expect(myPlayer.actions).not.toHaveBeenCalled();
+  });
+
+  it("keeps classic self-clicks on the normal action checks", async () => {
+    const { eventBus, gameView, myPlayer } = makeRunner({
+      hasOwner: true,
+      actions: { canAttack: false, buildableUnits: [] },
+    });
+    gameView.owner = () => myPlayer;
+    const order = vi.fn();
+    eventBus.on(SendAttackIntentEvent, order);
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    await flushPromises();
+    expect(myPlayer.actions).toHaveBeenCalledWith(TILE, [
+      UnitType.TransportShip,
+    ]);
+    expect(order).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "captures troop ratio and focus independently at click time (has owner: %s)",
+    async (hasOwner) => {
+      const { eventBus, myPlayer, uiState } = makeRunner({
+        quickPlay: true,
+        hasOwner,
+        actions: { canAttack: true },
+      });
+      const attacks: SendAttackIntentEvent[] = [];
+      eventBus.on(SendAttackIntentEvent, (event) => attacks.push(event));
+
+      eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+      uiState.attackRatio = 0.75;
+      uiState.focusStrength = 100;
+      await flushPromises();
+
+      expect(myPlayer.actions).toHaveBeenCalledWith(TILE, null);
+      expect(attacks).toEqual([
+        new SendAttackIntentEvent(hasOwner ? "enemy1" : null, 50, TILE, 15),
+      ]);
+    },
+  );
+
+  it("drops a land attack if the tile changes hands before the worker answers", async () => {
+    const { eventBus, gameView } = makeRunner({
+      quickPlay: true,
+      actions: { canAttack: true },
+    });
+    const attack = vi.fn();
+    eventBus.on(SendAttackIntentEvent, attack);
+
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    gameView.owner = () => ({ id: () => "new-owner" });
+    await flushPromises();
+
+    expect(attack).not.toHaveBeenCalled();
+  });
+
+  it("keeps spawn selection and ignores water after spawning", async () => {
+    const { eventBus, myPlayer, gameView } = makeRunner({
+      quickPlay: true,
+      inSpawnPhase: true,
+    });
+    const spawns: SendSpawnIntentEvent[] = [];
+    eventBus.on(SendSpawnIntentEvent, (event) => spawns.push(event));
+
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    gameView.inSpawnPhase = () => false;
+    gameView.isLand = () => false;
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    eventBus.emit(new MouseMoveEvent(CLICK.x, CLICK.y));
+    eventBus.emit(new DoGroundAttackEvent());
+    await flushPromises();
+
+    expect(spawns).toEqual([new SendSpawnIntentEvent(TILE)]);
+    expect(myPlayer.actions).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to a ship or handles unit and diplomacy commands", async () => {
+    const { eventBus, myPlayer } = makeRunner({
+      quickPlay: true,
+      hasOwner: true,
+      actions: {
+        canAttack: false,
+        buildableUnits: [
+          { type: UnitType.TransportShip, canBuild: 5 as TileRef },
+        ],
+      },
+    });
+    const attack = vi.fn();
+    eventBus.on(SendAttackIntentEvent, attack);
+    eventBus.on(SendBoatAttackIntentEvent, attack);
+
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    eventBus.emit(new DoBoatAttackEvent(TILE));
+    eventBus.emit(new AutoUpgradeEvent(CLICK.x, CLICK.y));
+    eventBus.emit(new DoRequestAllianceEvent(TILE));
+    eventBus.emit(new DoTargetPlayerEvent(TILE));
+    await flushPromises();
+
+    expect(myPlayer.actions).toHaveBeenCalledExactlyOnceWith(TILE, null);
+    expect(myPlayer.buildables).not.toHaveBeenCalled();
+    expect(attack).not.toHaveBeenCalled();
   });
 });
 

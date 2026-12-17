@@ -32,15 +32,18 @@ export class ToggleInputCard extends LitElement {
     return this;
   }
 
-  // Autofocus + select the number input when the card is toggled on. Safe now
-  // that the input is always mounted (focusing a freshly-inserted one janked).
+  private focusOnEnable = false;
+
+  // Only a user toggle should move focus. A preset may enable several cards
+  // as the map picker opens; focusing one would scroll the map offscreen.
   protected updated(changedProperties: PropertyValues<this>) {
     if (!changedProperties.has("checked")) return;
-    if (changedProperties.get("checked") === false && this.checked) {
+    if (this.focusOnEnable && this.checked) {
       const input = this.querySelector("input");
       input?.focus();
       input?.select();
     }
+    this.focusOnEnable = false;
   }
 
   private toOptionalNumber(
@@ -88,6 +91,7 @@ export class ToggleInputCard extends LitElement {
   }
 
   private handleCardClick = () => {
+    this.focusOnEnable = !this.checked;
     this.emitToggle();
   };
 

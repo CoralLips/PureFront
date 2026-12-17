@@ -51,8 +51,6 @@ interface Result {
 
 function runRegister(replies: Reply[]): Result {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "register-"));
-  const binDir = path.join(tempDir, "bin");
-  fs.mkdirSync(binDir);
   const countFile = path.join(tempDir, "count");
   const logFile = path.join(tempDir, "requests");
   fs.writeFileSync(countFile, "0");
@@ -61,12 +59,13 @@ function runRegister(replies: Reply[]): Result {
     fs.writeFileSync(path.join(tempDir!, `body${i}`), r.body ?? ""),
   );
 
-  const fakeCurl = `#!/bin/bash
+  // Never resolve a real HTTP client through PATH, even on Git Bash.
+  const fakeCurl = `curl() (
 CODES=(${replies.map((r) => `'${r.code}'`).join(" ")})
-n="$(cat '${countFile}')"
+n="$(cat count)"
 idx="$n"
 if [ "$idx" -ge "\${#CODES[@]}" ]; then idx=$(( \${#CODES[@]} - 1 )); fi
-echo $(( n + 1 )) > '${countFile}'
+echo $(( n + 1 )) > count
 OUT=/dev/null
 URL=""
 DATA=""
@@ -78,28 +77,30 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-echo "\${URL} \${DATA}" >> '${logFile}'
+echo "\${URL} \${DATA}" >> requests
 CODE="\${CODES[$idx]}"
 if [ "$CODE" = "000" ]; then printf '000'; exit 7; fi
-cat '${tempDir}'/body$idx > "$OUT"
+cat "body$idx" > "$OUT"
 printf '%s' "$CODE"
+)
+readonly -f curl || exit 1
 `;
-  const curlPath = path.join(binDir, "curl");
-  fs.writeFileSync(curlPath, fakeCurl);
-  fs.chmodSync(curlPath, 0o755);
 
   const script = [
-    `export PATH='${binDir}':"$PATH"`,
+    fakeCurl,
     "REGISTER_ATTEMPTS=3",
     "REGISTER_RETRY_DELAY=0",
     extractRegisterBlock(),
-    `register_identity 'https://api.openfront.io' 'k3y' 'openfront.io' 'blue.openfront.io' 32`,
+    `register_identity 'https://api.example.invalid' 'k3y' 'openfront.io' 'blue.openfront.io' 32`,
     'echo "exit=$?"',
     'echo "letter=${REGISTERED_LETTER:-}"',
     'echo "workers=${REGISTERED_NUM_WORKERS:-}"',
   ].join("\n");
 
-  const output = execFileSync("bash", ["-c", script], { encoding: "utf8" });
+  const output = execFileSync("bash", ["-c", script], {
+    cwd: tempDir,
+    encoding: "utf8",
+  });
   return {
     status: Number(/exit=(\d+)/.exec(output)?.[1]),
     output,
@@ -118,7 +119,7 @@ describe("update.sh register_identity", () => {
     expect(r.letter).toBe("c");
     expect(r.numWorkers).toBe("20");
     expect(r.requests).toEqual([
-      'https://api.openfront.io/cluster/register {"site":"openfront.io","host":"blue.openfront.io","cpus":32}',
+      'https://api.example.invalid/cluster/register {"site":"openfront.io","host":"blue.openfront.io","cpus":32}',
     ]);
   });
 

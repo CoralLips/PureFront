@@ -204,6 +204,9 @@ describe("FrameNormalizer", () => {
           [GameUpdateType.GamePaused]: [
             { type: GameUpdateType.GamePaused, paused: true },
           ],
+          [GameUpdateType.QuickEnclosure]: [
+            { type: GameUpdateType.QuickEnclosure, playerID: "me", tiles: 654 },
+          ],
           [GameUpdateType.Hash]: [
             { type: GameUpdateType.Hash, tick: 1, hash: 1 },
           ],

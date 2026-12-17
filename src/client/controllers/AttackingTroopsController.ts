@@ -2,11 +2,9 @@
  * AttackingTroopsController — pushes attack troop labels to the WebGL
  * WorldTextPass. Replaces the DOM-based AttackingTroopsOverlay.
  *
- * Per-tick (200ms) it polls the worker for clustered front-line positions of
- * each active attack involving the local player. Between polls it interpolates
- * smoothly from the previously-rendered position to the new target — the
- * worker poll cadence (200ms) and the animation duration (250ms) are matched
- * to what the old CSS transition did.
+ * Classic games interpolate between worker polls. In quick play the active
+ * front can move between opposite sides of a ring in one tick, so show the
+ * actual contact each tick without drawing a path across the interior.
  */
 import { Cell, PlayerType } from "@openfront/engine-api/game/GameTypes";
 import { renderTroops } from "@openfront/engine-lib/Format";
@@ -67,6 +65,7 @@ export function alignClusterOrder(next: Cell[], prev: Slot[]): void {
 export class AttackingTroopsController implements Controller {
   private attacks = new Map<string, AttackEntry>();
   private inFlightRequest = false;
+  private refreshPending = false;
   private alternateView = false;
   /** Reused buffer pushed to the view each frame. */
   private labelBuf: AttackTroopLabel[] = [];
@@ -81,7 +80,9 @@ export class AttackingTroopsController implements Controller {
   init() {
     this.eventBus.on(AlternateViewEvent, (e) => {
       this.alternateView = e.alternateView;
+      if (this.game.quickPlay) this.tick();
     });
+    if (this.game.quickPlay) return;
 
     const drive = () => {
       this.pushLabels();
@@ -91,18 +92,23 @@ export class AttackingTroopsController implements Controller {
   }
 
   getTickIntervalMs() {
-    return 200;
+    return this.game.quickPlay ? 0 : 200;
+  }
+
+  private clearAttacks() {
+    this.attacks.clear();
+    if (this.game.quickPlay) this.pushLabels();
   }
 
   tick() {
     if (!this.userSettings.attackingTroopsOverlay() || this.alternateView) {
-      if (this.attacks.size > 0) this.attacks.clear();
+      this.clearAttacks();
       return;
     }
 
     const myPlayer = this.game.myPlayer();
     if (!myPlayer) {
-      this.attacks.clear();
+      this.clearAttacks();
       return;
     }
 
@@ -131,30 +137,51 @@ export class AttackingTroopsController implements Controller {
       this.ensureEntry(attack.id, attack.troops, true);
     }
 
+    const removed = this.attacks.size > activeIDs.size;
     for (const id of this.attacks.keys()) {
       if (!activeIDs.has(id)) this.attacks.delete(id);
     }
 
-    // Single worker request per tick; skip if the previous one is still in flight.
-    if (this.inFlightRequest) return;
+    if (this.game.quickPlay) {
+      // A finished order must leave the map even if another front is still
+      // waiting for its next position.
+      if (removed) this.pushLabels();
+      if (!this.attacks.size) return;
+    }
+    // Keep a single worker request in flight. Coalesce missed quick-play
+    // ticks and fetch the current line as soon as the worker is available.
+    if (this.inFlightRequest) {
+      this.refreshPending = this.game.quickPlay;
+      return;
+    }
     this.inFlightRequest = true;
 
     void myPlayer
       .attackClusteredPositions()
       .then((attacks) => {
+        if (this.refreshPending) return;
+        if (this.game.quickPlay) {
+          // Replace the whole frame, including a front that just disappeared.
+          for (const entry of this.attacks.values()) entry.slots.length = 0;
+        }
         const now = performance.now();
         for (const { id, positions } of attacks) {
           const entry = this.attacks.get(id);
           if (!entry) continue;
           this.reconcileSlots(entry, positions, now);
         }
+        if (this.game.quickPlay) this.pushLabels();
       })
       .catch(() => {
         // On error, hide all labels until the next successful response.
-        this.attacks.clear();
+        if (!this.refreshPending) this.clearAttacks();
       })
       .finally(() => {
         this.inFlightRequest = false;
+        if (this.refreshPending) {
+          this.refreshPending = false;
+          this.tick();
+        }
       });
   }
 

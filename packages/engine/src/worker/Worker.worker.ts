@@ -138,6 +138,9 @@ function transfersOf(gameUpdates: GameUpdateViewData[]): Transferable[] {
     if (gu.packedMotionPlans) {
       transfers.push(gu.packedMotionPlans.buffer);
     }
+    if (gu.quickTroopDensity) {
+      transfers.push(gu.quickTroopDensity.buffer);
+    }
     if (gu.packedPlayerUpdates) {
       transfers.push(gu.packedPlayerUpdates.buffer);
     }
@@ -184,6 +187,7 @@ async function onMessage(e: MessageEvent<MainThreadMessage>) {
                 message.clientID,
                 message.map,
                 gameUpdate,
+                message.quickPlay,
               )
         ).then(
           (gr) => {
@@ -218,7 +222,7 @@ async function onMessage(e: MessageEvent<MainThreadMessage>) {
 
       try {
         const gr = await gameRunner;
-        gr.addTurn(message.turn);
+        gr.addTurn(message.turn, message.quickFocusStrength);
         scheduleDrain();
       } catch (error) {
         console.error("Failed to process turn:", error);

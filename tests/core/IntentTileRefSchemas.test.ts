@@ -10,6 +10,7 @@ import {
   SpawnIntentSchema,
   UpgradeStructureIntentSchema,
 } from "@openfront/engine-api/Schemas";
+import { zb } from "@openfront/zbin";
 import { describe, expect, it } from "vitest";
 
 const RECIPIENT = "aaaaaaaa";
@@ -18,6 +19,16 @@ const RECIPIENT = "aaaaaaaa";
 // fractional ref passes a bare range check but silently corrupts every one of
 // those lookups, so the wire format has to reject it outright.
 const tileRefCases = [
+  {
+    name: "attack focus",
+    schema: AttackIntentSchema,
+    build: (focusTile: number) => ({
+      type: "attack",
+      targetID: null,
+      troops: 1,
+      focusTile,
+    }),
+  },
   {
     name: "spawn",
     schema: SpawnIntentSchema,
@@ -39,6 +50,33 @@ const tileRefCases = [
     build: (tile: number) => ({ type: "move_warship", unitIds: [1], tile }),
   },
 ];
+
+it("preserves the old attack bytes and round-trips focus tile zero", () => {
+  const codec = zb.object(AttackIntentSchema.shape);
+  const attack = { type: "attack", targetID: null, troops: 12.5 } as const;
+  // Old header: null target, non-null troops. The body is 12.5 as float64.
+  const bytes = Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0x29, 0x40);
+  expect(codec.serialize(attack)).toEqual(bytes);
+  expect(codec.parseBytes(bytes)).toStrictEqual(attack);
+  const focused = { ...attack, focusTile: 0 };
+  expect(codec.parseBytes(codec.serialize(focused))).toStrictEqual(focused);
+  for (const focusStrength of [0, 20, 100]) {
+    const order = { ...focused, focusStrength };
+    expect(codec.parseBytes(codec.serialize(order))).toStrictEqual(order);
+    for (const paint of ["start", "move", "resume"] as const) {
+      const gesture = { ...order, paint };
+      expect(codec.parseBytes(codec.serialize(gesture))).toStrictEqual(gesture);
+    }
+  }
+  expect(
+    AttackIntentSchema.safeParse({ ...focused, paint: "invalid" }).success,
+  ).toBe(false);
+  for (const focusStrength of [-1, 101, 0.5, NaN, Infinity]) {
+    expect(
+      AttackIntentSchema.safeParse({ ...focused, focusStrength }).success,
+    ).toBe(false);
+  }
+});
 
 describe("intent schemas: tile refs are non-negative integers", () => {
   for (const { name, schema, build } of tileRefCases) {

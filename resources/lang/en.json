@@ -643,7 +643,6 @@
     "traitor_neighbor_info": "You can betray traitors without becoming a traitor yourself."
   },
   "cosmetics": {
-    "adfree": "ad-free for life!",
     "ai_label": "Made with AI assistance",
     "artist_label": "Artist:",
     "color_label": "Color:",
@@ -921,16 +920,8 @@
     "unit_voluntarily_deleted": "Unit voluntarily deleted",
     "wants_to_renew_alliance": "{name} wants to renew your alliance"
   },
-  "featured_stream": {
-    "expand": "Expand",
-    "hide_today": "Hide for today",
-    "live": "LIVE",
-    "minimize": "Minimize",
-    "open_on_twitch": "Open {channel} on Twitch"
-  },
   "free_play": {
     "account": "Your account, stats, friends and cosmetics",
-    "ad_free_steam": "No ads in the Steam app, ever",
     "after_grant_heading": "After it ends, you still get",
     "custom_lobbies": "Private custom lobbies with friends",
     "free_heading": "Playing for free includes",
@@ -1030,8 +1021,6 @@
     "water_nukes": "Water nukes"
   },
   "game_starting_modal": {
-    "code_license": "Code licensed under AGPL-3.0 (no warranty)",
-    "credits": "Credits",
     "title": "Game is Starting..."
   },
   "game_timer": {
@@ -1375,6 +1364,12 @@
     "lobby_creator": "Kicked by lobby creator",
     "match_cancelled": "Match cancelled: a player failed to connect. You have not lost any ELO."
   },
+  "lan": {
+    "nickname": "Nickname",
+    "no_address": "No network address found. Connect the host computer to Wi-Fi or Ethernet.",
+    "ranked_unavailable": "Ranked play requires an account and matchmaking service. This local server is not connected to those services.",
+    "title": "LAN multiplayer"
+  },
   "lang": {
     "en": "English",
     "lang_code": "en",
@@ -1452,7 +1447,6 @@
   "main": {
     "account": "Account",
     "clans": "Clans",
-    "copyright": "© OpenFront™ and Contributors",
     "create": "Create Lobby",
     "discord_avatar_alt": "Discord profile avatar",
     "github": "GitHub",
@@ -1656,14 +1650,6 @@
     "eyeland": "eyeland",
     "eyewater": "eyewater",
     "label": "label"
-  },
-  "marketing_consent": {
-    "body": "News and updates by email. Change it anytime in your account.",
-    "dismiss": "Dismiss",
-    "error": "Couldn't save that. Please try again.",
-    "no": "No thanks",
-    "title": "Keep up with OpenFront?",
-    "yes": "Yes please"
   },
   "matchmaking_modal": {
     "clan_queue_size": "From [{clan}] in queue: {count}",
@@ -2112,11 +2098,47 @@
     "upcoming": "Upcoming",
     "waiting_for_players": "Waiting for players"
   },
-  "purchase_nudge": {
-    "body": "Looks like you enjoy playing OpenFront! Please consider supporting us by making a purchase — any purchase makes you ad-free for life.",
-    "close": "Close",
-    "title": "Enjoying OpenFront?",
-    "visit_store": "Visit store"
+  "quick_play": {
+    "ahead": "{count} tiles ahead of second",
+    "auto": "Auto",
+    "behind": "{count} tiles behind first",
+    "choose": "Pick a map",
+    "confirm_retry": "End this game and restart on the same map?",
+    "difficulty": "AI difficulty",
+    "duel": "Click open land to expand or a neighboring rival to attack.",
+    "enclosure_gain": "Encircled  +{count} tiles",
+    "enclosure_loss": "Cut off  −{count} tiles",
+    "enclosure_shortfall": "Push fell short by {missing}. Tap inside to retry ({cost} troops total).",
+    "occupation": "+{count} tiles · {troops} troops spent in total",
+    "occupation_compact": "+{count} tiles · {troops} spent",
+    "rally": "Rallying · {ratio}× avg. density",
+    "rally_release": "Spreading out · {ratio}× avg. density",
+    "failed": "Could not start this game. Please try again.",
+    "focus_even": "Even",
+    "focus_light": "Light",
+    "focus_medium": "Medium",
+    "focus_point": "Pinpoint",
+    "focus_strength": "Focus",
+    "focus_strong": "Strong",
+    "focus_tooltip": "Tap your land to rally or hold and drag to guard. Darker areas have more troops. Higher focus narrows defensive lines and concentrates attacks. Use Alt + wheel to adjust focus.",
+    "goal": "Face {count, plural, one {# rival} other {# rivals}}. Be the last one standing to win.",
+    "next": "New map",
+    "next_map": "Next map",
+    "nickname": "Nickname",
+    "opponents": "Opponents",
+    "pause": "Pause",
+    "peak_land": "Peak territory",
+    "place": "Rank #{rank}",
+    "play": "Play now",
+    "played": "Time played",
+    "prev_map": "Previous map",
+    "resume": "Resume",
+    "retry": "Restart map",
+    "roll": "Shuffle map",
+    "send_hint": "Draw troops from across your territory. The number in brackets estimates your next order. Shift + wheel adjusts the share sent. Spending excludes recruitment. Empty plains cost 1.6 troops per tile, highlands 2, mountains 2.4. Encirclements cost troops too.",
+    "send_ratio": "Next order",
+    "tied": "Tied for #{rank}",
+    "title": "Quick match"
   },
   "radial_menu": {
     "delete_unit_description": "Click to delete the nearest unit",
@@ -2188,6 +2210,13 @@
   },
   "rewards_modal": {
     "title": "Rewards"
+  },
+  "room_list": {
+    "connecting": "Connecting…",
+    "empty": "No rooms yet",
+    "server": "Current server: {server}",
+    "title": "Rooms",
+    "waiting": "Waiting for host"
   },
   "saved_games": {
     "code_placeholder": "Paste a shared game link or code",
@@ -2323,10 +2352,6 @@
     "avatar_alt": "Steam avatar",
     "default_name": "Steam player"
   },
-  "steam_wishlist": {
-    "buy_cta": "Buy on Steam",
-    "buy_on_steam": "Buy OpenFront on Steam"
-  },
   "store": {
     "already_owned": "You already own this item. Nothing was charged.",
     "already_subscribed": "Already subscribed.",
@@ -2445,12 +2470,6 @@
     "tribes_purchase_description": "Your name gets assigned to a bot tribe in real multiplayer games. It goes live right away.",
     "tribes_purchase_heading": "Buy a Tribe Name",
     "your_tribes_heading": "Your Tribe Names"
-  },
-  "streaming_now": {
-    "live_count": "{count} Streaming",
-    "title": "Streaming Now",
-    "viewers": "{count} watching",
-    "watch": "Watch {name}"
   },
   "subscription_modal": {
     "browse": "Browse Subscriptions",
@@ -2814,10 +2833,7 @@
   },
   "win_modal": {
     "died": "You died",
-    "discord_description": "Connect with players, discover new features, and win prizes!",
     "exit": "Exit Game",
-    "join_discord": "Join Our Discord Community!",
-    "join_server": "Join Server",
     "keep": "Keep Playing",
     "match_cancelled": "Match cancelled — not all players spawned",
     "nation_won": "Nation {nation} has won!",
@@ -2826,8 +2842,6 @@
     "other_won": "{player} has won!",
     "requeue": "Play Again",
     "spectate": "Spectate",
-    "support_openfront": "Support OpenFront!",
-    "territory_pattern": "Purchase a territory skin to go ad-free!",
     "you_won": "You Won!",
     "your_team": "Your team won!",
     "youtube_tutorial": "Need some help?"

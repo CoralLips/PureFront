@@ -1,36 +1,32 @@
-import { GameType, RankedType } from "@openfront/engine-api/game/GameTypes";
+import {
+  GameMode,
+  GameType,
+  RankedType,
+} from "@openfront/engine-api/game/GameTypes";
 import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
 import type { AllPlayersStats, Winner } from "@openfront/engine-api/Schemas";
 import type { GameXpEligible, Progress } from "@openfront/shared/ApiSchemas";
-import { Pattern } from "@openfront/shared/CosmeticSchemas";
 import { EventBus } from "@openfront/shared/EventBus";
 import { html, LitElement, TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import {
   DESKTOP_TUTORIAL_VIDEO_URL,
+  formatPercentage,
   getGamesPlayed,
+  getMapName,
   getTranslatedPlayerTeamLabel,
   homeHref,
-  isInIframe,
+  renderDuration,
   translateText,
   TUTORIAL_VIDEO_URL,
 } from "../../../client/Utils";
-import { fetchUserMeUncached, getUserMe, invalidateUserMe } from "../../Api";
-import "../../components/CosmeticCard";
-import { cosmeticSelectionLabel } from "../../components/CosmeticPresentation";
+import { fetchUserMeUncached, invalidateUserMe } from "../../Api";
 import type { GameXpPanelState } from "../../components/GameXpPanel";
 import type { LegendCeremony } from "../../components/LegendCeremony";
 import "../../components/ProfileShare";
-import "../../components/PurchaseButton";
-import "../../components/SteamWishlist";
 import { Controller } from "../../Controller";
-import {
-  fetchCosmetics,
-  purchaseCosmetic,
-  resolveCosmetics,
-} from "../../Cosmetics";
-import { isDesktopShell } from "../../DesktopShell";
 import { gamePortal } from "../../GamePortal";
+import { QuickResultVisibilityEvent } from "../../LobbyEvents";
 import {
   gameShareMoment,
   momentShareLabel,
@@ -54,8 +50,8 @@ import {
   provisionalXpRules,
   reconcileXp,
 } from "../../ProvisionalXpAtDeath";
+import { canRestartSolo, restartSolo } from "../../SoloRematch";
 import { PlaySoundEffectEvent } from "../../sound/Sounds";
-import { steamSDK } from "../../SteamSDK";
 import { SendWinnerEvent } from "../../Transport";
 import { GameView } from "../../view";
 
@@ -97,6 +93,14 @@ export class WinModal extends LitElement implements Controller {
   public eventBus: EventBus;
 
   private hasShownDeathModal = false;
+  // Keep the last result fixed while a defeated player spectates. This is
+  // client-only information, sampled from the same state as the leaderboard.
+  private peakLand = 0;
+  private soloResult?: {
+    time: number;
+    land: number;
+    standing?: string;
+  };
 
   @state()
   isVisible = false;
@@ -108,7 +112,6 @@ export class WinModal extends LitElement implements Controller {
   private isRankedGame = false;
 
   @state()
-  private patternContent: TemplateResult | null = null;
 
   // The XP this game earned. Stays hidden unless there is something to say:
   // no progression, a spectator or a replay never see the section at all.
@@ -152,8 +155,6 @@ export class WinModal extends LitElement implements Controller {
 
   private _title: string;
 
-  private rand = Math.random();
-
   // Override to prevent shadow DOM creation
   createRenderRoot() {
     return this;
@@ -164,7 +165,19 @@ export class WinModal extends LitElement implements Controller {
   }
 
   render() {
+    const config = this.game?.config();
+    const gameConfig = config?.gameConfig();
+    const showRematch =
+      gameConfig && canRestartSolo(gameConfig, config.isReplay());
     return html`
+      ${
+        this.isVisible && this.game?.quickPlay
+          ? html`<div
+              class="fixed inset-0 z-[10009] bg-black/35 pointer-events-auto"
+              aria-hidden="true"
+            ></div>`
+          : null
+      }
       <div
         class="${
           this.isVisible
@@ -181,22 +194,38 @@ export class WinModal extends LitElement implements Controller {
             .onScreen=${this.isVisible}
             @xp-reveal-settled=${(e: CustomEvent<GameXpPanelState>) =>
               (this.xpSettled = e.detail)}
-            .gameType=${this.game?.config().gameConfig().gameType ?? null}
+            .gameType=${gameConfig?.gameType ?? null}
             @xp-legend=${this.onXpLegend}
           ></game-xp-panel>
           ${this.innerHtml()}
         </div>
-        <!-- Leaving is the quieter action, on the left; staying in the game
-             is the main one, on the right. Sharing a milestone sits between
-             them, or on its own row above where three don't fit. -->
+        <!-- Keep the two rematches together, even when sharing takes a row. -->
         <div class="mt-4 flex flex-wrap justify-between gap-2.5 shrink-0">
+          ${
+            showRematch
+              ? html`<div class="grid grid-cols-2 gap-2.5 basis-full">
+                  ${this.actionButton(
+                    "main",
+                    translateText("quick_play.retry"),
+                    () => restartSolo(gameConfig, false, this.game.quickPlay),
+                    "retry",
+                  )}
+                  ${this.actionButton(
+                    "main",
+                    translateText("quick_play.next"),
+                    () => restartSolo(gameConfig, true, this.game.quickPlay),
+                    "next",
+                  )}
+                </div>`
+              : null
+          }
           ${this.actionButton(
             "quiet",
             translateText("win_modal.exit"),
             () => this._handleExit(),
             "exit",
           )}
-          ${this.renderShare()}
+          ${this.game?.quickPlay ? null : this.renderShare()}
           ${
             this.isRankedGame
               ? this.actionButton(
@@ -208,11 +237,11 @@ export class WinModal extends LitElement implements Controller {
               : null
           }
           ${this.actionButton(
-            "main",
+            showRematch ? "quiet" : "main",
             this.game?.myPlayer()?.isAlive()
               ? translateText("win_modal.keep")
               : translateText("win_modal.spectate"),
-            () => this.hide(),
+            () => this.continueGame(),
             "keep",
           )}
         </div>
@@ -458,24 +487,41 @@ export class WinModal extends LitElement implements Controller {
   }
 
   innerHtml() {
-    // The Steam desktop build has nothing to wishlist — fall through to the
-    // other promos so the box is never empty.
-    const canWishlist = !steamSDK.isOnSteam();
-
-    if (isInIframe()) {
-      return canWishlist ? this.steamWishlist() : this.discordDisplay();
+    if (this.soloResult) {
+      const { time, land, standing } = this.soloResult;
+      const stats = [
+        ["quick_play.played", renderDuration(time)],
+        ["quick_play.peak_land", formatPercentage(land)],
+      ];
+      return html`
+        <div data-solo-result class="rounded-lg bg-black/25 px-3 pt-3 pb-4">
+          <div class="text-center text-sm font-medium text-white/80">
+            ${getMapName(this.game.config().gameConfig().gameMap)}
+            ${standing ? html`<span class="inline-block"> · ${standing}</span>` : null}
+          </div>
+          <dl
+            class="mt-2 grid grid-cols-2 divide-x divide-white/15 text-center"
+          >
+            ${stats.map(
+              ([key, value]) => html`
+                <div class="flex flex-col gap-1 px-1">
+                  <dt class="text-xs sm:text-sm text-white/70">
+                    ${translateText(key)}
+                  </dt>
+                  <dd class="text-base sm:text-2xl font-bold tabular-nums">
+                    ${value}
+                  </dd>
+                </div>
+              `,
+            )}
+          </dl>
+        </div>
+      `;
     }
-
     if (!this.isWin && getGamesPlayed() < 3) {
       return this.renderYoutubeTutorial();
     }
-    if (this.rand < 0.25 && canWishlist) {
-      return this.steamWishlist();
-    } else if (this.rand < 0.5) {
-      return this.discordDisplay();
-    } else {
-      return this.renderPatternButton();
-    }
+    return html``;
   }
 
   renderYoutubeTutorial() {
@@ -508,123 +554,61 @@ export class WinModal extends LitElement implements Controller {
     `;
   }
 
-  renderPatternButton() {
-    return html`
-      <div class="text-center mb-6 bg-black/30 p-2.5 rounded-sm">
-        <h3 class="text-xl font-semibold text-white mb-3">
-          ${translateText("win_modal.support_openfront")}
-        </h3>
-        ${
-          isDesktopShell()
-            ? null
-            : html`<p class="text-white mb-3">
-                ${translateText("win_modal.territory_pattern")}
-              </p>`
-        }
-        <div
-          class="mx-auto w-full overflow-x-auto overflow-y-visible rounded-sm"
-        >
-          <div
-            class="flex min-w-max items-start justify-center gap-4 px-1 py-1"
-          >
-            ${this.patternContent}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  async loadPatternContent() {
-    const me = await getUserMe();
-    const cosmetics = await fetchCosmetics();
-
-    const purchasable = resolveCosmetics(cosmetics, me, null).filter(
-      (r) => r.type === "pattern" && r.relationship === "purchasable",
-    );
-
-    if (purchasable.length === 0) {
-      this.patternContent = html``;
+  // Use the same live players and tile counts as the land leaderboard.
+  // Never infer a placement from a team score or zero tiles after elimination.
+  private soloStanding(): string | undefined {
+    const me = this.game.myPlayer();
+    if (
+      !me?.isAlive() ||
+      this.game.config().gameConfig().gameMode !== GameMode.FFA
+    )
       return;
+    const owned = me.numTilesOwned();
+    let rank = 1;
+    let bestOpponent = 0;
+    let tied = false;
+    for (const player of this.game.playerViews()) {
+      if (player === me || !player.isAlive()) continue;
+      const tiles = player.numTilesOwned();
+      if (tiles > owned) rank++;
+      if (tiles === owned) tied = true;
+      bestOpponent = Math.max(bestOpponent, tiles);
     }
-
-    // Shuffle the array and take patterns. Will always be 3 wide to allow scrolling
-    const shuffled = [...purchasable].sort(() => Math.random() - 0.5);
-    const selected = shuffled.slice(0, Math.min(3, shuffled.length));
-
-    this.patternContent = html`
-      <div class="flex gap-4 flex-nowrap justify-start items-start">
-        ${selected.map((resolved) => {
-          // Only patterns were selected above.
-          const pattern = resolved.cosmetic as Pattern | null;
-          return html`
-            <div data-win-cosmetic-promo class="flex w-40 flex-col gap-2">
-              <cosmetic-card
-                .resolved=${resolved}
-                .interactive=${false}
-              ></cosmetic-card>
-              <purchase-button
-                .priceHard=${pattern?.priceHard ?? null}
-                .priceSoft=${pattern?.priceSoft ?? null}
-                .rarity=${pattern?.rarity ?? "common"}
-                .itemName=${cosmeticSelectionLabel(resolved)}
-                .onPurchaseHard=${() => purchaseCosmetic(resolved, "hard")}
-                .onPurchaseSoft=${() => purchaseCosmetic(resolved, "soft")}
-              ></purchase-button>
-            </div>
-          `;
-        })}
-      </div>
-    `;
-  }
-
-  steamWishlist(): TemplateResult {
-    return html`
-      <div class="text-center mb-6 bg-black/30 p-2.5 rounded-sm">
-        <h3 class="text-xl font-semibold text-white mb-3">
-          ${translateText("steam_wishlist.buy_on_steam")}
-        </h3>
-        <steam-wishlist
-          campaign="win_modal"
-          .active=${this.isVisible}
-        ></steam-wishlist>
-      </div>
-    `;
-  }
-
-  discordDisplay(): TemplateResult {
-    return html`
-      <div class="text-center mb-6 bg-black/30 p-2.5 rounded-sm">
-        <h3 class="text-xl font-semibold text-white mb-3">
-          ${translateText("win_modal.join_discord")}
-        </h3>
-        <p class="text-white mb-3">
-          ${translateText("win_modal.discord_description")}
-        </p>
-        <a
-          href="https://discord.com/invite/openfront"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-block px-6 py-3 bg-indigo-600 text-white rounded-sm font-semibold transition-all duration-200 hover:bg-indigo-700 hover:-translate-y-px no-underline"
-        >
-          ${translateText("win_modal.join_server")}
-        </a>
-      </div>
-    `;
+    const place = translateText(tied ? "quick_play.tied" : "quick_play.place", {
+      rank,
+    });
+    if (!bestOpponent || owned === bestOpponent) return place;
+    const margin = translateText(
+      owned > bestOpponent ? "quick_play.ahead" : "quick_play.behind",
+      { count: Math.abs(owned - bestOpponent).toLocaleString() },
+    );
+    return `${place} · ${margin}`;
   }
 
   async show() {
     gamePortal.gameplayStop();
+    if (this.game.quickPlay && !this.isVisible) {
+      this.eventBus.emit(new QuickResultVisibilityEvent(true));
+    }
+    if (this.game.quickPlay && !this.soloResult) {
+      this.soloResult = {
+        time: this.game.elapsedGameSeconds(),
+        land: this.peakLand,
+        standing: this.soloStanding(),
+      };
+    }
     this.isRankedGame =
       this.game.config().gameConfig().rankedType !== undefined;
     this.isVisible = true;
     this.requestUpdate();
-    try {
-      await this.loadPatternContent();
-    } catch (error) {
-      console.warn("Failed to load win modal cosmetics", error);
-      return;
+  }
+
+  private continueGame() {
+    if (this.game.quickPlay && this.isVisible) {
+      this.eventBus.emit(new QuickResultVisibilityEvent(false));
+      gamePortal.gameplayStart();
     }
-    this.requestUpdate();
+    this.hide();
   }
 
   hide() {
@@ -654,7 +638,7 @@ export class WinModal extends LitElement implements Controller {
    * one from the finished game while the poll runs.
    */
   private async updateXp(gameOver: boolean): Promise<void> {
-    if (this.xpPolling) return;
+    if (this.game.quickPlay || this.xpPolling) return;
     // Normally here since the game started; tried again should that fetch
     // have failed.
     loadGameXpPanel();
@@ -959,7 +943,7 @@ export class WinModal extends LitElement implements Controller {
   }
 
   init() {
-    if (this.game.config().isReplay()) return;
+    if (this.game.quickPlay || this.game.config().isReplay()) return;
     loadGameXpPanel();
     void this.captureStartProgress();
   }
@@ -981,6 +965,15 @@ export class WinModal extends LitElement implements Controller {
 
   tick() {
     const myPlayer = this.game.myPlayer();
+    if (this.game.quickPlay && myPlayer && !this.soloResult) {
+      const land = this.game.numLandTiles() - this.game.numTilesWithFallout();
+      if (land > 0) {
+        this.peakLand = Math.max(
+          this.peakLand,
+          myPlayer.numTilesOwned() / land,
+        );
+      }
+    }
     if (
       !this.hasShownDeathModal &&
       myPlayer &&
@@ -1012,7 +1005,8 @@ export class WinModal extends LitElement implements Controller {
         vote(undefined, wu.allPlayersStats);
         this._title = translateText("win_modal.match_cancelled");
         this.isWin = false;
-        history.replaceState(null, "", `${window.location.pathname}?replay`);
+        if (!this.game.quickPlay)
+          history.replaceState(null, "", `${window.location.pathname}?replay`);
         this.show();
       } else if (wu.winner[0] === "team") {
         vote(wu.winner, wu.allPlayersStats);
@@ -1027,13 +1021,14 @@ export class WinModal extends LitElement implements Controller {
           this.isWin = false;
         }
         this.playEndOfGameSound();
-        history.replaceState(null, "", `${window.location.pathname}?replay`);
+        if (!this.game.quickPlay)
+          history.replaceState(null, "", `${window.location.pathname}?replay`);
         this.show();
       } else if (wu.winner[0] === "nation") {
         vote(wu.winner, wu.allPlayersStats);
-        this._title = translateText("win_modal.nation_won", {
-          nation: wu.winner[1],
-        });
+        this._title = this.game.quickPlay
+          ? translateText("win_modal.other_won", { player: wu.winner[1] })
+          : translateText("win_modal.nation_won", { nation: wu.winner[1] });
         this.isWin = false;
         this.playEndOfGameSound();
         this.show();
@@ -1058,7 +1053,8 @@ export class WinModal extends LitElement implements Controller {
           this.isWin = false;
         }
         this.playEndOfGameSound();
-        history.replaceState(null, "", `${window.location.pathname}?replay`);
+        if (!this.game.quickPlay)
+          history.replaceState(null, "", `${window.location.pathname}?replay`);
         this.show();
       }
     });

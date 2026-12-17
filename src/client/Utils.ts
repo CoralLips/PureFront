@@ -295,7 +295,26 @@ export async function copyToClipboard(
   timeout = 2000,
 ): Promise<void> {
   try {
-    await navigator.clipboard.writeText(text);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      // LAN pages use HTTP, where the async Clipboard API is unavailable.
+      const previousFocus = document.activeElement;
+      const field = document.createElement("textarea");
+      field.value = text;
+      field.setAttribute("readonly", "");
+      field.style.cssText = "position:fixed;left:-9999px;top:0";
+      document.body.appendChild(field);
+      try {
+        field.focus({ preventScroll: true });
+        field.select();
+        if (!document.execCommand("copy"))
+          throw new Error("Clipboard copy was refused");
+      } finally {
+        field.remove();
+        if (previousFocus instanceof HTMLElement) previousFocus.focus();
+      }
+    }
     if (onSuccess) onSuccess();
     if (onReset) {
       setTimeout(() => {
@@ -933,6 +952,12 @@ export function homeHref(): string {
   const siteHost = ClientEnv.siteHost();
   if (siteHost !== undefined && window.location.host !== siteHost) {
     return `https://${siteHost}/`;
+  }
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-classic")
+  ) {
+    return currentPagePath("/?classic");
   }
   return "/";
 }

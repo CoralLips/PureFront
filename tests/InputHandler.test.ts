@@ -3,15 +3,18 @@ import { UnitType } from "@openfront/engine-api/game/GameTypes";
 import { EventBus } from "@openfront/shared/EventBus";
 import {
   AlternateViewEvent,
+  AttackRatioEvent,
   AutoUpgradeEvent,
   CloseViewEvent,
   ConfirmGhostStructureEvent,
   ContextMenuEvent,
   DoBoatAttackEvent,
+  DoGroundAttackEvent,
   DoTargetPlayerEvent,
   DragEvent,
   EmojiKeyEvent,
   EmojiTableVisibleEvent,
+  FocusStrengthEvent,
   InputHandler,
   MouseDownEvent,
   MouseOverEvent,
@@ -24,7 +27,9 @@ import {
   WarshipSelectionBoxCancelEvent,
   WarshipSelectionBoxCompleteEvent,
   WarshipSelectionBoxUpdateEvent,
+  ZoomEvent,
 } from "../src/client/InputHandler";
+import { QuickResultVisibilityEvent } from "../src/client/LobbyEvents";
 import { Platform } from "../src/client/Platform";
 import { UIState } from "../src/client/UIState";
 import { KEYBINDS_KEY, UserSettings } from "../src/client/UserSettings";
@@ -66,6 +71,7 @@ function dispatchDomPointer(
   x: number,
   y: number,
   pointerId = 1,
+  pointerType = "mouse",
 ): void {
   const event = new Event(type, { bubbles: true, composed: true });
   Object.assign(event, {
@@ -75,7 +81,7 @@ function dispatchDomPointer(
     x,
     y,
     pointerId,
-    pointerType: "mouse",
+    pointerType,
   });
   target.dispatchEvent(event);
 }
@@ -129,6 +135,449 @@ describe("InputHandler AutoUpgrade", () => {
 
   afterEach(() => {
     inputHandler.destroy();
+  });
+
+  test("Alt+wheel keeps zooming in classic games", () => {
+    inputHandler.initialize();
+    const emit = vi.spyOn(eventBus, "emit");
+    mockCanvas.dispatchEvent(
+      new WheelEvent("wheel", { altKey: true, deltaY: -100 }),
+    );
+    expect(emit).toHaveBeenCalledExactlyOnceWith(new ZoomEvent(0, 0, -100));
+  });
+
+  describe("Quick play", () => {
+    beforeEach(() => {
+      Object.assign(mockGameView, { quickPlay: true });
+      inputHandler["userSettings"].leftClickOpensMenu = () => true;
+      inputHandler.initialize();
+    });
+
+    test.each(["AltLeft", "AltRight"])(
+      "%s+wheel changes focus only and releases back to ordinary zoom",
+      (code) => {
+        const emit = vi.spyOn(eventBus, "emit");
+        const alt = (type: string) => {
+          const event = new KeyboardEvent(type, {
+            code,
+            altKey: type === "keydown",
+            cancelable: true,
+          });
+          window.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(true);
+        };
+        const wheel = (options: WheelEventInit) => {
+          const event = new WheelEvent("wheel", {
+            ...options,
+            cancelable: true,
+          });
+          mockCanvas.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(true);
+        };
+        alt("keydown");
+        wheel({ altKey: true, deltaY: -100 });
+        wheel({ altKey: true, deltaX: 100 });
+        wheel({ altKey: true, deltaY: 0 });
+        alt("keyup");
+        wheel({ deltaY: 100 });
+        expect(emit.mock.calls.map(([event]) => event)).toEqual([
+          new FocusStrengthEvent(1),
+          new FocusStrengthEvent(-1),
+          new ZoomEvent(0, 0, 100),
+        ]);
+      },
+    );
+
+    test("dialogs own the keyboard without leaving a held map key stuck", () => {
+      const sidebar = Object.assign(
+        document.createElement("game-right-sidebar"),
+        { quickDialogOpen: false },
+      );
+      document.body.append(sidebar);
+      try {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code: "ArrowRight" }),
+        );
+        expect(inputHandler["activeKeys"].has("ArrowRight")).toBe(true);
+        sidebar.quickDialogOpen = true;
+        const emit = vi.spyOn(eventBus, "emit");
+        mockCanvas.dispatchEvent(
+          new WheelEvent("wheel", { altKey: true, deltaY: -100 }),
+        );
+        for (const code of [
+          "ArrowRight",
+          "KeyG",
+          "KeyP",
+          "KeyT",
+          "Escape",
+          "Enter",
+        ]) {
+          for (const type of ["keydown", "keyup"]) {
+            const event = new KeyboardEvent(type, { code, cancelable: true });
+            window.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(false);
+          }
+        }
+        expect(emit).not.toHaveBeenCalled();
+        expect(inputHandler["activeKeys"].size).toBe(0);
+        sidebar.quickDialogOpen = false;
+        window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyG" }));
+        expect(emit).toHaveBeenCalledWith(expect.any(DoGroundAttackEvent));
+      } finally {
+        sidebar.remove();
+      }
+    });
+
+    test("slider arrows do not pan the map and release previous movement", () => {
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.setAttribute("data-quick-slider", "focusStrength");
+      document.body.append(slider);
+      try {
+        const key = (type: string) =>
+          new KeyboardEvent(type, { code: "ArrowRight", bubbles: true });
+        slider.dispatchEvent(key("keydown"));
+        expect(inputHandler["activeKeys"].has("ArrowRight")).toBe(false);
+        window.dispatchEvent(key("keydown"));
+        expect(inputHandler["activeKeys"].has("ArrowRight")).toBe(true);
+        slider.dispatchEvent(key("keyup"));
+        expect(inputHandler["activeKeys"].has("ArrowRight")).toBe(false);
+      } finally {
+        slider.remove();
+      }
+    });
+
+    test.each(["mouse", "touch"])(
+      "%s sends one map click even with menu modifiers",
+      (type) => {
+        const emit = vi.spyOn(eventBus, "emit");
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code: "ControlLeft" }),
+        );
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "AltLeft" }));
+        dispatchDomPointer(mockCanvas, "pointerdown", 10, 20, 1, type);
+        dispatchDomPointer(window, "pointerup", 10, 20, 1, type);
+        expect(emit.mock.calls.map(([event]) => event.constructor)).toEqual([
+          MouseDownEvent,
+          MouseUpEvent,
+        ]);
+      },
+    );
+
+    test("right and middle clicks do not open menus, upgrade, or attack", () => {
+      const emit = vi.spyOn(eventBus, "emit");
+      const menu = new MouseEvent("contextmenu", { cancelable: true });
+      mockCanvas.dispatchEvent(menu);
+      inputHandler["onPointerDown"](
+        new PointerEvent("pointerdown", { button: 1 }),
+      );
+      expect(menu.defaultPrevented).toBe(true);
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    test("keeps land attack and ratio controls without unit, building, or diplomacy shortcuts", () => {
+      const emit = vi.spyOn(eventBus, "emit");
+      const press = (code: string) => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { code }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { code }));
+      };
+      for (const code of [
+        "Digit1",
+        "Numpad7",
+        "KeyB",
+        "KeyX",
+        "KeyF",
+        "KeyR",
+        "KeyK",
+        "KeyL",
+        "KeyN",
+        "KeyU",
+      ]) {
+        press(code);
+      }
+      expect(inputHandler.uiState.ghostStructure).toBeNull();
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { code: "KeyR", altKey: true }),
+      );
+      expect(emit).not.toHaveBeenCalled();
+      press("KeyG");
+      press("KeyT");
+      press("KeyY");
+      mockCanvas.dispatchEvent(
+        new WheelEvent("wheel", { shiftKey: true, deltaY: 10 }),
+      );
+      expect(emit.mock.calls.map(([event]) => event.constructor)).toEqual([
+        DoGroundAttackEvent,
+        AttackRatioEvent,
+        AttackRatioEvent,
+        AttackRatioEvent,
+      ]);
+    });
+
+    test("long press, Shift+drag back to the origin, pinch, and cancel never attack or select ships", () => {
+      const emit = vi.spyOn(eventBus, "emit");
+      const down = () =>
+        dispatchDomPointer(mockCanvas, "pointerdown", 10, 20, 1, "touch");
+      const up = () =>
+        dispatchDomPointer(window, "pointerup", 10, 20, 1, "touch");
+      vi.useFakeTimers();
+      try {
+        down();
+        vi.advanceTimersByTime(1000);
+        up();
+      } finally {
+        vi.useRealTimers();
+      }
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "ShiftLeft" }));
+      down();
+      dispatchDomPointer(window, "pointermove", 40, 20, 1, "touch");
+      up();
+      down();
+      dispatchDomPointer(mockCanvas, "pointerdown", 50, 20, 2, "touch");
+      dispatchDomPointer(window, "pointermove", 80, 20, 2, "touch");
+      up();
+      dispatchDomPointer(window, "pointerup", 80, 20, 2, "touch");
+      down();
+      dispatchDomPointer(window, "pointercancel", 10, 20, 1, "touch");
+      down();
+      up();
+      expect(mockCanvas.style.cursor).toBe("");
+      expect(emit.mock.calls.map(([event]) => event.constructor)).toEqual([
+        MouseDownEvent,
+        MouseDownEvent,
+        DragEvent,
+        MouseDownEvent,
+        ZoomEvent,
+        MouseDownEvent,
+        MouseDownEvent,
+        MouseUpEvent,
+      ]);
+    });
+
+    describe("guard brush", () => {
+      const paint = vi.fn();
+      const tap = vi.fn();
+      const drag = vi.fn();
+      const tileAt = (x: number) => (x >= 0 && x < 100 ? x : null);
+      const down = (type = "mouse", x = 0) =>
+        dispatchDomPointer(mockCanvas, "pointerdown", x, 20, 1, type);
+      const move = (x: number) =>
+        dispatchDomPointer(window, "pointermove", x, 20);
+      const up = (type = "mouse", x = 0) =>
+        dispatchDomPointer(window, "pointerup", x, 20, 1, type);
+      beforeEach(() => {
+        paint.mockClear();
+        tap.mockClear();
+        drag.mockClear();
+        eventBus.on(MouseUpEvent, tap);
+        eventBus.on(DragEvent, drag);
+        inputHandler.initialize({ tileAt, paint });
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        inputHandler.destroy();
+        vi.useRealTimers();
+      });
+
+      test.each(["mouse", "touch"])(
+        "%s keeps a short tap and paints tile zero without any hold indicator",
+        (type) => {
+          const indicator = vi.fn();
+          eventBus.on(TouchLongPressStartEvent, indicator);
+          down(type);
+          vi.advanceTimersByTime(399);
+          up(type);
+          expect(tap).toHaveBeenCalledOnce();
+          expect(paint).not.toHaveBeenCalled();
+          down(type);
+          vi.advanceTimersByTime(400);
+          expect(paint).toHaveBeenCalledExactlyOnceWith(0, "start");
+          expect(mockCanvas.childElementCount).toBe(0);
+          vi.advanceTimersByTime(3000);
+          expect(paint).toHaveBeenCalledTimes(30);
+          expect(mockCanvas.childElementCount).toBe(0);
+          expect(mockCanvas.style.cursor).toBe("");
+          expect(indicator).not.toHaveBeenCalled();
+          vi.advanceTimersByTime(900);
+          expect(paint).toHaveBeenCalledTimes(31);
+          move(50);
+          vi.advanceTimersByTime(100);
+          expect(paint).toHaveBeenLastCalledWith(50, "move");
+          up(type, 50);
+          vi.advanceTimersByTime(2000);
+          expect(paint).toHaveBeenCalledTimes(32);
+          expect(tap).toHaveBeenCalledOnce();
+          expect(drag).not.toHaveBeenCalled();
+        },
+      );
+
+      test("samples the latest tile, breaks off land even between samples, and flushes a new endpoint", () => {
+        down();
+        vi.advanceTimersByTime(400);
+        move(10);
+        move(20);
+        expect(paint).toHaveBeenCalledOnce();
+        vi.advanceTimersByTime(100);
+        move(101);
+        move(40);
+        vi.advanceTimersByTime(100);
+        move(101);
+        vi.advanceTimersByTime(500);
+        up("mouse", 55);
+        expect(paint.mock.calls).toEqual([
+          [0, "start"],
+          [20, "move"],
+          [40, "resume"],
+          [55, "resume"],
+        ]);
+        expect(tap).not.toHaveBeenCalled();
+        expect(drag).not.toHaveBeenCalled();
+      });
+
+      test("pans immediately, never arms after dragging back or starting outside", () => {
+        down();
+        move(10);
+        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(10, 0));
+        move(0);
+        vi.advanceTimersByTime(500);
+        up();
+        down("touch", 101);
+        move(99);
+        vi.advanceTimersByTime(900);
+        up("touch", 99);
+        expect(paint).not.toHaveBeenCalled();
+        expect(tap).not.toHaveBeenCalled();
+      });
+
+      test("a pass-through HUD tap still clicks but cannot start a stroke", () => {
+        const toast = document.createElement("div");
+        toast.setAttribute("data-game-input-pass-through", "");
+        document.body.append(toast);
+        try {
+          dispatchDomPointer(toast, "pointerdown", 10, 20);
+          dispatchDomPointer(toast, "pointerup", 10, 20);
+          dispatchDomPointer(toast, "pointerdown", 10, 20, 1, "touch");
+          vi.advanceTimersByTime(1000);
+          dispatchDomPointer(toast, "pointerup", 10, 20, 1, "touch");
+          expect(tap).toHaveBeenCalledOnce();
+          expect(paint).not.toHaveBeenCalled();
+        } finally {
+          toast.remove();
+        }
+      });
+
+      test("wheel zoom cancels a pending hold and a hidden page cancels an active one", () => {
+        down();
+        mockCanvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+        vi.advanceTimersByTime(500);
+        up();
+        expect(paint).not.toHaveBeenCalled();
+        down();
+        vi.advanceTimersByTime(400);
+        const hidden = vi
+          .spyOn(document, "hidden", "get")
+          .mockReturnValue(true);
+        try {
+          document.dispatchEvent(new Event("visibilitychange"));
+        } finally {
+          hidden.mockRestore();
+        }
+        vi.advanceTimersByTime(500);
+        up();
+        expect(paint).toHaveBeenCalledOnce();
+        expect(tap).not.toHaveBeenCalled();
+      });
+
+      test("trackpad zoom interrupts painting without losing subsequent pinch deltas", () => {
+        const zoom = vi.fn();
+        eventBus.on(ZoomEvent, zoom);
+        const gesture = (type: string, scale: number) =>
+          mockCanvas.dispatchEvent(
+            Object.assign(new Event(type), { scale, clientX: 20, clientY: 20 }),
+          );
+        down();
+        vi.advanceTimersByTime(400);
+        gesture("gesturestart", 1);
+        gesture("gesturechange", 1.1);
+        gesture("gesturechange", 1.2);
+        gesture("gestureend", 1.2);
+        vi.advanceTimersByTime(500);
+        up();
+        expect(zoom).toHaveBeenCalledTimes(2);
+        expect(paint).toHaveBeenCalledOnce();
+        expect(tap).not.toHaveBeenCalled();
+      });
+
+      test("rechecks ownership at recognition and on stationary samples", () => {
+        let owned = true;
+        inputHandler.initialize({ tileAt: () => (owned ? 0 : null), paint });
+        down();
+        owned = false;
+        vi.advanceTimersByTime(500);
+        up();
+        expect(paint).not.toHaveBeenCalled();
+        expect(tap).not.toHaveBeenCalled();
+        owned = true;
+        down();
+        vi.advanceTimersByTime(400);
+        owned = false;
+        vi.advanceTimersByTime(500);
+        owned = true;
+        vi.advanceTimersByTime(100);
+        up();
+        expect(paint.mock.calls).toEqual([
+          [0, "start"],
+          [0, "resume"],
+        ]);
+      });
+
+      test.each([200, 500])(
+        "a pinch at %ims cancels the hold and still zooms",
+        (delay) => {
+          const zoom = vi.fn();
+          eventBus.on(ZoomEvent, zoom);
+          down("touch");
+          vi.advanceTimersByTime(delay);
+          const count = paint.mock.calls.length;
+          dispatchDomPointer(mockCanvas, "pointerdown", 10, 20, 2, "touch");
+          dispatchDomPointer(window, "pointermove", 30, 20, 2, "touch");
+          vi.advanceTimersByTime(1000);
+          up("touch");
+          dispatchDomPointer(window, "pointerup", 30, 20, 2, "touch");
+          expect(zoom).toHaveBeenCalledOnce();
+          expect(paint).toHaveBeenCalledTimes(count);
+          expect(tap).not.toHaveBeenCalled();
+        },
+      );
+
+      test.each(["cancel", "blur", "pause", "result", "escape", "destroy"])(
+        "%s drops the active stroke without a final order or click",
+        (reason) => {
+          down();
+          vi.advanceTimersByTime(400);
+          if (reason === "cancel")
+            dispatchDomPointer(window, "pointercancel", 0, 20);
+          if (reason === "blur") window.dispatchEvent(new Event("blur"));
+          if (reason === "pause") {
+            inputHandler.setQuickPaused(true);
+            down();
+            vi.advanceTimersByTime(500);
+            inputHandler.setQuickPaused(false);
+          }
+          if (reason === "result")
+            eventBus.emit(new QuickResultVisibilityEvent(true));
+          if (reason === "escape")
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { code: "Escape" }),
+            );
+          if (reason === "destroy") inputHandler.destroy();
+          up("mouse", 45);
+          vi.advanceTimersByTime(1000);
+          expect(paint).toHaveBeenCalledExactlyOnceWith(0, "start");
+          expect(tap).not.toHaveBeenCalled();
+        },
+      );
+    });
   });
 
   describe("Middle Mouse Button Handling", () => {

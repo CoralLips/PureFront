@@ -523,7 +523,6 @@
     "traitor_neighbor_info": "Elárulhatod az árulókat anélkül, hogy te magad is árulóvá válnál."
   },
   "cosmetics": {
-    "adfree": "reklámmentes egy életre!",
     "artist_label": "Készítő:",
     "color_label": "Színek:",
     "common": "Általános",
@@ -735,13 +734,6 @@
     "unit_voluntarily_deleted": "Az egység önként törölve",
     "wants_to_renew_alliance": "{name} meg akarja újítani a szövetséget"
   },
-  "featured_stream": {
-    "expand": "Kibontás",
-    "hide_today": "Elrejtés mára",
-    "live": "ÉLŐ",
-    "minimize": "Kicsinyítés",
-    "open_on_twitch": "Nyisd meg a(z) {channel} csatornát a Twitchen"
-  },
   "friends": {
     "accept": "Elfogad",
     "add_friend": "Barát hozzáadása",
@@ -832,8 +824,6 @@
     "water_nukes": "Vízi atomfegyverek"
   },
   "game_starting_modal": {
-    "code_license": "AGPL-3.0 licenc alatt álló kód (garancia nélkül)",
-    "credits": "Kreditek",
     "title": "A játék indul..."
   },
   "game_timer": {
@@ -1193,7 +1183,6 @@
   "main": {
     "account": "Fiók",
     "clans": "Klánok",
-    "copyright": "© OpenFront™ and Contributors",
     "create": "Váróterem Létrehozása",
     "discord_avatar_alt": "Discord profilkép",
     "github": "GitHub",
@@ -1379,14 +1368,6 @@
   },
   "map_layers": {
     "label": "címke"
-  },
-  "marketing_consent": {
-    "body": "Hírek és frissítések e-mailben. A fiókjában bármikor módosíthatja.",
-    "dismiss": "Elvetés",
-    "error": "Nem sikerült menteni. Kérjük, próbáld újra.",
-    "no": "Nem, köszönöm",
-    "title": "Követed az OpenFrontot?",
-    "yes": "Igen, kérlek"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "A klántagság nem volt ellenőrizhető. Kérjük, próbálkozz újra a mérkőzéskereséssel.",
@@ -1681,12 +1662,6 @@
     "upcoming": "Közelgő",
     "waiting_for_players": "Várakozás játékosokra"
   },
-  "purchase_nudge": {
-    "body": "Úgy tűnik, élvezed az OpenFront játékot! Kérjük, fontold meg a támogatásunkat egy vásárlással — bármilyen vásárlás révén örökre megszabadulhatsz a hirdetésektől.",
-    "close": "Bezár",
-    "title": "Tetszik az OpenFront?",
-    "visit_store": "Áruház felkeresése"
-  },
   "radial_menu": {
     "delete_unit_description": "Kattints a legközelebbi egység törléséhez",
     "delete_unit_title": "Egység törlése",
@@ -1754,12 +1729,6 @@
   "steam_user_header": {
     "avatar_alt": "Steam profilkép",
     "default_name": "Steam Játékos"
-  },
-  "steam_wishlist": {
-    "cta": "Kívánságlistázd most",
-    "on_steam": "OpenFront a Steamen",
-    "release": "2026 harmadik negyedévétől elérhető",
-    "title": "Add hozzá az OpenFrontot a kívánságlistádhoz Steamen!"
   },
   "store": {
     "already_owned": "Már a birtokodban van ez a tárgy. Nem történt terhelés.",
@@ -1870,12 +1839,6 @@
     "tribes_purchase_description": "Valódi többjátékos meccsekben a nevedet egy bot-törzshöz rendelik hozzá. Ez azonnal élesben fut.",
     "tribes_purchase_heading": "Törzsnév vásárlása",
     "your_tribes_heading": "A törzsneveid"
-  },
-  "streaming_now": {
-    "live_count": "{count} Közvetít",
-    "title": "Most közvetít",
-    "viewers": "{count} néző",
-    "watch": "Nézd {name}"
   },
   "subscription_modal": {
     "browse": "Előfizetések böngészése",
@@ -2199,10 +2162,7 @@
   },
   "win_modal": {
     "died": "Meghaltál",
-    "discord_description": "Lépj kapcsolatba a játékosokkal, fedezz fel új funkciókat, és nyerj díjakat!",
     "exit": "Kilépés a játékból",
-    "join_discord": "Csatlakozz a Discord közösségünkhöz!",
-    "join_server": "Csatlakozás szerverhez",
     "keep": "Játék folytatása",
     "match_cancelled": "A mérkőzés törölve – nem jelent meg minden játékos a pályán.",
     "nation_won": "{nemzet} nemzet győzött!",
@@ -2211,8 +2171,6 @@
     "other_won": "{player} nyert!",
     "requeue": "Új játék",
     "spectate": "Megfigyel",
-    "support_openfront": "Támogasd az OpenFrontot!",
-    "territory_pattern": "Vásárolj egy territoriális mintát, hogy reklámmentes legyél!",
     "you_won": "Nyertél!",
     "your_team": "A csapatod nyert!",
     "youtube_tutorial": "Segítségre van szükséged?"

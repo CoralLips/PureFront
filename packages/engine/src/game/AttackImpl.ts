@@ -118,6 +118,8 @@ export class AttackImpl implements Attack {
   // Returns the top 2 clustered positions of the attack's border.
   // If the second cluster is too small, only returns the largest one.
   clusteredPositions(): TileRef[] {
+    const head = this._mg.troopFlow?.focusedPosition(this);
+    if (head !== undefined) return [head];
     if (this._borderSize === 0) {
       const tile = this.sourceTile();
       return tile !== null ? [tile] : [];

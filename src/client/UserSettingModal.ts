@@ -1,6 +1,6 @@
 import type { MapLayer } from "@openfront/engine-api/game/MapFiles";
 import { html, nothing } from "lit";
-import { customElement, state } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { formatKeyForDisplay, translateText } from "../client/Utils";
 // This type is erased at runtime; retain the import to register the setting.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
@@ -70,6 +70,12 @@ const AUDIO_TAB_ORDER: readonly AudioCategory[] = [
   "ambience",
   "interface",
 ];
+const QUICK_PLAY_AUDIO_TAB_ORDER: readonly AudioCategory[] = [
+  "master",
+  "music",
+  "effects",
+  "interface",
+];
 
 /**
  * Rows that get a Test button. Master is tested by every other button and
@@ -101,6 +107,7 @@ export class UserSettingModal extends BaseModal {
    * running game the live ratio is the one in UIState, not the stored one.
    */
   public uiState?: UIState;
+  @property({ attribute: false }) public quickPlay = false;
 
   // ---- Graphics: the running game's map layers ----
   //
@@ -711,11 +718,18 @@ export class UserSettingModal extends BaseModal {
 
   private renderVolumeSlider(category: AudioCategory) {
     const controls = audioControls();
+    // Quick play uses the effects channel for match sounds, but its standard
+    // description and preview are about building a city.
+    const quickPlayEffects = this.quickPlay && category === "effects";
     return html`
       <div class="flex flex-col gap-2">
         <setting-slider
           label="${translateText(`user_setting.audio_${category}`)}"
-          description="${translateText(`user_setting.audio_${category}_desc`)}"
+          description=${
+            quickPlayEffects
+              ? nothing
+              : translateText(`user_setting.audio_${category}_desc`)
+          }
           id="audio-${category}-slider"
           min="0"
           max="100"
@@ -725,7 +739,9 @@ export class UserSettingModal extends BaseModal {
             this.sliderAudio(category, e)}
         ></setting-slider>
         ${
-          controls !== null && PREVIEWABLE.includes(category as CueCategory)
+          !quickPlayEffects &&
+          controls !== null &&
+          PREVIEWABLE.includes(category as CueCategory)
             ? html`<div class="flex justify-end">
                 ${this.renderTestButton(controls, category as CueCategory)}
               </div>`
@@ -737,8 +753,11 @@ export class UserSettingModal extends BaseModal {
 
   private renderAudioSettings() {
     const muteOnBlur = this.userSettings.muteOnBlur();
+    const categories = this.quickPlay
+      ? QUICK_PLAY_AUDIO_TAB_ORDER
+      : AUDIO_TAB_ORDER;
     return html`
-      ${AUDIO_TAB_ORDER.map((category) => this.renderVolumeSlider(category))}
+      ${categories.map((category) => this.renderVolumeSlider(category))}
 
       <setting-toggle
         label="${translateText("user_setting.audio_mute_on_blur")}"
@@ -748,6 +767,13 @@ export class UserSettingModal extends BaseModal {
         @change=${this.toggleMuteOnBlur}
       ></setting-toggle>
 
+      ${this.quickPlay ? nothing : this.renderFullAudioOptions(muteOnBlur)}
+    `;
+  }
+
+  // The global reset also clears the hidden alerts and ambience preferences.
+  private renderFullAudioOptions(muteOnBlur: boolean) {
+    return html`
       <!-- Dependent on the row above: meaningless when nothing is muted. -->
       <div class="pl-6">
         <setting-toggle
@@ -1247,6 +1273,22 @@ export class UserSettingModal extends BaseModal {
 
   private renderKeybindSettings() {
     return html`
+      ${this.renderViewKeybinds()}
+      ${this.quickPlay ? nothing : this.renderBuildKeybinds()}
+      <h2
+        class="text-blue-200 text-xl font-bold mt-8 mb-3 border-b border-white/10 pb-2"
+      >
+        ${translateText("user_setting.menu_shortcuts")}
+      </h2>
+      ${this.quickPlay ? nothing : this.renderMenuAndShipKeybinds()}
+      ${this.renderGameKeybinds()}
+      ${this.quickPlay ? nothing : this.renderSpecialActionKeybinds()}
+      ${this.renderCameraKeybinds()}
+    `;
+  }
+
+  private renderViewKeybinds() {
+    return html`
       <div
         class="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-300/70 text-xs"
       >
@@ -1292,7 +1334,12 @@ export class UserSettingModal extends BaseModal {
         .display=${this.getKeyChar("coordinateGrid")}
         @change=${this.handleKeybindChange}
       ></setting-keybind>
+      ${this.quickPlay ? nothing : this.renderGraphicsRefreshKeybinds()}
+    `;
+  }
 
+  private renderGraphicsRefreshKeybinds() {
+    return html`
       <setting-keybind
         action="altKey"
         .allowModifiers=${true}
@@ -1316,7 +1363,11 @@ export class UserSettingModal extends BaseModal {
         .display=${this.getKeyChar("resetGfx")}
         @change=${this.handleKeybindChange}
       ></setting-keybind>
+    `;
+  }
 
+  private renderBuildKeybinds() {
+    return html`
       <h2
         class="text-blue-200 text-xl font-bold mt-8 mb-3 border-b border-white/10 pb-2"
       >
@@ -1422,13 +1473,11 @@ export class UserSettingModal extends BaseModal {
         .display=${this.getKeyChar("buildMIRV")}
         @change=${this.handleKeybindChange}
       ></setting-keybind>
+    `;
+  }
 
-      <h2
-        class="text-blue-200 text-xl font-bold mt-8 mb-3 border-b border-white/10 pb-2"
-      >
-        ${translateText("user_setting.menu_shortcuts")}
-      </h2>
-
+  private renderMenuAndShipKeybinds() {
+    return html`
       <setting-keybind
         action="buildMenuModifier"
         .allowModifiers=${true}
@@ -1471,11 +1520,19 @@ export class UserSettingModal extends BaseModal {
         .display=${this.getKeyChar("selectAllWarships")}
         @change=${this.handleKeybindChange}
       ></setting-keybind>
+    `;
+  }
 
+  private renderGameKeybinds() {
+    return html`
       <setting-keybind
         action="pauseGame"
         label=${translateText("user_setting.pause_game")}
-        description=${translateText("user_setting.pause_game_desc")}
+        description=${translateText(
+          this.quickPlay
+            ? "help_modal.action_pause_game"
+            : "user_setting.pause_game_desc",
+        )}
         .defaultKey=${this.defaultKeybinds.pauseGame}
         .value=${this.getKeyValue("pauseGame")}
         .display=${this.getKeyChar("pauseGame")}
@@ -1538,15 +1595,19 @@ export class UserSettingModal extends BaseModal {
         ${translateText("user_setting.attack_keybinds")}
       </h2>
 
-      <setting-keybind
-        action="boatAttack"
-        label=${translateText("user_setting.boat_attack")}
-        description=${translateText("user_setting.boat_attack_desc")}
-        defaultKey=${this.defaultKeybinds.boatAttack}
-        .value=${this.getKeyValue("boatAttack")}
-        .display=${this.getKeyChar("boatAttack")}
-        @change=${this.handleKeybindChange}
-      ></setting-keybind>
+      ${
+        this.quickPlay
+          ? nothing
+          : html`<setting-keybind
+              action="boatAttack"
+              label=${translateText("user_setting.boat_attack")}
+              description=${translateText("user_setting.boat_attack_desc")}
+              defaultKey=${this.defaultKeybinds.boatAttack}
+              .value=${this.getKeyValue("boatAttack")}
+              .display=${this.getKeyChar("boatAttack")}
+              @change=${this.handleKeybindChange}
+            ></setting-keybind>`
+      }
 
       <setting-keybind
         action="groundAttack"
@@ -1567,7 +1628,11 @@ export class UserSettingModal extends BaseModal {
         .display=${this.getKeyChar("retaliateAttack")}
         @change=${this.handleKeybindChange}
       ></setting-keybind>
+    `;
+  }
 
+  private renderSpecialActionKeybinds() {
+    return html`
       <setting-keybind
         action="swapDirection"
         label=${translateText("user_setting.swap_direction")}
@@ -1633,7 +1698,11 @@ export class UserSettingModal extends BaseModal {
         .display=${this.getKeyChar("quickChat")}
         @change=${this.handleKeybindChange}
       ></setting-keybind>
+    `;
+  }
 
+  private renderCameraKeybinds() {
+    return html`
       <h2
         class="text-blue-200 text-xl font-bold mt-8 mb-3 border-b border-white/10 pb-2"
       >
@@ -1826,25 +1895,31 @@ export class UserSettingModal extends BaseModal {
           <div class="text-white font-bold text-base block mb-1">
             ${translateText("user_setting.graphics_preset_label")}
           </div>
-          <div class="text-white/50 text-sm leading-snug">
-            ${translateText("user_setting.graphics_preset_desc")}
-          </div>
+          ${
+            this.quickPlay
+              ? nothing
+              : html`<div class="text-white/50 text-sm leading-snug">
+                  ${translateText("user_setting.graphics_preset_desc")}
+                </div>`
+          }
         </div>
         <graphics-preset-selector></graphics-preset-selector>
       </div>
 
-      <!-- 💾 Save / share the whole configuration. Top level, not inside
-           Advanced: a player who never expands the fold should still find it. -->
-      <graphics-preset-tools></graphics-preset-tools>
-
-      <!-- 😊 Emojis -->
-      <setting-toggle
-        label="${translateText("user_setting.emojis_label")}"
-        description="${translateText("user_setting.emojis_desc")}"
-        id="emoji-toggle"
-        .checked=${this.userSettings.emojis()}
-        @change=${this.toggleEmojis}
-      ></setting-toggle>
+      ${
+        this.quickPlay
+          ? nothing
+          : html`
+              <graphics-preset-tools></graphics-preset-tools>
+              <setting-toggle
+                label="${translateText("user_setting.emojis_label")}"
+                description="${translateText("user_setting.emojis_desc")}"
+                id="emoji-toggle"
+                .checked=${this.userSettings.emojis()}
+                @change=${this.toggleEmojis}
+              ></setting-toggle>
+            `
+      }
 
       <!-- 📱 Performance Overlay -->
       <setting-toggle
@@ -1864,7 +1939,12 @@ export class UserSettingModal extends BaseModal {
         @change=${this.toggleMapLayers}
       ></setting-toggle>
 
-      <!-- 🔧 Advanced -->
+      ${this.quickPlay ? nothing : this.renderAdvancedGraphics()}
+    `;
+  }
+
+  private renderAdvancedGraphics() {
+    return html`
       <setting-toggle
         label="${translateText("graphics_setting.advanced_label")}"
         description="${translateText("graphics_setting.advanced_desc")}"
@@ -1886,12 +1966,25 @@ export class UserSettingModal extends BaseModal {
       <!-- 🚨 Alert frame -->
       <setting-toggle
         label="${translateText("user_setting.alert_frame_label")}"
-        description="${translateText("user_setting.alert_frame_desc")}"
+        description=${
+          this.quickPlay
+            ? nothing
+            : translateText("user_setting.alert_frame_desc")
+        }
         id="alert-frame-toggle"
         .checked=${this.userSettings.alertFrame()}
         @change=${this.toggleAlertFrame}
       ></setting-toggle>
 
+      ${this.quickPlay ? nothing : this.renderBuildingSettings()}
+      ${this.quickPlay ? nothing : this.renderLobbySettings()}
+      ${this.renderCombatSettings()}
+      ${this.quickPlay ? nothing : this.renderExtraSettings()}
+    `;
+  }
+
+  private renderBuildingSettings() {
+    return html`
       <!-- 💰 Cursor Price Pill -->
       <setting-toggle
         label="${translateText("user_setting.cursor_cost_label_label")}"
@@ -1918,7 +2011,11 @@ export class UserSettingModal extends BaseModal {
         .checked=${this.userSettings.leftClickOpensMenu()}
         @change=${this.toggleLeftClickOpensMenu}
       ></setting-toggle>
+    `;
+  }
 
+  private renderLobbySettings() {
+    return html`
       <!-- 🙈 Anonymous Names -->
       <setting-toggle
         label="${translateText("user_setting.anonymous_names_label")}"
@@ -1968,7 +2065,11 @@ export class UserSettingModal extends BaseModal {
             ></setting-toggle>`
           : null
       }
+    `;
+  }
 
+  private renderCombatSettings() {
+    return html`
       <!-- 🔍 Go to player -->
       <setting-toggle
         label="${translateText("user_setting.go_to_player_label")}"
@@ -1979,7 +2080,7 @@ export class UserSettingModal extends BaseModal {
       ></setting-toggle>
 
       ${
-        isHalloweenSeason()
+        !this.quickPlay && isHalloweenSeason()
           ? html`<setting-toggle
               label="${translateText("user_setting.halloween_theme_label")}"
               description="${translateText("user_setting.halloween_theme_desc")}"
@@ -1989,15 +2090,17 @@ export class UserSettingModal extends BaseModal {
             ></setting-toggle>`
           : null
       }
-
-      <!-- Help messages (moved here from the in-game menu) -->
-      <setting-toggle
-        label="${translateText("user_setting.help_messages_label")}"
-        description="${translateText("user_setting.help_messages_desc")}"
-        id="help-messages-toggle"
-        .checked=${this.userSettings.helpMessages()}
-        @change=${this.toggleHelpMessages}
-      ></setting-toggle>
+      ${
+        this.quickPlay
+          ? nothing
+          : html`<setting-toggle
+              label="${translateText("user_setting.help_messages_label")}"
+              description="${translateText("user_setting.help_messages_desc")}"
+              id="help-messages-toggle"
+              .checked=${this.userSettings.helpMessages()}
+              @change=${this.toggleHelpMessages}
+            ></setting-toggle>`
+      }
 
       <!-- Attacking troops overlay (moved here from the in-game menu) -->
       <setting-toggle
@@ -2035,7 +2138,11 @@ export class UserSettingModal extends BaseModal {
         .value=${String(this.userSettings.attackRatioIncrement())}
         @change=${this.changeAttackRatioIncrement}
       ></setting-select>
+    `;
+  }
 
+  private renderExtraSettings() {
+    return html`
       <setting-slider
         label="${translateText("user_setting.nuke_alliance_safety_label")}"
         description="${translateText("user_setting.nuke_alliance_safety_desc")}"

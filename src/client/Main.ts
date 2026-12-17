@@ -18,8 +18,6 @@ import {
 import { ClientEnv } from "src/client/ClientEnv";
 import { renderNavVersion } from "src/client/GameVersion";
 import { responseHasLinkedIdentity } from "./AccountIdentity";
-import { adGatekeeper } from "./AdGatekeeper";
-import { loadAdmiral, onAdmiralMeasured } from "./Admiral";
 import {
   getUserMe,
   invalidateUserMe,
@@ -65,7 +63,6 @@ import {
   isDesktopShell,
   type DesktopUpdateState,
 } from "./DesktopShell";
-import "./FeaturedStream";
 import { loadGameClient, prefetchGameClient } from "./GameClientLoader";
 import {
   GameModeSelector,
@@ -75,13 +72,12 @@ import {
 } from "./GameModeSelector";
 import { gamePortal } from "./GamePortal";
 import { GameStartingModal } from "./GameStartingModal";
-import { syncHashedEmail } from "./HashedEmail";
 import type { HelpModal } from "./HelpModal";
-import "./HomepagePromos";
-import type { HomepagePromos } from "./HomepagePromos";
 import type { HostLobbyModal as HostPrivateLobbyModal } from "./HostLobbyModal";
 import { showInGameAlert, showInGameConfirm } from "./InGameModal";
 import type { JoinLobbyModal } from "./JoinLobbyModal";
+import { isLanMode } from "./LanMode";
+import { isTerritoryHome } from "./TerritoryHome";
 // The LangSelector class is used as a type; retain this for registration.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
 import "./LangSelector";
@@ -121,6 +117,7 @@ import {
   startServerListPolling,
 } from "./ServerList";
 import type { SinglePlayerModal } from "./SinglePlayerModal";
+import { clearRematchScreen, consumeSoloRematch } from "./SoloRematch";
 import {
   parseSteamGrantStore,
   recordSteamGrant,
@@ -161,8 +158,6 @@ import { UsernameInput } from "./UsernameInput";
 import { UserSettings } from "./UserSettings";
 import "./components/BannedModal";
 import "./components/DesktopStatusBar";
-import "./components/MarketingConsentToast";
-import "./components/PurchaseNudgeModal";
 import {
   installCtrlWheelZoomBlocker,
   installDoubleTapZoomBlocker,
@@ -194,54 +189,10 @@ import "./styles/core/variables.css";
 import "./styles/layout/container.css";
 import "./styles/layout/header.css";
 
-type RampUserProfile = { format: "UUP1"; heid: { sha256: string } };
-
 declare global {
   interface Window {
     turnstile?: TurnstileApi;
-    adsEnabled: boolean;
     gtag?: (...args: any[]) => void;
-    PageOS: {
-      session: {
-        newPageView: () => void;
-      };
-    };
-    ramp: {
-      que: Array<() => void>;
-      passiveMode: boolean;
-      spaAddAds: (ads: Array<{ type: string; selectorId?: string }>) => void;
-      destroyUnits: (adType: string | string[]) => Promise<void>;
-      settings?: {
-        slots?: any;
-      };
-      spaNewPage: (url?: string) => void;
-      // Hashed email (HEM): `up` is read once at init, setUserProfile after.
-      up?: RampUserProfile;
-      setUserProfile: (profile: RampUserProfile) => void;
-      spaAds: (config?: {
-        ads?: Array<{ type: string; selectorId?: string }>;
-        countPageview?: boolean;
-        path?: string;
-      }) => void;
-      // Video ad methods
-      onPlayerReady: (() => void) | null;
-      addUnits: (units: Array<{ type: string }>) => Promise<void>;
-      displayUnits: () => void;
-    };
-    Bolt: {
-      on: (unitType: string, event: string, callback: () => void) => void;
-      BOLT_AD_REQUEST_START: string;
-      BOLT_AD_IMPRESSION: string;
-      BOLT_AD_STARTED: string;
-      BOLT_FIRST_QUARTILE: string;
-      BOLT_MIDPOINT: string;
-      BOLT_THIRD_QUARTILE: string;
-      BOLT_AD_COMPLETE: string;
-      BOLT_AD_ERROR: string;
-      BOLT_AD_PAUSED: string;
-      BOLT_AD_CLICKED: string;
-      SHOW_HIDDEN_CONTAINER: string;
-    };
     currentPageId?: string;
     showPage?: (pageId: string) => void;
   }
@@ -268,6 +219,8 @@ export interface JoinLobbyEvent {
   gameID: string;
   // GameConfig only exists when playing a singleplayer game.
   gameStartInfo?: WireGameStartInfo;
+  // Local UI choice only. Never add quick-play state to the wire config.
+  quickPlay?: boolean;
   // GameRecord exists when replaying an archived game.
   gameRecord?: GameRecord;
   // A singleplayer game resumed from a saved game: the uncompressed snapshot
@@ -544,7 +497,7 @@ class Client {
     // can click Join or Create the list is already known and the click
     // never waits on a fetch (docs/MultiServer.md, "Server list v2"). It
     // never throws and keeps itself alive with a heartbeat afterwards.
-    startServerListPolling();
+    if (!isTerritoryHome()) startServerListPolling();
 
     // Prefetch turnstile token so it is available when the user joins a lobby.
     // Desktop (Steam) has no Turnstile script and is server-side exempt, so
@@ -554,7 +507,10 @@ class Client {
     // so rendering the widget there just fails — and replays never
     // send a token anyway (see getTurnstileToken below).
     const turnstilePrefetch =
-      isDesktopShell() || isReplayShellHost(window.location.hostname)
+      isTerritoryHome() ||
+      isLanMode() ||
+      isDesktopShell() ||
+      isReplayShellHost(window.location.hostname)
         ? null
         : getTurnstileToken();
     // A prefetch that fails is not an error anyone has asked about yet: the
@@ -580,7 +536,7 @@ class Client {
     // and the shell version on Steam -- is in page-footer instead, where it
     // can be quoted in a bug report without a sha sitting under the logo on
     // the main menu. See renderNavVersion / taggedGameVersion (OPE-387).
-    if (renderNavVersion() === 0) {
+    if (!isTerritoryHome() && renderNavVersion() === 0) {
       console.warn("Game version element not found");
     }
 
@@ -668,6 +624,12 @@ class Client {
         // superseded cannot clear the flag its successor is relying on.
         if (joinOwnsInFlightFlag(this.mostRecentJoinEvent, event.timeStamp)) {
           this.joinInFlight = false;
+          if (event.detail.source === "singleplayer") {
+            clearRematchScreen();
+            document
+              .querySelector<GameStartingModal>("game-starting-modal")
+              ?.hide();
+          }
         }
         throw error;
       });
@@ -774,29 +736,6 @@ class Client {
         void updatePortalNavButton();
       } else {
         updateAccountNavButton(userMeResponse);
-      }
-      const isAdFree =
-        userMeResponse !== false && userMeResponse.player?.adfree === true;
-      window.adsEnabled =
-        !isAdFree && !gamePortal.isOnGamePortal() && !isDesktopShell();
-      syncHashedEmail(userMeResponse, window.adsEnabled).catch((e) =>
-        console.warn("Hashed email sync failed", e),
-      );
-      // Ad-eligible users only: paid/adfree users must never load Admiral (its
-      // adblock popup fires autonomously once the payload runs). Start watching
-      // adblock state; once a blocker is ever detected the in-game ad is
-      // suppressed forever (persisted) — those users are highly ad-sensitive.
-      if (window.adsEnabled) {
-        loadAdmiral();
-        // Admiral's read is more reliable than our DOM bait, so use it as a
-        // fast initial signal. A blocker that whitelists this site still shows
-        // ads, so "blocked" means adblocking AND not whitelisted.
-        onAdmiralMeasured((res) => {
-          adGatekeeper.seed(
-            res.adblocking === true && res.whitelisted !== true,
-          );
-        });
-        adGatekeeper.start();
       }
       // Before the dispatch: <username-input> reads this store when it picks
       // the lapse notice's wording, and the record has to be current by then.
@@ -993,7 +932,7 @@ class Client {
     // A profile request issued before a logout can still be in flight when the
     // session goes, and its 200 was fetched with a JWT that was valid at the
     // time. Applying it afterwards would put the expired account back in the
-    // nav and re-disable ads, so a response is only applied while the session
+    // nav, so a response is only applied while the session
     // it was fetched under is still current.
     let authGeneration = 0;
 
@@ -1006,7 +945,7 @@ class Client {
     // A session dropped in the background — an expired refresh token, a 401 on
     // any endpoint — clears itself deep inside Auth, where none of the above
     // is reachable. Routing it through onUserMe means the nav button, its
-    // cached profile and window.adsEnabled all follow, rather than only the
+    // cached profile both follow, rather than only the
     // components listening for userMeResponse.
     document.addEventListener("session-cleared", () => {
       authGeneration++;
@@ -1025,7 +964,7 @@ class Client {
     });
 
     const initialAuthGeneration = authGeneration;
-    if ((await userAuth()) === false) {
+    if (isTerritoryHome() || (await userAuth()) === false) {
       // Not logged in: apply the signed-out profile directly.
       applyUserMe(initialAuthGeneration)(false);
     } else {
@@ -1282,7 +1221,6 @@ class Client {
       "change-username-modal",
       "subscription-modal",
       "lang-selector",
-      "homepage-promos",
     ].forEach((tag) => {
       const modal = document.querySelector(tag) as HTMLElement & {
         close?: () => void;
@@ -1330,8 +1268,7 @@ class Client {
       this.replayViewerID = null;
       return;
     }
-    // The same teardown as starting a game: the featured stream, ads and
-    // menu music stop, and the menu's modals close.
+    // Stop menu music and close menu modals, as at game start.
     const hash = window.location.hash;
     // Set first, as at game prestart: a menu-audio import that finishes
     // later must not start the menu theme under the viewer.
@@ -1344,11 +1281,6 @@ class Client {
     this.loadedHostModal()?.closeWithoutLeaving();
     this.loadedJoinModal()?.closeWithoutLeaving();
     this.closeMenu();
-    // close() keeps a lobby's bottom rail for the spawn phase, which the
-    // viewer never reaches.
-    (
-      document.querySelector("homepage-promos") as HomepagePromos | null
-    )?.destroyBottomRail?.();
     // Closing a modal the router opened clears the hash. Put the viewer's
     // back, so a reload opens the replay again.
     if (window.location.hash !== hash) {
@@ -1382,6 +1314,28 @@ class Client {
   }
 
   private async handleUrl() {
+    if (new URLSearchParams(window.location.search).has("solo-rematch")) {
+      const rematch = consumeSoloRematch();
+      if (rematch) {
+        try {
+          await loadModal("single-player-modal");
+          const modal = document.querySelector<SinglePlayerModal>(
+            "single-player-modal",
+          );
+          if (!modal || (this.usernameInput && !this.usernameInput.canPlay())) {
+            clearRematchScreen();
+            return;
+          }
+          await modal.startRematch(rematch.config, rematch.quickPlay);
+        } catch (error) {
+          clearRematchScreen();
+          console.error("Could not restart solo game", error);
+          void showInGameAlert(translateText("quick_play.failed"));
+        }
+        return;
+      }
+      clearRematchScreen();
+    }
     // Portals carry the invite in their own URL, not our hash.
     if (gamePortal.isOnGamePortal()) {
       const lobbyId = await gamePortal.getInviteGameId();
@@ -1750,6 +1704,7 @@ class Client {
       if (startingModal instanceof GameStartingModal) {
         startingModal.hide();
       }
+      clearRematchScreen();
       return;
     }
     if (this.blockedJoin(lobby)) {
@@ -1818,7 +1773,7 @@ class Client {
       });
     }
     // Only update URL immediately for private lobbies, not public ones
-    if (lobby.source !== "public") {
+    if (lobby.source !== "public" && !lobby.quickPlay) {
       this.updateJoinUrlForShare(lobby.gameID);
     }
     // Singleplayer runs entirely locally, and the session is only used here
@@ -1827,10 +1782,10 @@ class Client {
     // local game (offline on Steam it waits out the 5s ticket timeout):
     // read the cached JWT and refresh in the background instead.
     const isSingleplayer = lobby.source === "singleplayer";
-    if (isSingleplayer) {
+    if (isSingleplayer && !lobby.quickPlay) {
       void userAuth();
     }
-    const auth = await userAuth(!isSingleplayer);
+    const auth = lobby.quickPlay ? false : await userAuth(!isSingleplayer);
     const playerRole = auth !== false ? (auth.claims.role ?? null) : null;
     // Ensure the one-shot Steam name-seed has settled before reading
     // getUsername(), mirroring how getClanCheck() runs in parallel with the
@@ -1858,9 +1813,11 @@ class Client {
     }
     const newLobbyHandle = joinLobby(this.eventBus, {
       gameID: lobby.gameID,
-      cosmetics: await getPlayerCosmeticsRefs({
-        verified: resolvedName.verified,
-      }),
+      cosmetics: lobby.quickPlay
+        ? {}
+        : await getPlayerCosmeticsRefs({
+            verified: resolvedName.verified,
+          }),
       turnstileToken: await this.getTurnstileToken(lobby),
       playerName: resolvedName.name,
       playerClanTag: this.usernameInput?.getClanTag() ?? null,
@@ -1875,6 +1832,7 @@ class Client {
           : undefined),
       gameRecord: lobby.gameRecord,
       snapshot: lobby.snapshot,
+      quickPlay: isSingleplayer && lobby.quickPlay === true,
       spectator: lobby.spectator,
       creatorToken: lobby.creatorToken,
     });
@@ -1897,7 +1855,7 @@ class Client {
 
     this.lobbyHandle.prestart.then(() => {
       // The game is actually starting now (lobby wait is over). Let listeners that stay up
-      // through the wait (e.g. the featured-stream panel) hide at this point instead of on join.
+      // through the wait hide at this point instead of on join.
       this.menuTornDown = true;
       document.dispatchEvent(new CustomEvent("game-starting"));
       // Earliest point the lobby is provably closed: the server has stopped
@@ -1942,15 +1900,17 @@ class Client {
 
       hideMenuChrome();
 
-      if (window.PageOS?.session?.newPageView) {
-        window.PageOS.session.newPageView();
-      }
       gamePortal.loadingStop();
       gamePortal.gameplayStart();
       setInGameSignal(true);
+      clearRematchScreen();
 
       const lobbyIdHidden = !this.userSettings.lobbyIdVisibility();
-      if (isReplayShellHost(window.location.hostname)) {
+      if (lobby.quickPlay) {
+        // There is no hosted room or archived replay for a local run.
+        // Keep a history entry for Back, but no unjoinable room URL.
+        history.pushState(null, "", currentPagePath("/"));
+      } else if (isReplayShellHost(window.location.hostname)) {
         // Keep the canonical replay URL (replay.<domain>/<gameId>): the
         // /game/<id> shape and the #refresh trampoline only exist on the
         // game-server origin, so rewriting here would leave a URL that 404s
@@ -2247,6 +2207,7 @@ class Client {
       return null;
     }
 
+    if (isLanMode()) return null;
     const prefetch = this.turnstileTokenPromise;
     // Clear promise so a new token is fetched next time. Unconditional: a
     // prefetch that rejected must not be waited on twice either.
@@ -2284,11 +2245,11 @@ const bootstrap = () => {
   // of the map. See issue #5098.
   installCtrlWheelZoomBlocker();
 
-  initLayout();
+  if (!isTerritoryHome()) initLayout();
   new Client().initialize();
   initNavigation();
   prefetchGameClient();
-  prefetchModals();
+  if (!isTerritoryHome()) prefetchModals();
 
   // Hides every .no-game-portal element on CrazyGames and Poki (styles.css).
   if (gamePortal.isOnGamePortal()) {
@@ -2297,7 +2258,7 @@ const bootstrap = () => {
 
   // Populate the portal account buttons once the nav/top-bar have rendered
   // (onUserMe also refreshes them after auth and on mid-session sign-in).
-  setTimeout(() => void updatePortalNavButton(), 500);
+  if (!isTerritoryHome()) setTimeout(() => void updatePortalNavButton(), 500);
 };
 
 if (document.readyState === "loading") {

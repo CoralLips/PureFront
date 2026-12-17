@@ -128,7 +128,12 @@ function makeLobbyConfig(withStartInfo: boolean): LobbyConfig {
 // the callbacks start() handed to the transport and the worker.
 function makeStartedRunner(
   withStartInfo: boolean,
-  opts: { isLocal?: boolean; metrics?: object } = {},
+  opts: {
+    isLocal?: boolean;
+    metrics?: object;
+    quickPlay?: boolean;
+    replay?: boolean;
+  } = {},
 ) {
   const eventBus = new EventBus();
   const emitSpy = vi.spyOn(eventBus, "emit");
@@ -143,11 +148,15 @@ function makeStartedRunner(
   const renderer = {
     initialize: vi.fn(),
     tick: vi.fn(),
-    uiState: { attackRatio: 0.5, ghostStructure: null },
+    uiState: { attackRatio: 0.5, ghostStructure: null, focusStrength: 20 },
     transformHandler: { screenToWorldCoordinates: vi.fn() },
   };
   const gameView = {
-    config: () => ({ isRandomSpawn: () => false, isReplay: () => false }),
+    quickPlay: opts.quickPlay ?? false,
+    config: () => ({
+      isRandomSpawn: () => false,
+      isReplay: () => opts.replay ?? false,
+    }),
     inSpawnPhase: () => false,
     myPlayer: () => null,
     update: vi.fn(),
@@ -184,6 +193,7 @@ function makeStartedRunner(
     gameView,
     emitSpy,
     workerCallback,
+    uiState: renderer.uiState,
     onmessage,
   };
 }
@@ -269,6 +279,34 @@ describe("ClientGameRunner in-game messages", () => {
     expect(() => onmessage({ type: "desync" })).toThrow(
       "missing gameStartInfo",
     );
+  });
+
+  it("passes live focus changes to the local worker even without new attacks", () => {
+    const { worker, onmessage, uiState } = makeStartedRunner(true, {
+      quickPlay: true,
+    });
+    for (const [turnNumber, strength] of [20, 100, 0].entries()) {
+      uiState.focusStrength = strength;
+      const turn = { turnNumber, intents: [] };
+      onmessage({ type: "turn", turn });
+      expect(worker.sendTurn).toHaveBeenLastCalledWith(turn, strength);
+      expect(turn).toEqual({ turnNumber, intents: [] });
+    }
+  });
+
+  it("ignores live focus and pause input for recorded turns", () => {
+    const { worker, onmessage } = makeStartedRunner(true, {
+      quickPlay: true,
+      replay: true,
+    });
+    onmessage({
+      type: "turn",
+      turn: { turnNumber: 0, intents: [{ type: "toggle_pause" }] },
+    });
+    expect(worker.sendTurn).toHaveBeenCalledWith({
+      turnNumber: 0,
+      intents: [],
+    });
   });
 
   it("forwards a matching turn and rejects a wrong turn number", () => {

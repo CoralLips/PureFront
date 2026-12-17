@@ -13,6 +13,7 @@ import {
   MasterUpdateGame,
   WorkerMessageSchema,
 } from "./IPCBridgeSchema";
+import { isLanMode } from "./LanMode";
 import {
   CoordinatorCreateGame,
   CoordinatorHandlers,
@@ -430,6 +431,7 @@ export class MasterLobbyService {
   }
 
   private async maybeScheduleLobby() {
+    if (isLanMode()) return;
     // Coordinated: the site's queue depth and countdowns are the
     // coordinator's; adding our own here would double-schedule.
     if (this.isCoordinated()) return;

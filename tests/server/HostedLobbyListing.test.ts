@@ -293,6 +293,20 @@ describe("GameManager.listedLobbies", () => {
     vi.useRealTimers();
   });
 
+  it("discovers LAN private rooms without public listing, and removes started rooms", () => {
+    vi.stubEnv("LAN_MODE", "1");
+    try {
+      const gm = new GameManager(mockLogger);
+      const room = gm.createGame("lan-private", undefined, CREATOR)!;
+      expect(room.isListed()).toBe(false);
+      expect(gm.listedLobbies()).toEqual([room]);
+      startGame(room);
+      expect(gm.listedLobbies()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns only listed private lobbies still in the lobby phase", () => {
     const gm = new GameManager(mockLogger);
     const unlisted = gm.createGame("g-unlisted", undefined, CREATOR)!;

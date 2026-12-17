@@ -87,6 +87,8 @@ import {
   Unit,
 } from "./Game";
 import { PlayerImpl } from "./PlayerImpl";
+import { settleQuickEnclosures } from "./QuickEnclosures";
+import { QuickTroopFlow, QuickTroopFlowSchema } from "./QuickTroopFlow";
 import { RailNetwork } from "./RailNetwork";
 import {
   createRailNetwork,
@@ -141,6 +143,7 @@ export class GameImpl implements Game {
 
   private updates: GameUpdates = createGameUpdatesMap();
   private tileUpdatePairs: number[] = [];
+  troopFlow?: QuickTroopFlow;
   private viewResyncQueued = false;
   /** [smallID, tilesOwned, gold, troops] quads — see PlayerImpl.toUpdate. */
   private playerStatsQuads: number[] = [];
@@ -592,6 +595,13 @@ export class GameImpl implements Game {
       this.viewResyncQueued = false;
       this.addViewResync();
     }
+    const firstChange = this.tileUpdatePairs.length;
+    const checkEnclosures = this._config.quickPlay && !this.inSpawnPhase();
+    if (checkEnclosures) {
+      if (!this.troopFlow && this._config.usesTroopFlow())
+        this.troopFlow = new QuickTroopFlow(this);
+      this.troopFlow?.tick();
+    }
     this.execs.forEach((e) => {
       if (
         (!this.inSpawnPhase() || e.activeDuringSpawnPhase()) &&
@@ -611,6 +621,10 @@ export class GameImpl implements Game {
       }
     });
 
+    if (checkEnclosures) {
+      if (this.troopFlow) this.troopFlow.finishTick();
+      else settleQuickEnclosures(this, this.tileUpdatePairs, firstChange);
+    }
     this.removeInactiveExecutions();
 
     this.execs.push(...inited);
@@ -877,6 +891,7 @@ export class GameImpl implements Game {
       previousOwner._borderTiles.delete(tile);
     }
     this._territoryVersion++;
+    this.troopFlow?.changeOwner(tile, previousOwner.smallID(), owner.smallID());
     this._map.setOwnerID(tile, owner.smallID());
     owner._tiles.add(tile);
     owner._lastTileChange = this._ticks;
@@ -901,6 +916,7 @@ export class GameImpl implements Game {
     previousOwner._borderTiles.delete(tile);
 
     this._territoryVersion++;
+    this.troopFlow?.changeOwner(tile, previousOwner.smallID(), 0);
     this._map.setOwnerID(tile, 0);
     this.updateBorders(tile);
     this.recordTileUpdate(tile);
@@ -1527,6 +1543,7 @@ export class GameImpl implements Game {
           : typeof this._winner === "string"
             ? { team: this._winner }
             : { player: w.player(this._winner) },
+      ...(this.troopFlow && { troopFlow: this.troopFlow.snapshot(w) }),
       unitsVersion: this._unitsVersion,
       territoryVersion: this._territoryVersion,
       shipStaggers: { ...this.shipStaggers },
@@ -1583,6 +1600,10 @@ export class GameImpl implements Game {
         : "team" in s.winner
           ? s.winner.team
           : r.player(s.winner.player);
+    if (s.troopFlow && this._config.usesTroopFlow()) {
+      this.troopFlow = new QuickTroopFlow(this);
+      this.troopFlow.restore(s.troopFlow, r);
+    }
     this._unitsVersion = s.unitsVersion;
     this._territoryVersion = s.territoryVersion;
     this.shipStaggers = { ...s.shipStaggers };
@@ -1690,8 +1711,10 @@ export class GameImpl implements Game {
 
 export const GameSnapshot = snapshotType({
   name: "Game",
-  version: 1,
+  version: 2,
+  migrations: { 1: (data) => data },
   schema: z.object({
+    troopFlow: QuickTroopFlowSchema.optional(),
     ticks: zInt(),
     startTick: zInt().nullable(),
     humans: z.array(PlayerInfoSchema),

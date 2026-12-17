@@ -46,6 +46,7 @@ import {
 } from "./NationEmojiBehavior";
 import { findJuiciestTarget, findRunawayLeader } from "./NationUtils";
 import type { NationWarshipBehavior } from "./NationWarshipBehavior";
+import { planQuickDefense } from "./QuickDefense";
 
 // Reusable neighbor buffer for hot loops; the simulation is single-threaded.
 const NEIGHBOR_SCRATCH: TileRef[] = [0, 0, 0, 0];
@@ -106,6 +107,7 @@ export class NationAttackBehavior extends AiAttackBehavior {
   }
 
   maybeAttack() {
+    if (this.defendQuickFront()) return;
     const routes = new Map<Player, BoatRoute | null>();
     this.boatRoutes = routes;
     let landFront = false;
@@ -119,6 +121,42 @@ export class NationAttackBehavior extends AiAttackBehavior {
       this.boatRoutes = null;
     }
     this.clearBlockedLane(routes, landFront);
+  }
+
+  private defendQuickFront(): boolean {
+    const flow = this.game.troopFlow;
+    if (!flow) return false;
+    const plan = planQuickDefense(this.game, this.player, flow);
+    if (!plan) return false;
+    const { attack, strength, rally, flank, incoming } = plan;
+    const map = this.game.map();
+    const army = this.player.troops();
+    const enemy = attack.attacker();
+    const order = (target: Player, tile: TileRef, troops: number) =>
+      this.game.addExecution(
+        new AttackExecution(troops, this.player, target.id(), null, true, {
+          map,
+          tile,
+          strength,
+        }),
+      );
+    // A self-order moves existing reserves under the same rules as a click.
+    order(this.player, rally, Math.min(army / 2, attack.troops()));
+    if (flank === undefined) return true;
+    // Keep enough home to face every incoming army and respect the usual
+    // reserve and neighbor caps. Don't send a token order on a long flank.
+    const troops = this.calculateAttackTroops(
+      enemy,
+      (reserve) => {
+        const spare = army - Math.max(incoming, reserve);
+        return spare < army * 0.05
+          ? 0
+          : Math.min(army / 4, spare, attack.troops());
+      },
+      enemy,
+    );
+    if (troops !== null) order(enemy, flank, troops);
+    return true;
   }
 
   // Called every tick. Hard & Impossible boats are beachheads: the moment one lands

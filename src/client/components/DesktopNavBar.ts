@@ -1,6 +1,7 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import { LitElement, html } from "lit";
 import { customElement } from "lit/decorators.js";
+import { isTerritoryHome } from "../TerritoryHome";
 import "./NavAccountMenu";
 import { NavNotificationsController } from "./NavNotificationsController";
 import "./NavUtilityIcons";
@@ -47,6 +48,7 @@ export class DesktopNavBar extends LitElement {
   }
 
   render() {
+    if (isTerritoryHome()) return html``;
     window.currentPageId ??= "page-play";
     const currentPage = window.currentPageId;
 

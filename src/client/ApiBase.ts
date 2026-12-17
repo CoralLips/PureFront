@@ -1,10 +1,12 @@
 import { ClientEnv } from "./ClientEnv";
+import { isLanMode } from "./LanMode";
 
 // The account/shop API origin (api.<audience>). Lives apart from Api.ts so
 // modules that Api.ts itself depends on (ServerList) can reach it without an
 // import cycle; Api.ts re-exports both for its existing importers.
 
 export function getApiBase() {
+  if (isLanMode()) return `${window.location.origin}/lan-api`;
   const domainname = getAudience();
 
   if (domainname === "localhost") {

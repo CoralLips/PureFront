@@ -44,9 +44,11 @@ vi.mock("@openfront/engine-lib/Format", () => ({
 
 import { MessageType } from "@openfront/engine-api/game/GameTypes";
 import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
+import { EventBus } from "@openfront/shared/EventBus";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventsDisplay } from "../../../../src/client/hud/layers/EventsDisplay";
 import { PlaySoundEffectEvent } from "../../../../src/client/sound/Sounds";
+import { SendAllianceRequestIntentEvent } from "../../../../src/client/Transport";
 
 interface Ed {
   events: { description: string; type: MessageType; focusID?: number }[];
@@ -58,6 +60,7 @@ describe("EventsDisplay handlers", () => {
   let ed: EventsDisplay;
   let emit: ReturnType<typeof vi.fn>;
   const myPlayer = {
+    id: () => "me",
     smallID: () => 1,
     displayName: () => "Me",
     isAlive: () => true,
@@ -107,6 +110,93 @@ describe("EventsDisplay handlers", () => {
   });
 
   describe("tick", () => {
+    it("keeps only land combat feedback addressed to me in quick play", () => {
+      game.quickPlay = true;
+      game.player = () => friend;
+      const notice = (
+        messageType: MessageType,
+        message: string,
+        playerID = 1,
+      ) => ({ messageType, message, playerID });
+      game.updatesSinceLastTick = () => ({
+        [GameUpdateType.DisplayEvent]: [
+          notice(
+            MessageType.CONQUERED_PLAYER,
+            "events_display.received_gold_from_conquest",
+          ),
+          notice(MessageType.ATTACK_REQUEST, "attack request"),
+          notice(MessageType.ALLIANCE_REQUEST, "alliance request"),
+          notice(MessageType.UNIT_DESTROYED, "unit destroyed"),
+          notice(
+            MessageType.ATTACK_FAILED,
+            "events_display.no_boats_available",
+          ),
+          notice(MessageType.ATTACK_FAILED, "their attack", 2),
+          notice(MessageType.ATTACK_FAILED, "attack failed"),
+          notice(MessageType.ATTACK_CANCELLED, "retreat"),
+        ],
+        [GameUpdateType.DisplayChatEvent]: [
+          { playerID: 1, isFrom: true, recipient: null },
+        ],
+        [GameUpdateType.AllianceRequestReply]: [
+          { request: { requestorID: 1, recipientID: 2 }, accepted: true },
+        ],
+        [GameUpdateType.BrokeAlliance]: [{ traitorID: 1, betrayedID: 2 }],
+        [GameUpdateType.AllianceExpired]: [{ player1ID: 1, player2ID: 2 }],
+        [GameUpdateType.TargetPlayer]: [{ playerID: 2, targetID: 3 }],
+        [GameUpdateType.Emoji]: [
+          { emoji: { senderID: 2, recipientID: 1, message: "👍" } },
+        ],
+        [GameUpdateType.UnitIncoming]: [
+          { playerID: 1, unitID: 7, message: "incoming" },
+        ],
+        [GameUpdateType.DonateEvent]: [
+          { recipientId: "me", donationType: "gold", amount: 100n },
+          { recipientId: "me", donationType: "troops", amount: 100n },
+        ],
+      });
+      ed.tick();
+      expect(events().map((event) => event.description)).toEqual([
+        "attack failed",
+        "retreat",
+      ]);
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it("clears the old feed and skips alliance confirmations and timers on a quick restart", () => {
+      const bus = new EventBus();
+      ed.eventBus = bus;
+      const request = new SendAllianceRequestIntentEvent(
+        myPlayer as never,
+        {
+          ...friend,
+          isRequestingAllianceWith: () => false,
+        } as never,
+      );
+      ed.init();
+      bus.emit(request);
+      ed.tick();
+      expect(events()[0].type).toBe(MessageType.ALLIANCE_REQUEST);
+
+      game.quickPlay = true;
+      game.myPlayer = () => ({
+        ...myPlayer,
+        isTraitor: () => true,
+        getTraitorRemainingTicks: () => 20,
+      });
+      ed.init();
+      expect(ed.render().values).toHaveLength(0);
+      bus.emit(request);
+      ed.tick();
+      expect(events()).toHaveLength(0);
+      expect(ed.render().values).toHaveLength(0);
+
+      game.quickPlay = false;
+      ed.init();
+      bus.emit(request);
+      expect(events()).toHaveLength(1);
+    });
+
     it("dispatches queued updates through updateMap", () => {
       game.updatesSinceLastTick = () => ({
         [GameUpdateType.DisplayEvent]: [

@@ -8,6 +8,7 @@ import { checkClanTagOwnership } from "./ClanApi";
 import { verifiedBadge } from "./components/ui/VerifiedBadge";
 import { gamePortal } from "./GamePortal";
 import { showInGameAlert, showInGameConfirm } from "./InGameModal";
+import { isLanMode } from "./LanMode";
 import {
   accountNameHeld,
   accountVerifiedName,
@@ -29,6 +30,7 @@ import {
   steamGrantEndedShown,
 } from "./SteamGrantNotices";
 import { steamSDK } from "./SteamSDK";
+import { isTerritoryHome } from "./TerritoryHome";
 import {
   MAX_CLAN_TAG_LENGTH,
   MAX_USERNAME_LENGTH,
@@ -45,6 +47,7 @@ interface LangSelectorLike {
 }
 
 const usernameKey: string = "username";
+const quickNameKey = "territory.nickname";
 const clanTagKey: string = "clanTag";
 const useVerifiedNameKey: string = "useVerifiedName";
 // "The stored username is one we generated, not one the player chose." Written
@@ -197,6 +200,7 @@ export class UsernameInput extends LitElement {
 
   constructor() {
     super();
+    if (isTerritoryHome()) return;
     // Before anything can write a username: this reads the absence of one as
     // "this profile is new", and loadStoredUsername destroys that evidence.
     resolveVerifiedDefaultCohort(this.onGamePortal);
@@ -619,6 +623,16 @@ export class UsernameInput extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    if (isTerritoryHome()) {
+      const saved =
+        localStorage.getItem(quickNameKey) ?? localStorage.getItem(usernameKey);
+      this.baseUsername =
+        saved && validateUsername(saved).isValid && !looksGenerated(saved)
+          ? saved
+          : String(1000 + Math.floor(Math.random() * 9000));
+      this.validateAndStore();
+      return;
+    }
     document.addEventListener("pointerdown", this.handleDocumentPointerDown, {
       capture: true,
     });
@@ -797,6 +811,13 @@ export class UsernameInput extends LitElement {
   }
 
   render() {
+    if (isTerritoryHome()) {
+      return html`<label class="territory-identity">
+          <span>${translateText("quick_play.nickname")}</span>
+          ${this.renderNameInput()}
+        </label>
+        ${this.validationError ? html`<span class="territory-error" role="alert">${this.validationError}</span>` : null}`;
+    }
     return html`
       <!-- The name field takes whatever the tag picker and trailing button
            leave, so the row always fills the strip. -->
@@ -1030,6 +1051,14 @@ export class UsernameInput extends LitElement {
   // Name field. Verified play swaps the free-text input for a badge-led chip so
   // the state reads as "this is my account name", not "the input broke".
   private renderNameControl() {
+    if (isLanMode()) {
+      return html`<label class="flex items-center gap-2 min-w-0 flex-1 h-full">
+        <span class="text-white/60 text-sm pl-2 shrink-0"
+          >${translateText("lan.nickname")}</span
+        >
+        ${this.renderNameInput()}
+      </label>`;
+    }
     return html`
       ${
         this.verifiedActive ? this.renderVerifiedChip() : this.renderNameInput()
@@ -1235,6 +1264,14 @@ export class UsernameInput extends LitElement {
     // through an emptied field to the persona or a generated name, and play
     // must stay blocked until the player puts a name back.
     const trimmedBase = this.baseUsername.trim();
+    if (isTerritoryHome()) {
+      const check = validateUsername(trimmedBase);
+      this._isValid = check.isValid;
+      this.validationError = check.error ?? "";
+      if (check.isValid) localStorage.setItem(quickNameKey, trimmedBase);
+      this.emitValidity();
+      return;
+    }
 
     const clanTagResult = validateClanTag(this.clanTag);
     if (!clanTagResult.isValid) {

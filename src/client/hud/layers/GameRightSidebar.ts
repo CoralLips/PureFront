@@ -12,12 +12,15 @@ import { isDesktopShell } from "../../DesktopShell";
 import { gamePortal } from "../../GamePortal";
 import { showInGameAlert, showInGameConfirm } from "../../InGameModal";
 import { TogglePauseIntentEvent } from "../../InputHandler";
+import { QuickResultVisibilityEvent } from "../../LobbyEvents";
+import { canRestartSolo, restartSolo } from "../../SoloRematch";
 import { PauseGameIntentEvent, SendWinnerEvent } from "../../Transport";
+import type { UserSettingModal } from "../../UserSettingModal";
 import { homeHref, showToast, translateText } from "../../Utils";
 import { GameView } from "../../view";
 import { ImmunityBarVisibleEvent } from "./ImmunityTimer";
 import { ShowReplayPanelEvent } from "./ReplayPanel";
-import { ShowSettingsModalEvent } from "./SettingsModal";
+import { type SettingsModal, ShowSettingsModalEvent } from "./SettingsModal";
 import { SpawnBarVisibleEvent } from "./SpawnTimer";
 const exitIcon = assetUrl("images/ExitIconWhite.svg");
 const FastForwardIconSolid = assetUrl("images/FastForwardIconSolidWhite.svg");
@@ -62,12 +65,14 @@ export class GameRightSidebar extends LitElement implements Controller {
   private readonly hideFullscreenButton =
     gamePortal.isOnGamePortal() || isDesktopShell();
   private hasWinner = false;
+  private showingQuickResult = false;
   private isLobbyCreator = false;
   private isPrivateLobby = false;
   private hasShownOneMinuteWarning = false;
   // Guards the in-game "New lobby" button so a double click doesn't fire twice
   // before we navigate to the successor lobby.
   private newLobbyRequested = false;
+  private confirmingLeave = false;
   private spawnBarVisible = false;
   private immunityBarVisible = false;
 
@@ -102,9 +107,15 @@ export class GameRightSidebar extends LitElement implements Controller {
 
     this.eventBus.on(SendWinnerEvent, () => {
       this.hasWinner = true;
+      // At high speed the last HUD tick can be several game seconds behind.
+      if (this.game.quickPlay)
+        this.timer = Math.floor(this.game.elapsedGameSeconds());
       this.requestUpdate();
     });
 
+    this.eventBus.on(QuickResultVisibilityEvent, ({ visible }) => {
+      this.showingQuickResult = visible;
+    });
     this.eventBus.on(TogglePauseIntentEvent, () => {
       const isReplayOrSingleplayer =
         this._isSinglePlayer || this.game?.config()?.isReplay();
@@ -224,20 +235,70 @@ export class GameRightSidebar extends LitElement implements Controller {
   };
 
   private toggleReplayPanel(): void {
+    if (this.quickDialogOpen) return;
     this._isReplayVisible = !this._isReplayVisible;
     this.eventBus.emit(
       new ShowReplayPanelEvent(this._isReplayVisible, this._isSinglePlayer),
     );
   }
 
+  /** Both settings screens share a single pause until the menu closes. */
+  get quickDialogOpen(): boolean {
+    if (!this.game?.quickPlay) return false;
+    return (
+      this.showingQuickResult ||
+      this.confirmingLeave ||
+      document.querySelector<SettingsModal>("settings-modal")?.open === true ||
+      document.querySelector<UserSettingModal>("#game-settings")?.isOpen?.() ===
+        true
+    );
+  }
+
+  private setPaused(paused: boolean) {
+    this.isPaused = paused;
+    this.eventBus.emit(new PauseGameIntentEvent(paused));
+  }
+
   private onPauseButtonClick() {
-    this.isPaused = !this.isPaused;
-    if (this.isPaused) {
-      gamePortal.gameplayStop();
-    } else {
-      gamePortal.gameplayStart();
+    if (this.quickDialogOpen) return;
+    this.setPaused(!this.isPaused);
+    if (this.isPaused) gamePortal.gameplayStop();
+    else gamePortal.gameplayStart();
+  }
+
+  private async leaveGame(action: "retry" | "exit") {
+    if (this.confirmingLeave || this.quickDialogOpen) return;
+    const retry = action === "retry";
+    const needsConfirmation = retry
+      ? !this.game.inSpawnPhase()
+      : this.game.myPlayer()?.isAlive();
+    if (needsConfirmation) {
+      this.confirmingLeave = true;
+      // showInGameConfirm handles portal notifications, not simulation turns.
+      const pauseForDialog = this.game.quickPlay && !this.isPaused;
+      if (pauseForDialog) this.setPaused(true);
+      let confirmed = false;
+      try {
+        confirmed = retry
+          ? await showInGameConfirm(translateText("quick_play.confirm_retry"), {
+              variant: "warning",
+              confirmText: translateText("quick_play.retry"),
+            })
+          : await showInGameConfirm(
+              translateText("help_modal.exit_confirmation"),
+            );
+      } finally {
+        this.confirmingLeave = false;
+        if (!confirmed && pauseForDialog) this.setPaused(false);
+      }
+      if (!confirmed) return;
     }
-    this.eventBus.emit(new PauseGameIntentEvent(this.isPaused));
+    if (retry) {
+      restartSolo(this.game.config().gameConfig(), false, this.game.quickPlay);
+      return;
+    }
+    await gamePortal.gameplayStop();
+    window.location.href = homeHref();
   }
 
   private async onNewLobbyButtonClick() {
@@ -268,21 +329,8 @@ export class GameRightSidebar extends LitElement implements Controller {
     }
   }
 
-  private async onExitButtonClick() {
-    const isAlive = this.game.myPlayer()?.isAlive();
-    if (isAlive) {
-      const isConfirmed = await showInGameConfirm(
-        translateText("help_modal.exit_confirmation"),
-      );
-      if (!isConfirmed) return;
-    }
-    await gamePortal.requestMidgameAd();
-    await gamePortal.gameplayStop();
-    // redirect to the home page
-    window.location.href = homeHref();
-  }
-
   private onSettingsButtonClick() {
+    if (this.quickDialogOpen) return;
     this.eventBus.emit(
       new ShowSettingsModalEvent(true, this._isSinglePlayer, this.isPaused),
     );
@@ -303,7 +351,14 @@ export class GameRightSidebar extends LitElement implements Controller {
   render() {
     if (this.game === undefined) return html``;
 
-    const maxTimerValue = this.game.config().gameConfig().maxTimerValue;
+    const config = this.game.config();
+    const gameConfig = config.gameConfig();
+    const showRematch = canRestartSolo(gameConfig, config.isReplay());
+    // Make room for the leaderboard controls at the other edge on phones.
+    const spacing = showRematch
+      ? "gap-3 px-3 max-[380px]:gap-1.5 max-[380px]:px-2 max-[380px]:text-sm"
+      : "gap-3 px-3";
+    const maxTimerValue = gameConfig.maxTimerValue;
     const isEndTimerActive =
       maxTimerValue !== undefined &&
       maxTimerValue !== null &&
@@ -363,7 +418,7 @@ export class GameRightSidebar extends LitElement implements Controller {
         }
       </style>
       <aside
-        class=${`w-fit flex flex-row items-center gap-3 py-2 px-3 bg-gray-800/92 backdrop-blur-sm shadow-xs rounded-bl-lg transition-transform duration-300 ease-out transform text-white ${shouldFlashSidebar ? "game-end-timer-sidebar-flash" : ""} ${
+        class=${`w-fit flex flex-row items-center ${spacing} py-2 bg-gray-800/92 backdrop-blur-sm shadow-xs rounded-bl-lg transition-transform duration-300 ease-out transform text-white ${shouldFlashSidebar ? "game-end-timer-sidebar-flash" : ""} ${
           this._isVisible ? "translate-x-0" : "translate-x-full"
         }`}
         @contextmenu=${(e: Event) => e.preventDefault()}
@@ -374,16 +429,28 @@ export class GameRightSidebar extends LitElement implements Controller {
         </div>
 
         <!-- Buttons -->
-        ${this.maybeRenderReplayButtons()}
+        ${this.maybeRenderReplayButtons(showRematch)}
 
-        <div class="cursor-pointer" @click=${this.onSettingsButtonClick}>
-          <img src=${settingsIcon} alt="settings" width="20" height="20" />
-        </div>
+        <button
+          type="button"
+          class="cursor-pointer"
+          title=${translateText("main.settings")}
+          @click=${this.onSettingsButtonClick}
+        >
+          <img
+            src=${settingsIcon}
+            alt=${this.game.quickPlay ? translateText("main.settings") : "settings"}
+            width="20"
+            height="20"
+          />
+        </button>
 
         ${
           document.fullscreenEnabled && !this.hideFullscreenButton
-            ? html`<div
+            ? html`<button
+                type="button"
                 class="cursor-pointer"
+                title=${translateText(this.isFullscreen ? "fullscreen.exit" : "fullscreen.enter")}
                 @click=${this.onFullscreenButtonClick}
               >
                 <img
@@ -396,13 +463,23 @@ export class GameRightSidebar extends LitElement implements Controller {
                   width="20"
                   height="20"
                 />
-              </div>`
+              </button>`
             : ""
         }
 
-        <div class="cursor-pointer" @click=${this.onExitButtonClick}>
-          <img src=${exitIcon} alt="exit" width="20" height="20" />
-        </div>
+        <button
+          type="button"
+          class="cursor-pointer"
+          title=${translateText("win_modal.exit")}
+          @click=${() => this.leaveGame("exit")}
+        >
+          <img
+            src=${exitIcon}
+            alt=${this.game.quickPlay ? translateText("win_modal.exit") : "exit"}
+            width="20"
+            height="20"
+          />
+        </button>
       </aside>
       <doomsday-clock-panel
         .game=${this.game}
@@ -417,7 +494,7 @@ export class GameRightSidebar extends LitElement implements Controller {
     `;
   }
 
-  maybeRenderReplayButtons() {
+  maybeRenderReplayButtons(showRematch: boolean) {
     const isReplayOrSingleplayer =
       this._isSinglePlayer || this.game?.config()?.isReplay();
     const showPauseButton =
@@ -431,28 +508,57 @@ export class GameRightSidebar extends LitElement implements Controller {
       ${
         isReplayOrSingleplayer
           ? html`
-              <div class="cursor-pointer" @click=${this.toggleReplayPanel}>
+              <button
+                type="button"
+                class="cursor-pointer"
+                title=${translateText("replay_panel.game_speed")}
+                @click=${this.toggleReplayPanel}
+              >
                 <img
                   src=${FastForwardIconSolid}
-                  alt="replay"
+                  alt=${this.game.quickPlay ? translateText("replay_panel.game_speed") : "replay"}
                   width="20"
                   height="20"
                 />
-              </div>
+              </button>
             `
           : ""
       }
       ${
         showPauseButton
           ? html`
-              <div class="cursor-pointer" @click=${this.onPauseButtonClick}>
+              <button
+                type="button"
+                class="cursor-pointer"
+                title=${translateText(this.isPaused ? "quick_play.resume" : "quick_play.pause")}
+                @click=${this.onPauseButtonClick}
+              >
                 <img
                   src=${this.isPaused ? playIcon : pauseIcon}
-                  alt="play/pause"
+                  alt=${this.game.quickPlay ? translateText(this.isPaused ? "quick_play.resume" : "quick_play.pause") : "play/pause"}
                   width="20"
                   height="20"
                 />
-              </div>
+              </button>
+            `
+          : ""
+      }
+      ${
+        showRematch
+          ? html`
+              <button
+                type="button"
+                class="cursor-pointer"
+                title=${translateText("quick_play.retry")}
+                @click=${() => this.leaveGame("retry")}
+              >
+                <img
+                  src=${newLobbyIcon}
+                  alt=${translateText("quick_play.retry")}
+                  width="20"
+                  height="20"
+                />
+              </button>
             `
           : ""
       }

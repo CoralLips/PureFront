@@ -280,7 +280,7 @@ describe("CosmeticCard", () => {
     ).toBe(card);
   });
 
-  it("shows the ad-free entitlement for purchasable cosmetics", async () => {
+  it("does not advertise ad-free entitlement for purchasable cosmetics", async () => {
     installTranslations();
     await createCard();
     card!.resolved = {
@@ -293,9 +293,9 @@ describe("CosmeticCard", () => {
     };
     await card!.updateComplete;
 
-    expect(card!.querySelector("[data-cosmetic-info]")?.textContent).toContain(
-      "ad-free for life!",
-    );
+    expect(
+      card!.querySelector("[data-cosmetic-info]")?.textContent,
+    ).not.toContain("ad-free for life!");
   });
 
   it("omits the ad-free entitlement in the desktop shell, which has no ads", async () => {

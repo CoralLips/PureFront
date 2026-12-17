@@ -12,6 +12,8 @@ declare global {
     // a static page (docs/MultiServer.md, "Server list v2") carries none of
     // it — the API's list answers instead.
     BOOTSTRAP_CONFIG?: {
+      lanMode?: boolean;
+      lanOrigins?: string[];
       gitCommit?: string;
       assetManifest?: AssetManifest;
       cdnBase?: string;

@@ -81,6 +81,10 @@ export const UPDATE_TYPE_ROUTING: Record<
   SpawnPhaseEnd: "events",
   GamePaused: "misc",
   DonateEvent: "misc",
+  QuickEnclosure: "dropped", // Local hint only. Captured tiles are in the frame.
+  QuickOccupation: "dropped", // Local cost readout only.
+  QuickEnclosureShortfall: "dropped", // Unpaid pocket, no territory change.
+  QuickRally: "dropped", // Live local garrison readout only.
 };
 
 /**
@@ -100,6 +104,7 @@ export const VIEW_DATA_ROUTING: Record<
   tick: "normalizer",
   updates: "normalizer",
   packedTileUpdates: "normalizer",
+  quickTroopDensity: "dropped", // Local quick-play overlay, never a replay input.
   packedMotionPlans: "normalizer",
   packedPlayerUpdates: "normalizer",
   packedAttackUpdates: "normalizer",

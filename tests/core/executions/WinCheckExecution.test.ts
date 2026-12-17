@@ -26,6 +26,59 @@ describe("WinCheckExecution", () => {
     winCheck.init(mg, 0);
   });
 
+  it.each([PlayerType.Human, PlayerType.Nation])(
+    "quick play keeps a one-tile opponent alive even after a deadline, then awards the last %s",
+    async (kind) => {
+      const match = await setup("plains", { maxTimerValue: 5 });
+      match.config().quickPlay = true;
+      const leader = match.addPlayer(playerInfo("leader", kind));
+      const other = match.addPlayer(playerInfo("other", PlayerType.Nation));
+      const lastTile = match.ref(20, 20);
+      match.forEachTile((t) => {
+        if (match.isLand(t)) (t === lastTile ? other : leader).conquer(t);
+      });
+      expect(other.numTilesOwned()).toBe(1);
+      expect(leader.numTilesOwned()).toBeGreaterThan(
+        match.numLandTiles() * 0.99,
+      );
+      const check = new WinCheckExecution();
+      check.init(match, 0);
+      for (const t of [300, 600, 171 * 60]) {
+        vi.spyOn(match, "elapsedGameSeconds").mockReturnValue(t);
+        check.checkWinnerFFA();
+        expect(match.getWinner()).toBeNull();
+        expect(check.isActive()).toBe(true);
+      }
+      leader.conquer(lastTile);
+      check.checkWinnerFFA();
+      expect(match.getWinner()).toBe(leader);
+      expect(check.isActive()).toBe(false);
+    },
+  );
+
+  it("quick play never wins while choosing a start, and requires no neutral land after elimination", async () => {
+    const game = await setup("plains", {}, [], undefined, undefined, false);
+    game.config().quickPlay = true;
+    const check = new WinCheckExecution();
+    check.init(game, 0);
+    check.checkWinnerFFA();
+    expect(game.getWinner()).toBeNull();
+    const me = game.addPlayer(playerInfo("me", PlayerType.Human));
+    const rival = game.addPlayer(playerInfo("rival", PlayerType.Nation));
+    me.conquer(game.ref(10, 10));
+    check.checkWinnerFFA();
+    expect(game.getWinner()).toBeNull();
+    const tile = game.ref(11, 10);
+    rival.conquer(tile);
+    game.endSpawnPhase();
+    check.checkWinnerFFA();
+    expect(game.getWinner()).toBeNull();
+    me.conquer(tile);
+    check.checkWinnerFFA();
+    expect(me.numTilesOwned()).toBe(2);
+    expect(game.getWinner()).toBe(me);
+  });
+
   it("should call checkWinnerFFA in FFA mode", () => {
     const spy = vi.spyOn(winCheck as any, "checkWinnerFFA");
     winCheck.tick(10);

@@ -1,6 +1,7 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import { html, LitElement, TemplateResult } from "lit";
 import { customElement } from "lit/decorators.js";
+import { isTerritoryHome } from "../TerritoryHome";
 import { NavNotificationsController } from "./NavNotificationsController";
 
 const MOBILE_ITEM =
@@ -63,6 +64,7 @@ export class MobileNavBar extends LitElement {
   }
 
   render() {
+    if (isTerritoryHome()) return html``;
     window.currentPageId ??= "page-play";
     const currentPage = window.currentPageId;
 

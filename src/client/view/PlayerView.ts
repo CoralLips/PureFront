@@ -78,11 +78,7 @@ export class PlayerView implements PlayerLike {
     public readonly equippedCosmetics: PlayerCosmetics,
   ) {
     this.state = playerStateFromUpdate(data);
-    // Respect the client-side "Disable emojis" setting: when off, never surface
-    // emoji data to any renderer/overlay that reads this shared state (#4430).
-    if (!userSettings.emojis()) {
-      this.state.outgoingEmojis = [];
-    }
+    this.applyMessageVisibility();
     this.static = playerStaticFromUpdate(data);
 
     // First emission always carries name + playerType (see playerStaticFromUpdate).
@@ -215,9 +211,19 @@ export class PlayerView implements PlayerLike {
    */
   applyUpdate(pu: PlayerUpdate): void {
     applyStateUpdate(this.state, pu);
-    // applyStateUpdate refreshes outgoingEmojis every tick; re-apply the
-    // "Disable emojis" setting so live emojis stay hidden when it's off (#4430).
-    if (!userSettings.emojis()) {
+    this.applyMessageVisibility();
+  }
+
+  // Both the WebGL name layer and the overlays read this shared state. Old
+  // snapshots may still include a handshake or a pending request.
+  private applyMessageVisibility(): void {
+    if (this.game.quickPlay && this.state.outgoingAllianceRequests.length) {
+      this.state.outgoingAllianceRequests = [];
+    }
+    if (
+      this.state.outgoingEmojis.length &&
+      (this.game.quickPlay || !userSettings.emojis())
+    ) {
       this.state.outgoingEmojis = [];
     }
   }

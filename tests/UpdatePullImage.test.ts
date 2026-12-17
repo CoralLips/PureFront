@@ -46,8 +46,6 @@ function runPull(env: {
   failLogin?: boolean;
 }) {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pull-image-"));
-  const binDir = path.join(tempDir, "bin");
-  fs.mkdirSync(binDir);
   const logFile = path.join(tempDir, "calls");
   fs.writeFileSync(logFile, "");
   const envFile = path.join(tempDir, "deploy.env");
@@ -55,27 +53,30 @@ function runPull(env: {
     envFile,
     `GHCR_IMAGE=ghcr.io/openfrontio/openfront-prod:v1\nGHCR_TOKEN=${env.GHCR_TOKEN ?? ""}\nGHCR_USER=${env.GHCR_USER ?? ""}\nAPI_KEY=k3y\n`,
   );
-  const fakeDocker = `#!/bin/bash
+  // Keep the fake local to the test. Never fall back to a system Docker CLI.
+  const fakeDocker = `docker() (
 if [ "$1" = login ]; then
-  echo "login \${*:2} stdin=$(cat)" >> '${logFile}'
+  echo "login \${*:2} stdin=$(cat)" >> calls
   [ -n "\${FAIL_LOGIN:-}" ] && exit 1
   exit 0
 fi
-echo "$*" >> '${logFile}'
+echo "$*" >> calls
 if [ "$1" = pull ] && [ -n "\${FAIL_PULL:-}" ]; then exit 1; fi
 exit 0
+)
+readonly -f docker || exit 1
 `;
-  fs.writeFileSync(path.join(binDir, "docker"), fakeDocker, { mode: 0o755 });
 
   const script = [
     "set -eo pipefail",
-    `export PATH='${binDir}':"$PATH"`,
+    fakeDocker,
     "GHCR_IMAGE=ghcr.io/openfrontio/openfront-prod:v1",
-    `ENV_FILE='${envFile}'`,
+    "ENV_FILE=deploy.env",
     extractPullBlock(),
     'echo "reached end"',
   ].join("\n");
   const result = spawnSync("bash", ["-c", script], {
+    cwd: tempDir,
     encoding: "utf8",
     timeout: 30_000,
     env: {

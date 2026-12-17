@@ -58,6 +58,8 @@ export interface InitMessage extends BaseWorkerMessage {
   type: "init";
   gameStartInfo: GameStartInfo;
   clientID: ClientID | undefined;
+  /** Local single-player rules, never part of a shared lobby or network config. */
+  quickPlay?: boolean;
   /** The game's map. The engine loads nothing itself. */
   map: MapFiles;
   /** Resume from this game snapshot instead of starting a new game. */
@@ -77,6 +79,8 @@ export interface ConnectMessage extends BaseWorkerMessage {
 export interface TurnMessage extends BaseWorkerMessage {
   type: "turn";
   turn: Turn;
+  /** Applies to local quick-play attacks already underway. Not a wire intent. */
+  quickFocusStrength?: number;
 }
 
 /**

@@ -14,6 +14,9 @@ export type PlayerID = string;
 
 export type Tick = number;
 
+// Local quick-play preference on a 0–100 scale, independent of the troop ratio.
+export const DEFAULT_FOCUS_STRENGTH = 20;
+
 export type Gold = bigint;
 
 export type WarshipState = {

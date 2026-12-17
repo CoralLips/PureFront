@@ -36,6 +36,7 @@ import {
 } from "./Api";
 import { isDesktopShell } from "./DesktopShell";
 import { showInGameAlert, showInGameConfirm } from "./InGameModal";
+import { isLanMode } from "./LanMode";
 import {
   classifyPurchaseReturn,
   paymentsProvider,
@@ -877,6 +878,7 @@ export function cosmeticsJsonUrl(): string {
 }
 
 export async function fetchCosmetics(): Promise<Cosmetics | null> {
+  if (isLanMode()) return null;
   if (__cosmetics !== null) {
     return __cosmetics;
   }

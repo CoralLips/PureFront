@@ -1,5 +1,6 @@
 import { GameMap } from "@openfront/engine-api/game/GameMap";
 import {
+  GameType,
   Nation,
   TeamGameSpawnAreas,
 } from "@openfront/engine-api/game/GameTypes";
@@ -68,6 +69,7 @@ const RootSchema = z.object({
   gameID: z.string().nullable(),
   tick: z.number().int(),
   gameConfig: z.unknown(),
+  quickPlay: z.literal(true).optional(),
   game: VersionedSchema,
   map: VersionedSchema,
   miniMap: VersionedSchema,
@@ -191,6 +193,7 @@ export function snapshotGameData(game: Game, opts: SnapshotOptions = {}): Root {
     tick: g.ticks(),
     // Canonical (schema) key order, which is what a restored game holds.
     gameConfig: GameConfigSchema.parse(g.config().gameConfig()),
+    ...(g.config().quickPlay && { quickPlay: true as const }),
     game: gameState,
     map: w.versioned(GameMapSnapshot, (g.map() as GameMapImpl).snapshot()),
     miniMap: w.versioned(
@@ -271,6 +274,10 @@ export function restoreGame(bytes: Uint8Array, deps: RestoreDeps): Game {
   const root = decodeRoot(bytes);
   const gameConfig = GameConfigSchema.parse(root.gameConfig);
   const config = deps.config(gameConfig);
+  config.quickPlay =
+    root.quickPlay === true &&
+    gameConfig.gameType === GameType.Singleplayer &&
+    gameConfig.rankedType === undefined;
 
   const state = readVersioned(GameSnapshot, root.game);
   (deps.gameMap as GameMapImpl).restoreSnapshot(

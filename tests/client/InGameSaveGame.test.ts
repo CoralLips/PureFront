@@ -30,9 +30,12 @@ type TestMenu = SettingsModal & { updateComplete: Promise<unknown> };
 
 const SNAPSHOT = new Uint8Array([1, 2, 3]);
 
-function fakeGame(opts: { gameType?: GameType; replay?: boolean } = {}) {
+function fakeGame(
+  opts: { gameType?: GameType; replay?: boolean; quickPlay?: boolean } = {},
+) {
   const snapshot = vi.fn(async () => SNAPSHOT);
   const game = {
+    quickPlay: opts.quickPlay ?? false,
     config: () => ({
       gameConfig: () => ({
         gameType: opts.gameType ?? GameType.Singleplayer,
@@ -86,6 +89,7 @@ describe("in-game menu: save game", () => {
   it.each([
     ["a multiplayer game", { gameType: GameType.Public }],
     ["a replay", { replay: true }],
+    ["a quick game", { quickPlay: true }],
   ])("is not offered in %s", async (_, opts) => {
     await open(fakeGame(opts).game);
     expect(saveRow()).toBeNull();

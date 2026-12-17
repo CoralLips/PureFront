@@ -14,7 +14,12 @@
 
 import type { RenderSettings } from "../RenderSettings";
 import { getPaletteSize } from "../utils/ColorUtils";
-import { createMapQuad, createProgram, shaderSrc } from "../utils/GlUtils";
+import {
+  createMapQuad,
+  createProgram,
+  createTexture2D,
+  shaderSrc,
+} from "../utils/GlUtils";
 import { FALLOUT_BIT, OWNER_MASK, TILE_DEFINES } from "../utils/TileCodec";
 
 import overlayVertSrc from "../shaders/map-overlay/overlay.vert.glsl?raw";
@@ -43,6 +48,9 @@ export class TerritoryPass {
   private uSaturation: WebGLUniformLocation;
   private uTerritoryAlpha: WebGLUniformLocation;
   private uAltFillAlpha: WebGLUniformLocation;
+  private uTroopShade: WebGLUniformLocation;
+  private uTroops: WebGLUniformLocation;
+  private uPreviousTroops: WebGLUniformLocation;
   private highlightOwner = 0;
   private isTeamMode = false;
 
@@ -57,6 +65,10 @@ export class TerritoryPass {
   private defenseCoverageTex: WebGLTexture | null = null;
   private borderTex: WebGLTexture | null = null;
   private affiliationTex: WebGLTexture | null = null;
+  private troopTex: WebGLTexture | null = null;
+  private previousTroopTex: WebGLTexture | null = null;
+  private lastDensity?: Uint8Array;
+  private densityChangedAt = 0;
 
   private altView = false;
 
@@ -183,6 +195,12 @@ export class TerritoryPass {
       "uTerritoryAlpha",
     )!;
     this.uAltFillAlpha = gl.getUniformLocation(this.program, "uAltFillAlpha")!;
+    this.uTroopShade = gl.getUniformLocation(this.program, "uTroopShade")!;
+    this.uTroops = gl.getUniformLocation(this.program, "uTroops")!;
+    this.uPreviousTroops = gl.getUniformLocation(
+      this.program,
+      "uPreviousTroops",
+    )!;
 
     gl.useProgram(this.program);
     gl.uniform1i(gl.getUniformLocation(this.program, "uTileTex"), 0);
@@ -195,6 +213,10 @@ export class TerritoryPass {
     gl.uniform1i(gl.getUniformLocation(this.program, "uDefenseCoverageTex"), 7);
     gl.uniform1i(gl.getUniformLocation(this.program, "uBorderTex"), 8);
     gl.uniform1i(gl.getUniformLocation(this.program, "uAffiliation"), 9);
+    // Until the first quick-play snapshot, alias the float palette sampler.
+    // Unit 0 is an integer texture and cannot share a float sampler.
+    gl.uniform1i(this.uTroops, 1);
+    gl.uniform1i(this.uPreviousTroops, 1);
 
     this.vao = createMapQuad(gl, mapW, mapH);
 
@@ -204,6 +226,47 @@ export class TerritoryPass {
   // ---------------------------------------------------------------------------
   // Tile data upload
   // ---------------------------------------------------------------------------
+
+  /** Rotate two single-channel maps without copying snapshots on the CPU. */
+  updateQuickTroopDensity(density: Uint8Array): void {
+    if (density === this.lastDensity) return;
+    const gl = this.gl;
+    if (!this.troopTex) {
+      gl.useProgram(this.program);
+      gl.uniform1i(this.uTroops, 10);
+      gl.uniform1i(this.uPreviousTroops, 11);
+    }
+    const next = this.previousTroopTex;
+    this.previousTroopTex = this.troopTex;
+    gl.activeTexture(gl.TEXTURE10);
+    if (next) {
+      gl.bindTexture(gl.TEXTURE_2D, next);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        this.mapW,
+        this.mapH,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        density,
+      );
+      this.troopTex = next;
+    } else {
+      this.troopTex = createTexture2D(gl, {
+        width: this.mapW,
+        height: this.mapH,
+        internalFormat: gl.R8,
+        format: gl.RED,
+        type: gl.UNSIGNED_BYTE,
+        filter: gl.LINEAR,
+        data: density,
+      });
+    }
+    this.lastDensity = density;
+    this.densityChangedAt = performance.now();
+  }
 
   /** Live-game path: snapshot the initial tile state and clear pending drip. */
   setLiveRef(tileState: Uint16Array): void {
@@ -475,6 +538,26 @@ export class TerritoryPass {
       gl.activeTexture(gl.TEXTURE9);
       gl.bindTexture(gl.TEXTURE_2D, this.affiliationTex);
     }
+    if (this.troopTex) {
+      const blend =
+        this.previousTroopTex && mo.quickTroopBlendMs > 0
+          ? Math.min(
+              1,
+              (performance.now() - this.densityChangedAt) /
+                mo.quickTroopBlendMs,
+            )
+          : 1;
+      gl.uniform3f(
+        this.uTroopShade,
+        blend,
+        mo.quickTroopDarken,
+        mo.quickTroopLighten,
+      );
+      gl.activeTexture(gl.TEXTURE10);
+      gl.bindTexture(gl.TEXTURE_2D, this.troopTex);
+      gl.activeTexture(gl.TEXTURE11);
+      gl.bindTexture(gl.TEXTURE_2D, this.previousTroopTex ?? this.troopTex);
+    }
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -484,6 +567,8 @@ export class TerritoryPass {
     const gl = this.gl;
     gl.deleteProgram(this.program);
     gl.deleteVertexArray(this.vao);
+    gl.deleteTexture(this.troopTex);
+    gl.deleteTexture(this.previousTroopTex);
     this.scatter.dispose();
     // tileTex, paletteTex, patternMetaTex, patternDataTex owned by GPUResources / renderer
   }

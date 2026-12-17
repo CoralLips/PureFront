@@ -39,7 +39,6 @@
     "wiki": "Wiki",
     "privacy_policy": "Kebijakan Privasi",
     "terms_of_service": "Ketentuan Layanan",
-    "copyright": "© OpenFront™ dan para kontributor",
     "play": "Main",
     "news": "Berita",
     "store": "Toko",
@@ -456,9 +455,7 @@
     "nations": "Negara"
   },
   "game_starting_modal": {
-    "title": "Memulai Permainan...",
-    "credits": "Kredit",
-    "code_license": "Kode berlisensi AGPL-3.0 (tanpa garansi)"
+    "title": "Memulai Permainan..."
   },
   "difficulty": {
     "difficulty": "Kesulitan Negara",
@@ -717,8 +714,6 @@
     "not_enough_money": "Uang tidak cukup"
   },
   "win_modal": {
-    "support_openfront": "Dukung OpenFront!",
-    "territory_pattern": "Beli skin wilayah untuk bebas iklan!",
     "died": "Anda meninggal",
     "your_team": "Tim Anda menang!",
     "other_team": "tim {team} menang!",
@@ -730,9 +725,6 @@
     "spectate": "Menonton",
     "requeue": "Main lagi",
     "wishlist": "Wishlist di Steam!",
-    "join_discord": "Gabung Komunitas Discord Kami!",
-    "discord_description": "Terhubung dengan pemain lain, temukan fitur baru, dan menangkan hadiah!",
-    "join_server": "Bergabung dengan Server",
     "youtube_tutorial": "Butuh bantuan?"
   },
   "leaderboard": {

@@ -79,9 +79,17 @@ export class WinCheckExecution implements Execution {
 
   checkWinnerFFA(): void {
     if (this.mg === null) throw new Error("Not initialized");
-    const sorted = this.mg
-      .players()
-      .sort((a, b) => b.numTilesOwned() - a.numTilesOwned());
+    const living = this.mg.players();
+    if (this.mg.config().quickPlay) {
+      // players() includes every surviving human and nation, down to one
+      // remaining tile. Neutral land and elapsed time never decide this mode.
+      if (!this.mg.inSpawnPhase() && living.length === 1) {
+        this.mg.setWinner(living[0], this.mg.stats().stats());
+        this.active = false;
+      }
+      return;
+    }
+    const sorted = living.sort((a, b) => b.numTilesOwned() - a.numTilesOwned());
     if (sorted.length === 0) {
       return;
     }

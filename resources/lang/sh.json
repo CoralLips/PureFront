@@ -523,7 +523,6 @@
     "traitor_neighbor_info": "Možete da izdate teritorije bez da Vi postanete izdajica."
   },
   "cosmetics": {
-    "adfree": "doživotno bez reklama!",
     "artist_label": "Umetnik:",
     "color_label": "Boja:",
     "common": "Često",
@@ -735,13 +734,6 @@
     "unit_voluntarily_deleted": "Jedinica je dobrovoljno obrisana",
     "wants_to_renew_alliance": "{name} želi da obnovi savez sa Vama"
   },
-  "featured_stream": {
-    "expand": "Prikaži Još",
-    "hide_today": "Sakrij za danas",
-    "live": "UŽIVO",
-    "minimize": "Minimiziraj",
-    "open_on_twitch": "Otvori {channel} na Twitch-u"
-  },
   "friends": {
     "accept": "Prihvati",
     "add_friend": "Dodaj Prijatelja",
@@ -832,8 +824,6 @@
     "water_nukes": "Nuklearne rakete na vodi"
   },
   "game_starting_modal": {
-    "code_license": "Kod licenciran pod AGPL-3.0 (bez garancije)",
-    "credits": "Zasluge",
     "title": "Partija počinje..."
   },
   "game_timer": {
@@ -1193,7 +1183,6 @@
   "main": {
     "account": "Nalog",
     "clans": "Klanovi",
-    "copyright": "© OpenFront™ i Saradnici",
     "create": "Kreiraj sobu",
     "discord_avatar_alt": "Avatar Discord profila",
     "github": "GitHub",
@@ -1379,14 +1368,6 @@
   },
   "map_layers": {
     "label": "oznaka"
-  },
-  "marketing_consent": {
-    "body": "Vesti i ažuriranja putem e-pošte. Možete ih promeniti bilo kada na svom nalogu.",
-    "dismiss": "Odbaci",
-    "error": "Nije bilo moguće sačuvati. Pokušajte ponovo.",
-    "no": "Ne, hvala",
-    "title": "Želite li da pratite vesti o OpenFront-u?",
-    "yes": "Da, molim"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "Članstvo u klanu nije moglo biti potvrđeno. Pokušajte ponovo sa pronalaženjem meča.",
@@ -1681,12 +1662,6 @@
     "upcoming": "Predstojeće",
     "waiting_for_players": "Čekanje igrača"
   },
-  "purchase_nudge": {
-    "body": "Izgleda da uživate u igranju OpenFront-a! Razmislite o tome da nas podržite kupovinom — bilo koja kupovina vam trajno uklanja reklame.",
-    "close": "Zatvori",
-    "title": "Uživate u OpenFront-u?",
-    "visit_store": "Poseti prodavnicu"
-  },
   "radial_menu": {
     "delete_unit_description": "Kliknite da obrišete najbližu jedinicu",
     "delete_unit_title": "Obriši jedinicu",
@@ -1754,12 +1729,6 @@
   "steam_user_header": {
     "avatar_alt": "Steam avatar",
     "default_name": "Steam igrač"
-  },
-  "steam_wishlist": {
-    "cta": "Dodajte na listu želja odmah",
-    "on_steam": "OpenFront na Steam-u",
-    "release": "Dostupno u Q3 2026. godine",
-    "title": "Dodajte OpenFront na listu želja na Steam-u!"
   },
   "store": {
     "already_owned": "Već posedujete ovaj artikal. Ništa vam nije naplaćeno.",
@@ -1870,12 +1839,6 @@
     "tribes_purchase_description": "Vaše ime se dodeljuje bot plemenu u pravim igrama sa više igrača. Stupa na snagu odmah.",
     "tribes_purchase_heading": "Kupi ime plemena",
     "your_tribes_heading": "Vaša imena plemena"
-  },
-  "streaming_now": {
-    "live_count": "{count} strimuje",
-    "title": "Strimuje uživo",
-    "viewers": "{count} gleda",
-    "watch": "Gledaj {name}"
   },
   "subscription_modal": {
     "browse": "Pregledaj pretplate",
@@ -2199,10 +2162,7 @@
   },
   "win_modal": {
     "died": "Umro si",
-    "discord_description": "Poveži se sa igračima, otkrij nove mogućnosti i osvoji nagrade!",
     "exit": "Napusti Igru",
-    "join_discord": "Pridruži se našoj Discord zajednici!",
-    "join_server": "Pridruži se zajednici",
     "keep": "Nastavi Igru",
     "match_cancelled": "Meč je otkazan — nisu učitani svi igrači",
     "nation_won": "Nacija {nation} je pobedila!",
@@ -2211,8 +2171,6 @@
     "other_won": "{player} je pobedio!",
     "requeue": "Igraj ponovo",
     "spectate": "Posmatraj",
-    "support_openfront": "Podrži OpenFront!",
-    "territory_pattern": "Kupi teritorijalni skin i ukloni reklame!",
     "you_won": "Pobedio si!",
     "your_team": "Tvoj tim je pobedio!",
     "youtube_tutorial": "Potrebna pomoć?"

@@ -12,6 +12,7 @@ import { fileURLToPath } from "url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { createHtmlPlugin } from "vite-plugin-html";
 import { configDefaults } from "vitest/config";
+import { isLanMode, lanOrigins } from "./src/server/LanMode";
 import {
   buildPublicAssetManifest,
   copyRootPublicFiles,
@@ -213,6 +214,8 @@ export default defineConfig(({ mode }) => {
     : {};
   const cdnBase = env.CDN_BASE ?? "";
   const htmlAssetData = {
+    lanMode: isLanMode(),
+    lanOrigins: JSON.stringify(isLanMode() ? lanOrigins() : []),
     assetManifest: JSON.stringify(assetManifest),
     cdnBase: JSON.stringify(cdnBase),
     gameEnv: JSON.stringify(env.GAME_ENV ?? "dev"),
@@ -460,7 +463,8 @@ export default defineConfig(({ mode }) => {
 
     server: {
       port: 9000,
-      host: process.env.VITE_HOST === "lan",
+      host: isLanMode() || process.env.VITE_HOST === "lan",
+      strictPort: isLanMode(),
       // Automatically open the browser when the server starts
       open: process.env.SKIP_BROWSER_OPEN !== "true",
       proxy: {

@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "می‌توانید به خائنان خیانت کنید بدون اینکه خودتان خائن شوید."
   },
   "cosmetics": {
-    "adfree": "بدون تبلیغات مادام العمر!",
     "ai_label": "ساخته‌شده با کمک هوش مصنوعی",
     "artist_label": "هنرمند:",
     "color_label": "رنگ:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "واحد به‌صورت داوطلبانه حذف شد",
     "wants_to_renew_alliance": "{name} می‌خواهد اتحاد شما را تمدید کند"
   },
-  "featured_stream": {
-    "expand": "گسترش دادن",
-    "hide_today": "امروز پنهان شود",
-    "live": "پخش زنده",
-    "minimize": "کوچک‌نمایی",
-    "open_on_twitch": "{channel} را در توییچ باز کنید"
-  },
   "free_play": {
     "account": "حساب شما، آمار، دوستان و آیتم‌های ظاهری",
-    "ad_free_steam": "بدون هیچ‌گونه تبلیغ در نسخه استیم",
     "after_grant_heading": "پس از پایان آن، همچنان این موارد را خواهید داشت",
     "custom_lobbies": "لابی‌های سفارشی خصوصی با دوستان",
     "free_heading": "بازی رایگان شامل موارد زیر است",
@@ -1005,8 +996,6 @@
     "water_nukes": "بمب‌های هسته‌ای آبی"
   },
   "game_starting_modal": {
-    "code_license": "کد تحت مجوز AGPL-3.0 است (بدون تضمین)",
-    "credits": "سازندگان",
     "title": "بازی در حال شروع شدن است..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "حساب",
     "clans": "قبیله ها",
-    "copyright": "© اوپن فرانت™ و مشارکت‌کنندگان",
     "create": "ساخت لابی",
     "discord_avatar_alt": "آواتار پروفایل دیسکرد",
     "github": "گیت‌هاب",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "برچسب"
-  },
-  "marketing_consent": {
-    "body": "اخبار و به‌روزرسانی‌ها از طریق ایمیل. هر زمان که بخواهید می‌توانید آن را در حساب کاربری خود تغییر دهید.",
-    "dismiss": "نادیده گرفتن",
-    "error": "ذخیره‌سازی انجام نشد. لطفاً دوباره تلاش کنید.",
-    "no": "نه، ممنون",
-    "title": "پیگیری اخبار OpenFront؟",
-    "yes": "بله لطفاً"
   },
   "matchmaking_modal": {
     "clan_queue_size": "تعداد اعضای کلن {clan} در صف انتظار: {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "موارد پیش‌رو",
     "waiting_for_players": "در انتظار برای بازیکن ها"
   },
-  "purchase_nudge": {
-    "body": "به نظر می‌رسد از بازی OpenFront لذت می‌برید! لطفاً با انجام خرید از ما حمایت کنید — هر خریدی حساب شما را برای همیشه بدون تبلیغات می‌کند.",
-    "close": "بستن",
-    "title": "از OpenFront لذت می‌برید؟",
-    "visit_store": "مشاهده فروشگاه"
-  },
   "radial_menu": {
     "delete_unit_description": "کلیک کنید تا نزدیک‌ترین واحد حذف شود",
     "delete_unit_title": "حذف واحد",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "آواتار استیم",
     "default_name": "بازیکن استیم"
   },
-  "steam_wishlist": {
-    "buy_cta": "خرید در استیم",
-    "buy_on_steam": "خرید OpenFront در استیم"
-  },
   "store": {
     "already_owned": "شما از قبل مالک این آیتم هستید. هیچ هزینه‌ای از شما کسر نشد.",
     "already_subscribed": "از قبل مشترک هستید.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "نام شما به یک قبیله بات در بازی‌های آنلاین واقعی اختصاص می‌یابد و بلافاصله فعال می‌شود.",
     "tribes_purchase_heading": "خرید نام قبیله",
     "your_tribes_heading": "نام‌های قبیله شما"
-  },
-  "streaming_now": {
-    "live_count": "{count} پخش زنده",
-    "title": "هم‌اکنون در حال پخش",
-    "viewers": "{count} بیننده",
-    "watch": "تماشای {name}"
   },
   "subscription_modal": {
     "browse": "مرور اشتراک‌ها",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "شما کشته شدید",
-    "discord_description": "با بازیکنان ارتباط برقرار کنید، ویژگی‌های جدید را کشف کنید و جوایز برنده شوید!",
     "exit": "خروج از بازی",
-    "join_discord": "به انجمن دیسکورد ما بپیوندید!",
-    "join_server": "به سرور بپیوندید",
     "keep": "به بازی کردن ادامه دهید",
     "match_cancelled": "مسابقه لغو شد — همه بازیکنان وارد بازی نشدند",
     "nation_won": "ملت {nation} پیروز شد!",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} برنده شد!",
     "requeue": "بازی دوباره",
     "spectate": "تماشا کردن",
-    "support_openfront": "از OpenFront حمایت کنید!",
-    "territory_pattern": "یک پوستهٔ سرزمین بخرید تا از تبلیغات رها شوید!",
     "you_won": "شما بردید!",
     "your_team": "تیم شما پیروز شد!",
     "youtube_tutorial": "نیاز به کمک دارید؟"

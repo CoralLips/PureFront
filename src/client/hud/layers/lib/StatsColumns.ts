@@ -309,6 +309,7 @@ export function columnsFor(kind: StatsTableKind): readonly ColumnDef[] {
  * (player rows and team aggregation) — the rate columns read back from it.
  */
 export function recordGoldRates(player: PlayerView, game: GameView): void {
+  if (game.quickPlay) return;
   // Extra calls per tick (e.g. player + team tables) just append
   // near-identical samples; rates compare first vs last sample, so
   // duplicates don't skew the result.

@@ -698,6 +698,10 @@ export class GPURenderer {
     this.trailPass.setLiveRef(trailState);
   }
 
+  updateQuickTroopDensity(density: Uint8Array): void {
+    this.territoryPass.updateQuickTroopDensity(density);
+  }
+
   uploadLiveDelta(
     tileState: Uint16Array,
     changedTiles: readonly number[],

@@ -21,9 +21,17 @@ export class FlatBinaryHeap {
     this.len = 0;
   }
 
-  /** current heap size */
+  // Read the live front without copying a heap snapshot every tick.
+  forEachCandidate(visit: (tile: TileRef, priority: number) => void) {
+    for (let i = 0; i < this.len; i++) visit(this.tiles[i], this.pri[i]);
+  }
+
   size(): number {
     return this.len;
+  }
+
+  peekPriority(): number {
+    return this.len ? this.pri[0] : Infinity;
   }
 
   //insert tiles

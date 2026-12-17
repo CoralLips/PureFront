@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Vous pouvez trahir quelqu'un en état de trahison sans risquer d'avoir le debuff de traître vous-même."
   },
   "cosmetics": {
-    "adfree": "Sans publicités à vie !",
     "ai_label": "Fait avec l'aide de l'IA",
     "artist_label": "Artiste :",
     "color_label": "Couleur :",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Unité volontairement supprimée",
     "wants_to_renew_alliance": "{name} souhaite renouveler votre alliance"
   },
-  "featured_stream": {
-    "expand": "Agrandir",
-    "hide_today": "Masquer pour aujourd'hui",
-    "live": "EN DIRECT",
-    "minimize": "Réduire",
-    "open_on_twitch": "Ouvrir {channel} dans Twitch"
-  },
   "free_play": {
     "account": "Votre compte, vos statistiques, amis et cosmétiques",
-    "ad_free_steam": "Jamais la moindre publicité dans l'app Steam",
     "after_grant_heading": "Une fois terminé, vous obtiendrez toujours",
     "custom_lobbies": "Des salons personnalisés privés avec vos amis",
     "free_heading": "Jouer gratuitement comprend",
@@ -1005,8 +996,6 @@
     "water_nukes": "Bombes à eau"
   },
   "game_starting_modal": {
-    "code_license": "Code sous licence AGPL-3.0 (sans garantie)",
-    "credits": "Crédits",
     "title": "La partie est en train de commencer..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Compte",
     "clans": "Clans",
-    "copyright": "©️ OpenFront™ et Contributeurs",
     "create": "Créer un salon",
     "discord_avatar_alt": "Avatar du profil Discord",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "libellé"
-  },
-  "marketing_consent": {
-    "body": "Recevoir les actualités et mises à jour par e-mail. Modifiez à tout moment depuis votre compte.",
-    "dismiss": "Ignorer",
-    "error": "Échec de la sauvegarde. Veuillez réessayer.",
-    "no": "Non merci",
-    "title": "Voulez-vous rester informé·e des nouveautés d'OpenFront ?",
-    "yes": "Oui s'il vous plaît"
   },
   "matchmaking_modal": {
     "clan_queue_size": "Membres de [{clan}] dans la file d'attente : {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "À venir",
     "waiting_for_players": "En attente de joueurs"
   },
-  "purchase_nudge": {
-    "body": "On dirait que vous aimez jouer à OpenFront ! Pensez à nous soutenir en effectuant un achat dans la boutique : n’importe quel achat supprime les publicités à vie.",
-    "close": "Fermer",
-    "title": "Vous aimez OpenFront ?",
-    "visit_store": "Visiter la boutique"
-  },
   "radial_menu": {
     "delete_unit_description": "Cliquez pour supprimer l'unité la plus proche",
     "delete_unit_title": "Supprimer une unité",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Avatar Steam",
     "default_name": "Joueur Steam"
   },
-  "steam_wishlist": {
-    "buy_cta": "Acheter sur Steam",
-    "buy_on_steam": "Acheter OpenFront sur Steam"
-  },
   "store": {
     "already_owned": "Vous possédez déjà cet article. Aucun montant n’a été débité.",
     "already_subscribed": "Déjà abonné.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Votre nom est attribué à une tribu contrôlée par un bot dans de vraies parties multijoueur. Il apparaît immédiatement en jeu.",
     "tribes_purchase_heading": "Acheter un nom de tribu",
     "your_tribes_heading": "Vos noms de tribu"
-  },
-  "streaming_now": {
-    "live_count": "{count} en direct",
-    "title": "En direct maintenant",
-    "viewers": "{count} spectateurs",
-    "watch": "Regarder {name}"
   },
   "subscription_modal": {
     "browse": "Voir les abonnements",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Vous êtes mort·e.",
-    "discord_description": "Parlez avec des joueurs, découvrez de nouvelles fonctionnalités et gagnez des prix !",
     "exit": "Quitter la partie",
-    "join_discord": "Rejoignez notre communauté Discord !",
-    "join_server": "Rejoindre le Serveur",
     "keep": "Continuer à jouer",
     "match_cancelled": "Partie annulée : Certains joueurs ne sont pas apparus",
     "nation_won": "La nation {nation} a gagné !",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} a gagné !",
     "requeue": "Rejouer",
     "spectate": "Regarder",
-    "support_openfront": "Soutenir OpenFront!",
-    "territory_pattern": "Achetez une décoration de territoire pour retirer les publicités !",
     "you_won": "Vous avez gagné !",
     "your_team": "Votre équipe a gagné !",
     "youtube_tutorial": "Besoin d'aide ?"

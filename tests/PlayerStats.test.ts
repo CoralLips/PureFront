@@ -197,8 +197,12 @@ describe("PlayerStats clan column", () => {
     document.body.innerHTML = "";
   });
 
-  async function mount(players: PlayerView[]): Promise<PlayerStats> {
+  async function mount(
+    players: PlayerView[],
+    quickPlay = false,
+  ): Promise<PlayerStats> {
     const game = {
+      quickPlay,
       myPlayer: () => players[0],
       playerViews: () => players,
       config: () => ({ maxTroops: () => 100 }),
@@ -214,6 +218,31 @@ describe("PlayerStats clan column", () => {
     await playerStats.updateComplete;
     return playerStats;
   }
+
+  it("limits quick play to land and troops without overwriting regular columns", async () => {
+    const settings = new UserSettings();
+    settings.setStatsColumns("player", ["gold", "cities", "warships"]);
+    const me = player("me", 20, "TAG");
+    const table = await mount([me, player("other", 60)], true);
+    const headers = [...table.querySelectorAll('[role="columnheader"]')];
+    expect(headers.map((h) => h.getAttribute("title"))).toEqual([
+      "leaderboard.rank",
+      "leaderboard.player",
+      "leaderboard.owned",
+      "leaderboard.troops",
+    ]);
+    expect(headers[2].getAttribute("aria-sort")).toBe("descending");
+    expect(table.querySelector("column-picker")).toBeNull();
+    expect(table.querySelector(".stats-table-row")?.children).toHaveLength(4);
+    expect(
+      table.querySelector(".stats-table-content")?.getAttribute("style"),
+    ).toContain("34px 100px auto auto;");
+    expect(settings.statsColumns("player")).toEqual([
+      "gold",
+      "cities",
+      "warships",
+    ]);
+  });
 
   it("shows the tag and the bare name in separate columns, without brackets", async () => {
     const playerStats = await mount([player("alice", 3, "ABCDE")]);

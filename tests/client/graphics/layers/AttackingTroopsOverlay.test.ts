@@ -1,9 +1,17 @@
 import { Cell } from "@openfront/engine-api/game/GameTypes";
-import { describe, expect, test } from "vitest";
+import { renderTroops } from "@openfront/engine-lib/Format";
+import { EventBus } from "@openfront/shared/EventBus";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   alignClusterOrder,
+  AttackingTroopsController,
   Slot,
 } from "../../../../src/client/controllers/AttackingTroopsController";
+import { AlternateViewEvent } from "../../../../src/client/InputHandler";
+import type { MapRenderer } from "../../../../src/client/render/gl";
+import type { AttackTroopLabel } from "../../../../src/client/render/gl/passes/WorldTextPass";
+import type { UserSettings } from "../../../../src/client/UserSettings";
+import type { GameView } from "../../../../src/client/view";
 
 // Slots only need the `dst` fields populated for `alignClusterOrder` — it
 // compares the new positions against the previous targets to decide whether
@@ -72,5 +80,120 @@ describe("alignClusterOrder", () => {
     const next = [c(100, 0), c(0, 0), c(50, 0)];
     alignClusterOrder(next, [slot(0, 0), slot(100, 0)]);
     expect(next.map((p) => p.x)).toEqual([100, 0, 50]);
+  });
+});
+
+describe("attack troop labels", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const front = (x: number) => [{ id: "push", positions: [new Cell(x, 90)] }];
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  function setup(quickPlay = true) {
+    const eventBus = new EventBus();
+    const attacks = [{ id: "push", targetID: 2, troops: 10_000 }];
+    const positions = vi.fn(async () => front(20));
+    const game = {
+      quickPlay,
+      myPlayer: () => ({
+        outgoingAttacks: () => attacks,
+        incomingAttacks: () => [],
+        attackClusteredPositions: positions,
+      }),
+      playerBySmallID: () => ({ isPlayer: () => true }),
+    };
+    const draw = vi.fn<(labels: AttackTroopLabel[]) => void>();
+    const controller = new AttackingTroopsController(
+      game as unknown as GameView,
+      eventBus,
+      { attackingTroopsOverlay: () => true } as UserSettings,
+      { setAttackTroopLabels: draw } as unknown as MapRenderer,
+    );
+    controller.init();
+    return { controller, attacks, positions, draw, eventBus };
+  }
+
+  test("shows each quick-play contact immediately, even on opposite sides of a ring", async () => {
+    const { controller, attacks, positions, draw } = setup();
+    expect(controller.getTickIntervalMs()).toBe(0);
+    controller.tick();
+    await flush();
+    expect(draw.mock.lastCall?.[0][0].x).toBe(20);
+    attacks[0].troops = 8_100;
+    positions.mockResolvedValue(front(150));
+    controller.tick();
+    await flush();
+    expect(draw.mock.lastCall?.[0]).toMatchObject([
+      { x: 150, y: 90, text: renderTroops(8_100) },
+    ]);
+    attacks[0].targetID = 0;
+    controller.tick();
+    expect(draw).toHaveBeenLastCalledWith([]);
+    expect(positions).toHaveBeenCalledTimes(2);
+  });
+
+  test("coalesces delayed quick-play polls and never shows a stale result", async () => {
+    const { controller, positions, draw, eventBus } = setup();
+    let reply!: (value: ReturnType<typeof front>) => void;
+    positions.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+    controller.tick();
+    controller.tick();
+    controller.tick();
+    expect(positions).toHaveBeenCalledTimes(1);
+    reply(front(130));
+    await flush();
+    expect(positions).toHaveBeenCalledTimes(2);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(draw.mock.lastCall?.[0][0].x).toBe(20);
+    eventBus.emit(new AlternateViewEvent(true));
+    expect(draw).toHaveBeenLastCalledWith([]);
+    eventBus.emit(new AlternateViewEvent(false));
+    await flush();
+    expect(draw.mock.lastCall?.[0][0].x).toBe(20);
+    positions.mockResolvedValue([]);
+    controller.tick();
+    await flush();
+    expect(draw).toHaveBeenLastCalledWith([]);
+  });
+
+  test("removes just the finished push while the other position is pending", async () => {
+    const { controller, attacks, positions, draw } = setup();
+    attacks.push({ id: "second", targetID: 2, troops: 800 });
+    positions.mockResolvedValueOnce([
+      ...front(20),
+      { id: "second", positions: [new Cell(150, 30)] },
+    ]);
+    controller.tick();
+    await flush();
+    expect(draw.mock.lastCall?.[0]).toHaveLength(2);
+    attacks.pop();
+    controller.tick();
+    expect(draw.mock.lastCall?.[0]).toMatchObject([{ x: 20, y: 90 }]);
+    await flush();
+  });
+
+  test("retains the 200 ms poll and smooth movement in classic games", async () => {
+    let frame!: FrameRequestCallback;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frame = cb;
+      return 1;
+    });
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const { controller, positions, draw } = setup(false);
+    expect(controller.getTickIntervalMs()).toBe(200);
+    controller.tick();
+    await flush();
+    frame(0);
+    expect(draw.mock.lastCall?.[0][0].x).toBe(20);
+    clock.mockReturnValue(200);
+    positions.mockResolvedValue(front(150));
+    controller.tick();
+    await flush();
+    clock.mockReturnValue(325);
+    frame(325);
+    expect(draw.mock.lastCall?.[0][0].x).toBe(85);
   });
 });

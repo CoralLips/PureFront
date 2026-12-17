@@ -375,7 +375,6 @@
     "traitor_neighbor_info": "Du kan forråde forrædere uden selv at blive en forræder."
   },
   "cosmetics": {
-    "adfree": "reklamefri for livet!",
     "artist_label": "Kunstner:",
     "color_label": "Farve:",
     "common": "Almindelig",
@@ -534,8 +533,6 @@
     "teams": "Hold"
   },
   "game_starting_modal": {
-    "code_license": "Kode licenseret under AGPL-3.0 (ingen garanti)",
-    "credits": "Kreditter",
     "title": "Spillet Starter..."
   },
   "graphics_setting": {
@@ -832,7 +829,6 @@
   "main": {
     "account": "Konto",
     "clans": "Klaner",
-    "copyright": "© OpenFront™ og bidragydere",
     "create": "Opret Lobby",
     "discord_avatar_alt": "Discord profilavatar",
     "github": "GitHub",
@@ -1483,18 +1479,13 @@
   },
   "win_modal": {
     "died": "Du døde",
-    "discord_description": "Forbind med spillere, opdag nye funktioner og vind præmier!",
     "exit": "Afslut Spil",
-    "join_discord": "Tilmeld Dig Vores Discord Fællesskab!",
-    "join_server": "Tilslut Server",
     "keep": "Fortsæt Spillet",
     "nation_won": "Nation {nation} har vundet!",
     "other_team": "{team} hold har vundet!",
     "other_won": "{player} har vundet!",
     "requeue": "Spil igen",
     "spectate": "Forsæt som tilskuer",
-    "support_openfront": "Støt OpenFront!",
-    "territory_pattern": "Køb et territoriums-skin for at spille uden annoncer!",
     "wishlist": "Føj til ønskelisten på Steam!",
     "you_won": "Du Vandt!",
     "your_team": "Dit hold vandt!",

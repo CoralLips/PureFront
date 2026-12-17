@@ -464,6 +464,12 @@ export class ClientEnv {
   // (`${shareOrigin()}${gamePath(id)}`); shareBase() is the variant that keeps
   // the current page's path, for a link that differs only in its #hash.
   static shareOrigin(): string {
+    if (
+      window.BOOTSTRAP_CONFIG?.lanMode &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+    ) {
+      return window.BOOTSTRAP_CONFIG.lanOrigins?.[0] ?? window.location.origin;
+    }
     return deriveShareOrigin(
       shareBootstrap,
       window.location.protocol,
@@ -657,6 +663,8 @@ export function deriveShareBase(
  */
 
 export interface ClientEnvValues {
+  lanMode?: boolean;
+  lanOrigins?: string[];
   gameEnv: GameEnv;
   // A worker-count source, when the page names a server at all: cluster +
   // instanceLetter from a web shell, or the legacy numWorkers scalar from a

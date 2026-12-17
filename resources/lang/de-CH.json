@@ -39,7 +39,6 @@
     "wiki": "Wiki",
     "privacy_policy": "Dateschutzerklärig",
     "terms_of_service": "Nutzigsbedingige",
-    "copyright": "©️ OpenFront™ und Mitwirkendi",
     "play": "Spiele",
     "news": "Neuigkeite",
     "store": "Shop",
@@ -456,9 +455,7 @@
     "nations": "Natione"
   },
   "game_starting_modal": {
-    "title": "s Spiel startet...",
-    "credits": "Credits",
-    "code_license": "Code lizenziert unter AGPL-3.0 (ohne Gewährleistung)"
+    "title": "s Spiel startet..."
   },
   "difficulty": {
     "difficulty": "Schwierigkeitsgrad vo de Natione",
@@ -717,8 +714,6 @@
     "not_enough_money": "Nid gnue Gäud"
   },
   "win_modal": {
-    "support_openfront": "Ungerstütz OpenFront!",
-    "territory_pattern": "Chouf es Gebietsmuster, um werbefrei z spiele!",
     "died": "Du bisch gstorbe",
     "your_team": "Dis team het gwunne!",
     "other_team": "Team {team} het gwunne!",
@@ -730,9 +725,6 @@
     "spectate": "Zueluege",
     "requeue": "No einisch spiele",
     "wishlist": "Zur Steam-Wunschliste hinzufüege!",
-    "join_discord": "Tritt üsere Discord-Community bi!",
-    "discord_description": "Verbind di mit Spieler, entdeck neui Features und gwinn Prise!",
-    "join_server": "Server biträtte",
     "youtube_tutorial": "Bruchsch hüuf?"
   },
   "leaderboard": {

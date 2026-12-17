@@ -118,7 +118,9 @@ export abstract class StatsTable extends LitElement {
    * ones the ⚙️ menu has selected, in registry order.
    */
   private visibleColumns(): readonly ColumnDef[] {
-    const selected = this.userSettings.statsColumns(this.tableKind);
+    const selected: readonly ColumnId[] = this.game?.quickPlay
+      ? ["tiles", "troops"]
+      : this.userSettings.statsColumns(this.tableKind);
     return columnsFor(this.tableKind).filter(
       (column) => !column.isHideable || selected.includes(column.id),
     );
@@ -294,10 +296,14 @@ export abstract class StatsTable extends LitElement {
               borderClass,
             ),
         )}
-        <div
-          class="h-6 md:h-8 lg:h-9 ${DIVIDER_CLASS} ${borderClass}"
-          aria-hidden="true"
-        ></div>
+        ${
+          game.quickPlay
+            ? nothing
+            : html`<div
+                class="h-6 md:h-8 lg:h-9 ${DIVIDER_CLASS} ${borderClass}"
+                aria-hidden="true"
+              ></div>`
+        }
       </div>
     `;
   }
@@ -342,9 +348,9 @@ export abstract class StatsTable extends LitElement {
     const bottomSpacerPx = (listRows.length - lastIndex) * this.rowHeightPx;
     // "auto" tracks stay content-sized intrinsically, then split only the
     // spare width supplied by a wider sibling; fixed tracks never stretch.
-    const gridTemplate = `${columns
-      .map((column) => column.width)
-      .join(" ")} ${PICKER_TRACK}`;
+    const tracks = columns.map((column) => column.width);
+    if (!game.quickPlay) tracks.push(PICKER_TRACK);
+    const gridTemplate = tracks.join(" ");
     const scrollHeight =
       pinnedRow === null
         ? "max-h-[7.5rem] md:max-h-[10rem] lg:max-h-[11.25rem]"
@@ -371,19 +377,23 @@ export abstract class StatsTable extends LitElement {
                 (column) => column.id,
                 (column, index) => this.renderHeaderCell(column, index),
               )}
-              <div
-                class="${CELL_CLASS} justify-center border-b border-b-slate-500 ${HEADER_DIVIDER_CLASS}"
-                role="columnheader"
-              >
-                <column-picker
-                  class="inline-flex"
-                  .columns=${columnsFor(this.tableKind).filter(
-                    (column) => column.isHideable,
-                  )}
-                  .selected=${this.userSettings.statsColumns(this.tableKind)}
-                  @columns-changed=${this.onColumnsChanged}
-                ></column-picker>
-              </div>
+              ${
+                game.quickPlay
+                  ? nothing
+                  : html`<div
+                      class="${CELL_CLASS} justify-center border-b border-b-slate-500 ${HEADER_DIVIDER_CLASS}"
+                      role="columnheader"
+                    >
+                      <column-picker
+                        class="inline-flex"
+                        .columns=${columnsFor(this.tableKind).filter(
+                          (column) => column.isHideable,
+                        )}
+                        .selected=${this.userSettings.statsColumns(this.tableKind)}
+                        @columns-changed=${this.onColumnsChanged}
+                      ></column-picker>
+                    </div>`
+              }
             </div>
 
             <div

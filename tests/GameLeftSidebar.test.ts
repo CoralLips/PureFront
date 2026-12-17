@@ -82,11 +82,36 @@ describe("GameLeftSidebar", () => {
     await playerStats.updateComplete;
     expect(playerStats.visible).toBe(true);
     expect(playerStats.querySelector(".stats-table")).not.toBeNull();
+    expect(sidebar.textContent).toContain("test-game");
 
     expect(() => sidebar.tick()).not.toThrow();
     await playerStats.updateComplete;
     expect(playerStats.querySelector(".stats-table-row")).not.toBeNull();
 
+    sidebar.remove();
+  });
+
+  it("keeps the leaderboard without a local game ID in quick play", async () => {
+    const sidebar = new GameLeftSidebar();
+    sidebar.game = {
+      quickPlay: true,
+      config: () => ({ gameConfig: () => ({ gameMode: GameMode.FFA }) }),
+      gameID: () => "local-game",
+      inSpawnPhase: () => false,
+      myPlayer: () => null,
+      playerViews: () => [],
+    } as unknown as GameView;
+    sidebar.eventBus = new EventBus();
+    document.body.append(sidebar);
+    sidebar.init();
+    await sidebar.updateComplete;
+
+    sidebar.querySelector<HTMLElement>('[role="button"]')!.click();
+    await sidebar.updateComplete;
+    const stats = sidebar.querySelector("player-stats") as PlayerStats;
+    await stats.updateComplete;
+    expect(stats.visible).toBe(true);
+    expect(sidebar.textContent).not.toContain("local-game");
     sidebar.remove();
   });
 

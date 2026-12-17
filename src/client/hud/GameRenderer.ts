@@ -35,7 +35,6 @@ import { GameLeftSidebar } from "./layers/GameLeftSidebar";
 import { GameRightSidebar } from "./layers/GameRightSidebar";
 import { HeadsUpMessage } from "./layers/HeadsUpMessage";
 import { ImmunityTimer } from "./layers/ImmunityTimer";
-import { InGamePromo } from "./layers/InGamePromo";
 import { MainRadialMenu } from "./layers/MainRadialMenu";
 import { MultiTabModal } from "./layers/MultiTabModal";
 import { NewLobbyPrompt } from "./layers/NewLobbyPrompt";
@@ -81,7 +80,7 @@ export function createRenderer(
   }
   emojiTable.transformHandler = transformHandler;
   emojiTable.game = game;
-  emojiTable.initEventBus(eventBus);
+  if (!game.quickPlay) emojiTable.initEventBus(eventBus);
 
   const buildMenu = document.querySelector("build-menu") as BuildMenu;
   if (!buildMenu || !(buildMenu instanceof BuildMenu)) {
@@ -241,7 +240,7 @@ export function createRenderer(
     console.error("player panel not found");
   }
   playerPanel.g = game;
-  playerPanel.initEventBus(eventBus);
+  if (!game.quickPlay) playerPanel.initEventBus(eventBus);
   playerPanel.emojiTable = emojiTable;
   playerPanel.uiState = uiState;
 
@@ -253,7 +252,7 @@ export function createRenderer(
   }
   chatModal.g = game;
   chatModal.transformHandler = transformHandler;
-  chatModal.initEventBus(eventBus);
+  if (!game.quickPlay) chatModal.initEventBus(eventBus);
 
   const multiTabModal = document.querySelector(
     "multi-tab-modal",
@@ -303,12 +302,6 @@ export function createRenderer(
   immunityTimer.game = game;
   immunityTimer.eventBus = eventBus;
 
-  const inGamePromo = document.querySelector("in-game-promo") as InGamePromo;
-  if (!(inGamePromo instanceof InGamePromo)) {
-    console.error("in-game promo not found");
-  }
-  inGamePromo.game = game;
-
   const tutorialPanel = document.querySelector(
     "tutorial-panel",
   ) as TutorialPanel;
@@ -321,52 +314,66 @@ export function createRenderer(
   tutorialPanel.uiState = uiState;
 
   const layers: Controller[] = [
-    new WarshipSelectionController(game, eventBus, transformHandler, view),
-    new BuildPreviewController(
-      game,
-      eventBus,
-      uiState,
-      transformHandler,
-      view,
-      userSettings,
-    ),
+    ...(game.quickPlay
+      ? []
+      : [
+          new WarshipSelectionController(
+            game,
+            eventBus,
+            transformHandler,
+            view,
+          ),
+          new BuildPreviewController(
+            game,
+            eventBus,
+            uiState,
+            transformHandler,
+            view,
+            userSettings,
+          ),
+        ]),
     new HoverHighlightController(game, eventBus, transformHandler, view),
     new LiveStatsController(game, eventBus),
-    new StructureHighlightController(eventBus, view),
+    ...(!game.quickPlay
+      ? [new StructureHighlightController(eventBus, view)]
+      : []),
     new ViewModeController(eventBus, view),
     new AttackingTroopsController(game, eventBus, userSettings, view),
     new SoundEffectController(game, eventBus),
     new AmbienceController(game, eventBus, transformHandler),
     ...(mapLayerController ? [mapLayerController] : []),
     eventsDisplay,
-    actionableEvents,
+    ...(game.quickPlay ? [] : [actionableEvents]),
     attacksDisplay,
-    chatDisplay,
-    buildMenu,
-    new MainRadialMenu(
-      eventBus,
-      game,
-      transformHandler,
-      emojiTable as EmojiTable,
-      buildMenu,
-      uiState,
-      playerPanel,
-    ),
+    ...(game.quickPlay
+      ? []
+      : [
+          chatDisplay,
+          buildMenu,
+          new MainRadialMenu(
+            eventBus,
+            game,
+            transformHandler,
+            emojiTable as EmojiTable,
+            buildMenu,
+            uiState,
+            playerPanel,
+          ),
+        ]),
     spawnTimer,
     immunityTimer,
     gameLeftSidebar,
-    unitDisplay,
+    ...(game.quickPlay ? [] : [unitDisplay]),
     gameRightSidebar,
     controlPanel,
-    playerInfo,
+    ...(game.quickPlay ? [] : [playerInfo]),
     winModal,
     newLobbyPrompt,
     replayPanel,
     settingsModal,
-    playerPanel,
+    ...(game.quickPlay ? [] : [playerPanel]),
     headsUpMessage,
     multiTabModal,
-    inGamePromo,
     tutorialPanel,
     alertFrame,
     performanceOverlay,

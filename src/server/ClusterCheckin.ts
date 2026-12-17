@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isLanMode } from "./LanMode";
 import { ServerEnv } from "./ServerEnv";
 
 // Multi-server v2 (docs/MultiServer.md, "Server list v2"): every server
@@ -88,6 +89,7 @@ export function registeredSite(): string | undefined {
  * Every deployed host has one and registers under its own site.
  */
 export function checkinBody(liveGames: number): CheckinBody | null {
+  if (isLanMode()) return null;
   const host = ServerEnv.publicHost();
   if (host === undefined) return null;
   const machine = ServerEnv.machine();

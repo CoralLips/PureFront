@@ -540,7 +540,6 @@
     "traitor_neighbor_info": "배신자를 공격해도 자신은 배신자가 되지 않습니다."
   },
   "cosmetics": {
-    "adfree": "평생 광고 없이 이용하세요!",
     "ai_label": "AI 지원으로 제작됨",
     "artist_label": "작가:",
     "color_label": "색상:",
@@ -803,16 +802,8 @@
     "unit_voluntarily_deleted": "유닛이 해산되었습니다",
     "wants_to_renew_alliance": "{name}님이 동맹 갱신을 원합니다"
   },
-  "featured_stream": {
-    "expand": "펼치기",
-    "hide_today": "오늘 하루 숨기기",
-    "live": "생방송",
-    "minimize": "최소화",
-    "open_on_twitch": "Twitch에서 {channel} 채널 열기"
-  },
   "free_play": {
     "account": "내 계정, 통계, 친구 및 치장 아이템",
-    "ad_free_steam": "Steam 앱 내 광고 완전 제거",
     "after_grant_heading": "종료 후에도 다음 혜택이 유지됩니다",
     "custom_lobbies": "친구와 함께하는 비공개 커스텀 로비",
     "free_heading": "무료 플레이 포함 항목",
@@ -909,8 +900,6 @@
     "water_nukes": "수몰 폭탄"
   },
   "game_starting_modal": {
-    "code_license": "코드는 AGPL-3.0 라이선스에 따르며, 보증은 제공되지 않습니다.",
-    "credits": "크레딧",
     "title": "게임이 시작됩니다..."
   },
   "game_timer": {
@@ -1316,7 +1305,6 @@
   "main": {
     "account": "계정",
     "clans": "클랜",
-    "copyright": "© OpenFront™ 및 기여자",
     "create": "로비 만들기",
     "discord_avatar_alt": "디스코드 프사",
     "github": "GitHub",
@@ -1514,14 +1502,6 @@
   },
   "map_layers": {
     "label": "라벨"
-  },
-  "marketing_consent": {
-    "body": "이메일로 소식과 업데이트를 받아보세요. 계정에서 언제든지 변경할 수 있습니다.",
-    "dismiss": "닫기",
-    "error": "저장하지 못했습니다. 다시 시도해 주세요.",
-    "no": "괜찮습니다",
-    "title": "OpenFront의 최신 소식을 받아보시겠습니까?",
-    "yes": "받아보기"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "클랜 멤버십을 확인할 수 없습니다. 매치메이킹을 다시 시도해 주세요.",
@@ -1828,12 +1808,6 @@
     "waiting_for_players": "플레이어를 기다리는 중",
     "players_per_team": "{num}인 1조"
   },
-  "purchase_nudge": {
-    "body": "OpenFront를 즐겁게 플레이하고 계신 것 같네요! 구매를 통해 개발을 후원해 주세요 — 어떤 상품이든 한 번만 구매하면 평생 광고가 제거됩니다.",
-    "close": "닫기",
-    "title": "OpenFront가 마음에 드시나요?",
-    "visit_store": "상점 방문"
-  },
   "radial_menu": {
     "delete_unit_description": "클릭하여 가장 가까운 유닛을 삭제합니다",
     "delete_unit_title": "유닛 삭제",
@@ -1948,10 +1922,6 @@
   "steam_user_header": {
     "avatar_alt": "Steam 아바타",
     "default_name": "Steam 플레이어"
-  },
-  "steam_wishlist": {
-    "buy_cta": "Steam에서 구매",
-    "buy_on_steam": "Steam에서 OpenFront 구매"
   },
   "store": {
     "already_owned": "이미 보유 중인 아이템입니다. 금액이 청구되지 않았습니다.",
@@ -2068,12 +2038,6 @@
     "tribes_purchase_description": "실제 멀티플레이어 게임의 봇 부족에 지정한 이름이 부여됩니다. 즉시 적용됩니다.",
     "tribes_purchase_heading": "부족 이름 구매",
     "your_tribes_heading": "내 부족 이름"
-  },
-  "streaming_now": {
-    "live_count": "{count}개 방송 중",
-    "title": "현재 방송 중",
-    "viewers": "{count}명 시청 중",
-    "watch": "{name} 시청"
   },
   "subscription_modal": {
     "browse": "구독 상품 둘러보기",
@@ -2420,10 +2384,7 @@
   },
   "win_modal": {
     "died": "죽었습니다",
-    "discord_description": "플레이어와 연결하고, 새로운 기능을 발견하고, 상품을 획득하세요!",
     "exit": "게임 나가기",
-    "join_discord": "저희 디스코드 커뮤니티에 참여하세요!",
-    "join_server": "서버 참가",
     "keep": "계속 플레이하기",
     "match_cancelled": "매치 취소됨 — 모든 플레이어가 스폰하지 않았습니다",
     "nation_won": "{nation} 국가가 승리했습니다!",
@@ -2432,8 +2393,6 @@
     "other_won": "{player} 이(가) 이겼습니다!",
     "requeue": "다시 하기",
     "spectate": "관전하기",
-    "support_openfront": "OpenFront를 후원해주세요!",
-    "territory_pattern": "영토 스킨을 구매하고 광고 없이 플레이하세요!",
     "you_won": "나의 승리!",
     "your_team": "우리팀이 승리했습니다!",
     "youtube_tutorial": "도움이 필요하신가요?"

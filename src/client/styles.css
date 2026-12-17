@@ -3,8 +3,6 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant hover (&:hover);
-/* The Steam shell has no ad slots, so it can use the width they reserve. */
-@custom-variant desktop (&:where(.desktop-shell, .desktop-shell *));
 
 @theme {
   --default-ring-width: 3px;
@@ -83,8 +81,7 @@
   }
 }
 
-/* The homepage scrolls at the document level (required for ad viewability).
-   In-game the page is locked: the map canvas is fixed and pans itself. */
+/* The homepage scrolls normally; the game canvas handles its own panning. */
 html {
   height: 100%; /* Fallback */
   height: 100dvh;
@@ -125,7 +122,7 @@ body.in-game .stats-table .bg-gray-700\/95 {
 /* An inline page (store, settings, leaderboard, ...) is a modal rendered in
    the content area: lock the document so it scrolls inside the modal, and
    stack body children in a column so the content area gets the height left
-   under the header-ad slot. */
+   under the navigation. */
 body.page-open {
   height: 100%;
   overflow: hidden;

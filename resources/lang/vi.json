@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Bạn có thể phản bội kẻ phản bội mà không trở thành kẻ phản bội."
   },
   "cosmetics": {
-    "adfree": "không quảng cáo trọn đời!",
     "ai_label": "Được tạo ra với sự hỗ trợ của AI",
     "artist_label": "Người làm:",
     "color_label": "Màu:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Đã phá huỷ công trình",
     "wants_to_renew_alliance": "{name} muốn gia hạn liên minh với bạn"
   },
-  "featured_stream": {
-    "expand": "Mở rộng",
-    "hide_today": "Ẩn trong hôm nay",
-    "live": "LIVE",
-    "minimize": "Thu nhỏ",
-    "open_on_twitch": "Mở {channel} trên Twitch"
-  },
   "free_play": {
     "account": "Tài khoản, thống kê, bạn bè và đồ trang trí của bạn",
-    "ad_free_steam": "Không có quảng cáo trong ứng dụng Steam, mãi mãi",
     "after_grant_heading": "Sau khi nó kết thúc, bạn vẫn nhận được",
     "custom_lobbies": "Phòng tùy chỉnh riêng tư với bạn bè",
     "free_heading": "Chơi miễn phí được bao gồm",
@@ -1005,8 +996,6 @@
     "water_nukes": "Bom nước"
   },
   "game_starting_modal": {
-    "code_license": "Mã nguồn được cấp phép theo AGPL-3.0 (không kèm bảo hành)",
-    "credits": "Trang ghi công",
     "title": "Trận đấu đang bắt đầu..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Tài khoản",
     "clans": "Bang hội",
-    "copyright": "© OpenFront™ và Người đóng góp",
     "create": "Tạo phòng",
     "discord_avatar_alt": "Ảnh đại diện Discord",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "nhãn"
-  },
-  "marketing_consent": {
-    "body": "Nhận tin tức và cập nhật qua email. Bạn có thể thay đổi tùy chọn này bất cứ lúc nào trong tài khoản của mình.",
-    "dismiss": "Bỏ qua",
-    "error": "Không thể lưu. Vui lòng thử lại.",
-    "no": "Không, cảm ơn",
-    "title": "Theo dõi OpenFront?",
-    "yes": "Có, tôi muốn"
   },
   "matchmaking_modal": {
     "clan_queue_size": "Có {count} người từ [{clan}] đang ở hàng chờ",
@@ -2073,12 +2053,6 @@
     "upcoming": "Sắp tới",
     "waiting_for_players": "Đang đợi người chơi"
   },
-  "purchase_nudge": {
-    "body": "Có vẻ bạn thích chơi OpenFront! Hãy cân nhắc ủng hộ chúng tôi bằng cách mua một vật phẩm — bất kỳ giao dịch nào cũng giúp bạn loại bỏ quảng cáo vĩnh viễn.",
-    "close": "Đóng",
-    "title": "Thích chơi OpenFront?",
-    "visit_store": "Ghé qua cửa hàng"
-  },
   "radial_menu": {
     "delete_unit_description": "Nhấp để xóa đơn vị gần nhất",
     "delete_unit_title": "Xoá đơn vị",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Ảnh đại diện Steam",
     "default_name": "Người chơi Steam"
   },
-  "steam_wishlist": {
-    "buy_cta": "Mua trên Steam",
-    "buy_on_steam": "Mua OpenFront trên Steam"
-  },
   "store": {
     "already_owned": "Bạn đã sở hữu vật phẩm này rồi. Không có khoản phí nào được tính.",
     "already_subscribed": "Đã đăng ký.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Tên của bạn sẽ được gán cho một bộ lạc trong các trận đấu nhiều người chơi. Tên sẽ được sử dụng ngay lập tức.",
     "tribes_purchase_heading": "Mua tên bộ lạc",
     "your_tribes_heading": "Tên bộ lạc của bạn"
-  },
-  "streaming_now": {
-    "live_count": "{count} người đang stream",
-    "title": "Đang stream",
-    "viewers": "{count} người đang xem",
-    "watch": "Xem {name}"
   },
   "subscription_modal": {
     "browse": "Xem các gói định kỳ",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Bạn đã chết",
-    "discord_description": "Kết nối với người chơi, khám phá các tính năng mới và giành giải thưởng!",
     "exit": "Thoát Trận Đấu",
-    "join_discord": "Tham gia Cộng đồng Discord của chúng tôi!",
-    "join_server": "Tham gia máy chủ",
     "keep": "Tiếp tục Chơi",
     "match_cancelled": "Trận đấu đã bị hủy — có người chơi đã không spawn",
     "nation_won": "Quốc gia {nation} đã thắng!",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} đã chiến thắng!",
     "requeue": "Chơi lại",
     "spectate": "Xem",
-    "support_openfront": "Hỗ trợ OpenFront!",
-    "territory_pattern": "Mua một skin lãnh thổ để loại bỏ quảng cáo!",
     "you_won": "Bạn đã thắng!",
     "your_team": "Đội của bạn đã thắng!",
     "youtube_tutorial": "Cần trợ giúp?"

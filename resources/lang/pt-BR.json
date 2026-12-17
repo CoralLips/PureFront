@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Você pode trair traidores sem virar um traidor."
   },
   "cosmetics": {
-    "adfree": "Livre de anúncios para sempre!",
     "ai_label": "Feito com ajuda de IA",
     "artist_label": "Artista:",
     "color_label": "Cor:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Unidade deletada voluntariamente",
     "wants_to_renew_alliance": "{name} quer renovar sua aliança"
   },
-  "featured_stream": {
-    "expand": "Expandir",
-    "hide_today": "Esconder por hoje",
-    "live": "AO VIVO",
-    "minimize": "Minimizar",
-    "open_on_twitch": "Abrir o canal {channel} no Twitch"
-  },
   "free_play": {
     "account": "Sua conta, estatísticas, amigos e acessórios",
-    "ad_free_steam": "Não há anúncios no aplicativo da Steam, nunca",
     "after_grant_heading": "Depois que terminar, você ainda receberá",
     "custom_lobbies": "Salas customizadas privadas com amigos",
     "free_heading": "Jogar gratuitamente inclui",
@@ -1005,8 +996,6 @@
     "water_nukes": "Bombas aquáticas"
   },
   "game_starting_modal": {
-    "code_license": "Código licenciado sob AGPL-3.0 (sem garantia)",
-    "credits": "Créditos",
     "title": "Jogo está Iniciando..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Conta",
     "clans": "Clãs",
-    "copyright": "© OpenFront™ e Contribuidores",
     "create": "Criar Sala",
     "discord_avatar_alt": "Avatar do perfil do Discord",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "nome"
-  },
-  "marketing_consent": {
-    "body": "Notícias e atualizações por Email. Alteração a qualquer momento em sua conta.",
-    "dismiss": "Ignorar",
-    "error": "Não foi possível salvar isso. Por favor, tente novamente.",
-    "no": "Não, obrigado",
-    "title": "Continuar com o OpenFront?",
-    "yes": "Sim, por favor"
   },
   "matchmaking_modal": {
     "clan_queue_size": "Do [{clan}] na fila: {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "Próximos",
     "waiting_for_players": "Aguardando jogadores"
   },
-  "purchase_nudge": {
-    "body": "Parece que você gosta de jogar OpenFront! Por favor, considere apoiar-nos fazendo uma compra — qualquer compra torna você livre de anúncios para toda a vida.",
-    "close": "Fechar",
-    "title": "Curtindo o OpenFront?",
-    "visit_store": "Visite a loja"
-  },
   "radial_menu": {
     "delete_unit_description": "Clique para excluir a unidade mais próxima",
     "delete_unit_title": "Excluir unidade",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Avatar do Steam",
     "default_name": "Jogador da Steam"
   },
-  "steam_wishlist": {
-    "buy_cta": "Compre na Steam",
-    "buy_on_steam": "Compre OpenFront na Steam"
-  },
   "store": {
     "already_owned": "Você já tem esse item. Nada foi cobrado.",
     "already_subscribed": "Já inscrito.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Seu nome é atribuído a uma tribo de um bot em jogos reais multijogador. Vai ao vivo imediatamente.",
     "tribes_purchase_heading": "Compre um nome de tribo",
     "your_tribes_heading": "Seus Nomes de Tribo"
-  },
-  "streaming_now": {
-    "live_count": "{count} estão ao vivo",
-    "title": "Transmitindo Agora",
-    "viewers": "{count} assistindo",
-    "watch": "Assistir {name}"
   },
   "subscription_modal": {
     "browse": "Buscar Assinaturas",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Você Morreu",
-    "discord_description": "Conecte-se com jogadores, descubra novos recursos e ganhe prêmios!",
     "exit": "Sair do Jogo",
-    "join_discord": "Junte-se à Nossa Comunidade no Discord!",
-    "join_server": "Entrar no Servidor",
     "keep": "Continuar Jogando",
     "match_cancelled": "Partida cancelada — nem todos os jogadores foram gerados",
     "nation_won": "A nação {nation} venceu!",
@@ -2728,8 +2689,6 @@
     "other_won": "{player} Venceu!",
     "requeue": "Jogar Novamente",
     "spectate": "Assistir",
-    "support_openfront": "Suporte OpenFront!",
-    "territory_pattern": "Compre uma skin de território parar ficar sem propagandas!",
     "you_won": "Você Venceu!",
     "your_team": "Sua Equipe Venceu!",
     "youtube_tutorial": "Precisa de ajuda?"

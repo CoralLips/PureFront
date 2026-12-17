@@ -622,7 +622,6 @@
     "traitor_neighbor_info": "Ви можете розривати союзи зі зрадниками без покарання."
   },
   "cosmetics": {
-    "adfree": "довічно без реклами!",
     "ai_label": "Створено за допомогою ШІ",
     "artist_label": "Художник:",
     "color_label": "Колір:",
@@ -896,16 +895,8 @@
     "unit_voluntarily_deleted": "Юніт добровільно видалено",
     "wants_to_renew_alliance": "{name} хоче поновити ваш союз"
   },
-  "featured_stream": {
-    "expand": "Розгорнути",
-    "hide_today": "Приховати на сьогодні",
-    "live": "НАЖИВО",
-    "minimize": "Згорнути",
-    "open_on_twitch": "Відкрити {channel} на Twitch"
-  },
   "free_play": {
     "account": "Ваш акаунт, статистика, друзі та прикраси",
-    "ad_free_steam": "Жодної реклами в грі на Steam",
     "after_grant_heading": "Після завершення ви все одно отримуєте",
     "custom_lobbies": "Приватні лобі з друзями",
     "free_heading": "Безплатна гра включає",
@@ -1005,8 +996,6 @@
     "water_nukes": "Водяні бомби"
   },
   "game_starting_modal": {
-    "code_license": "Код ліцензовано під AGPL-3.0 (без гарантій)",
-    "credits": "Подяки",
     "title": "Гра починається..."
   },
   "game_timer": {
@@ -1421,7 +1410,6 @@
   "main": {
     "account": "Акаунт",
     "clans": "Клани",
-    "copyright": "© OpenFront™ і співавтори",
     "create": "Створити лобі",
     "discord_avatar_alt": "Аватар профілю Discord",
     "github": "GitHub",
@@ -1619,14 +1607,6 @@
   },
   "map_layers": {
     "label": "мітка"
-  },
-  "marketing_consent": {
-    "body": "Новини та оновлення ел. поштою. Можна змінити в будь-який час у своєму акаунті.",
-    "dismiss": "Відхилити",
-    "error": "Не вдалося зберегти. Спробуйте знову.",
-    "no": "Ні, дякую",
-    "title": "Хочете слідкувати за новинами OpenFront?",
-    "yes": "Так, будь ласка"
   },
   "matchmaking_modal": {
     "clan_queue_size": "З [{clan}] у черзі: {count}",
@@ -2073,12 +2053,6 @@
     "upcoming": "Незабаром",
     "waiting_for_players": "Очікування гравців"
   },
-  "purchase_nudge": {
-    "body": "Схоже, вам подобається грати в OpenFront! Будь ласка, розгляньте можливість підтримати нас, здійснивши покупку — будь-яка покупка довічно позбавить вас реклами.",
-    "close": "Закрити",
-    "title": "Подобається OpenFront?",
-    "visit_store": "Відвідати крамницю"
-  },
   "radial_menu": {
     "delete_unit_description": "Клацніть, щоб видалити найближчий юніт",
     "delete_unit_title": "Видалити юніт",
@@ -2236,10 +2210,6 @@
     "avatar_alt": "Steam-аватар",
     "default_name": "Steam-гравець"
   },
-  "steam_wishlist": {
-    "buy_cta": "Придбати у Steam",
-    "buy_on_steam": "Придбайте OpenFront у Steam"
-  },
   "store": {
     "already_owned": "Ви уже придбали цей товар. Кошти не стягнуто.",
     "already_subscribed": "Підписку вже оформлено.",
@@ -2356,12 +2326,6 @@
     "tribes_purchase_description": "Ваше ім’я буде присвоєно боту-племені у справжніх мережевих іграх. Воно стане доступним одразу.",
     "tribes_purchase_heading": "Купити назву племені",
     "your_tribes_heading": "Ваші назви племен"
-  },
-  "streaming_now": {
-    "live_count": "{count} в ефірі",
-    "title": "Поточні трансляції",
-    "viewers": "Глядачі: {count}",
-    "watch": "Дивитися {name}"
   },
   "subscription_modal": {
     "browse": "Переглянути підписки",
@@ -2716,10 +2680,7 @@
   },
   "win_modal": {
     "died": "Ви загинули",
-    "discord_description": "Спілкуйтеся з гравцями, відкривайте нові можливості та вигравайте призи!",
     "exit": "Вийти з гри",
-    "join_discord": "Приєднуйтеся до нашої Discord-спільноти!",
-    "join_server": "Приєднатися до сервера",
     "keep": "Продовжити гру",
     "match_cancelled": "Матч скасовано: не всі гравці породилися",
     "nation_won": "Нація {nation} перемогла!",
@@ -2728,8 +2689,6 @@
     "other_won": "Гравець {player} переміг!",
     "requeue": "Грати знову",
     "spectate": "Спостерігати",
-    "support_openfront": "Підтримайте OpenFront!",
-    "territory_pattern": "Купіть скін території, щоб позбавитися від реклами!",
     "you_won": "Ви перемогли!",
     "your_team": "Ваша команда перемогла!",
     "youtube_tutorial": "Потрібна допомога?"

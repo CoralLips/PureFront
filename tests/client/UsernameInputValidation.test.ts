@@ -70,3 +70,28 @@ describe("UsernameInput validation error", () => {
     expect(el.validationError).toBe("");
   });
 });
+
+describe("LAN nickname editing", () => {
+  it("keeps a player-chosen nickname after reopening without an account", async () => {
+    const original = window.BOOTSTRAP_CONFIG;
+    window.BOOTSTRAP_CONFIG = { lanMode: true };
+    try {
+      const el = await mount();
+      expect(el.textContent).toContain("lan.nickname");
+      expect(el.textContent).not.toContain("username.verified_use");
+      const input = el.querySelector<HTMLInputElement>(
+        'input[aria-label="username.enter_username"]',
+      )!;
+      input.value = "LAN Player";
+      input.dispatchEvent(new Event("input"));
+      await el.updateComplete;
+      expect(el.canPlay()).toBe(true);
+      expect(el.getUsername()).toBe("LAN Player");
+      el.remove();
+      const reopened = await mount();
+      expect(reopened.getUsername()).toBe("LAN Player");
+    } finally {
+      window.BOOTSTRAP_CONFIG = original;
+    }
+  });
+});

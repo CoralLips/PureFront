@@ -29,10 +29,11 @@ import {
   translateText,
 } from "../client/Utils";
 import { createLobby, getUserMe, queueLobby, setLobbyListed } from "./Api";
-import "./components/baseComponents/Modal";
 import { BaseModal } from "./components/BaseModal";
-import "./components/ConfirmDialog";
+import "./components/baseComponents/Modal";
 import { CopyButton } from "./components/CopyButton";
+import "./components/ConfirmDialog";
+import { isLanMode } from "./LanMode";
 import "./components/GameConfigSettings";
 import "./components/InputCard";
 import "./components/InsufficientCurrencyDialog";
@@ -296,6 +297,7 @@ export class HostLobbyModal extends BaseModal {
   // one-way (the server rejects unlisting), so the Private segment goes away
   // once the lobby is listed.
   private renderVisibilityToggle() {
+    if (isLanMode()) return nothing;
     const segment = (labelKey: string, isPublic: boolean) => html`
       <button
         class="px-3 py-1 text-[10px] font-bold uppercase tracking-widest rounded-full transition-all ${
@@ -433,11 +435,14 @@ export class HostLobbyModal extends BaseModal {
             this.serverTimeOffset,
           )
         : null;
+    const waitingForPlayers = isLanMode()
+      ? this.seatedPlayerCount() < 1
+      : this.clients.length < 2;
     const statusLabel =
       secondsRemaining === null
         ? this.queued
           ? translateText("host_modal.queued_waiting")
-          : this.clients.length === 1
+          : waitingForPlayers
             ? translateText("host_modal.waiting")
             : translateText("game_settings.start")
         : // A queued lobby's countdown belongs to the public queue; the host
@@ -801,8 +806,7 @@ export class HostLobbyModal extends BaseModal {
             .title=${statusLabel}
             .uppercase=${secondsRemaining === null}
             ?disable=${
-              this.queued ||
-              (this.lobbyStartAt === null && this.clients.length < 2)
+              this.queued || (this.lobbyStartAt === null && waitingForPlayers)
             }
             @click=${this.toggleGameStartTimer}
           ></o-button>
@@ -896,7 +900,7 @@ export class HostLobbyModal extends BaseModal {
       this.attachToExistingLobby(existingLobbyId).catch(() => {
         // Clear clipboard so the host doesn't accidentally share a dead link,
         // matching the createLobby() failure path below.
-        void navigator.clipboard.writeText("").catch(() => {});
+        void navigator.clipboard?.writeText("").catch(() => {});
       });
       this.loadNationCount();
       return;
@@ -937,7 +941,7 @@ export class HostLobbyModal extends BaseModal {
       })
       .catch(() => {
         // Clear clipboard so the host doesn't accidentally share a dead link
-        void navigator.clipboard.writeText("").catch(() => {});
+        void navigator.clipboard?.writeText("").catch(() => {});
       });
     // BaseModal.firstUpdated() owns modalEl.onClose so the o-modal close path
     // (backdrop / close button) runs confirmBeforeClose(). Don't override it

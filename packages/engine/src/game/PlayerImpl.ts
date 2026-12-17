@@ -79,6 +79,7 @@ import {
 } from "./Game";
 import { GameImpl } from "./GameImpl";
 import { diffPlayerUpdate, packAttackTroopDeltas } from "./GameUpdateUtils";
+import { quickLandPath } from "./QuickLandLinks";
 import {
   bumpTraversalGeneration,
   tileTraversalScratch,
@@ -1049,7 +1050,7 @@ export class PlayerImpl implements Player {
   }
 
   canSendEmoji(recipient: Player | typeof AllPlayers): boolean {
-    if (recipient === this) {
+    if (this.mg.config().quickPlay || recipient === this) {
       return false;
     }
     const recipientID =
@@ -1243,6 +1244,7 @@ export class PlayerImpl implements Player {
   }
 
   addEmbargo(other: Player, isTemporary: boolean): void {
+    if (this.mg.config().quickPlay) return;
     const embargo = this.embargoes.get(other.id());
     if (embargo !== undefined && !embargo.isTemporary) return;
 
@@ -1925,14 +1927,15 @@ export class PlayerImpl implements Player {
     player: Player,
     treatAFKFriendly: boolean = false,
   ): boolean {
-    if (this.type() !== PlayerType.Human) {
-      // Only human attackers respect PVP immunity
+    if (this.type() !== PlayerType.Human && !this.mg.config().quickPlay) {
+      // Classic games only enforce PVP immunity for human attackers.
       return !this.isFriendly(player, treatAFKFriendly);
     }
     return !player.isImmune() && !this.isFriendly(player, treatAFKFriendly);
   }
 
   public canAttack(tile: TileRef): boolean {
+    if (!this.mg.map().isValidRef(tile)) return false;
     const owner = this.mg.owner(tile);
     if (owner === this) {
       return false;
@@ -1944,6 +1947,13 @@ export class PlayerImpl implements Player {
 
     if (!this.mg.isLand(tile) || this.mg.isImpassable(tile)) {
       return false;
+    }
+    if (
+      this.mg.config().quickPlay &&
+      this.mg.config().gameConfig().gameType === GameType.Singleplayer &&
+      this.type() === PlayerType.Human
+    ) {
+      return this.canReachQuickTarget(tile, owner.smallID());
     }
     if (this.mg.hasOwner(tile)) {
       return this.sharesBorderWith(owner);
@@ -1963,6 +1973,36 @@ export class PlayerImpl implements Player {
       }
       return false;
     }
+  }
+
+  // A distant click must be connected to us through the selected land.
+  // A border with a different island of the same nation is insufficient.
+  private canReachQuickTarget(tile: TileRef, target: number): boolean {
+    const map = this.mg.map();
+    // Reject non-neighbours before searching their territory.
+    let goal: TileRef | undefined;
+    let closest = Infinity;
+    for (const border of this._borderTiles) {
+      const d = map.euclideanDistSquared(tile, border);
+      if (d === 1) return true;
+      if (d >= closest) continue;
+      const count = map.neighbors4(border, NEIGHBOR_SCRATCH);
+      for (let i = 0; i < count; i++) {
+        const next = NEIGHBOR_SCRATCH[i];
+        if (
+          map.ownerID(next) !== target ||
+          !map.isLand(next) ||
+          map.isImpassable(next)
+        )
+          continue;
+        closest = d;
+        goal = border;
+        break;
+      }
+    }
+    if (goal === undefined) return false;
+
+    return quickLandPath(this.mg, tile, goal, target, this.smallID());
   }
 
   bestTransportShipSpawn(targetTile: TileRef): TileRef | false {

@@ -2,6 +2,7 @@ import { buildAssetUrl } from "@openfront/shared/AssetPaths";
 import ejs from "ejs";
 import type { Response } from "express";
 import fs from "fs/promises";
+import { isLanMode, lanOrigins } from "./LanMode";
 import { setNoStoreHeaders } from "./NoStoreHeaders";
 import { getRuntimeAssetManifest } from "./RuntimeAssetManifest";
 import { ServerEnv } from "./ServerEnv";
@@ -78,6 +79,8 @@ export async function renderHtmlContent(
     : {};
   return ejs.render(htmlContent, {
     ...perServerLocals,
+    lanMode: isLanMode(),
+    lanOrigins: JSON.stringify(isLanMode() ? lanOrigins() : []),
     gitCommit: JSON.stringify(ServerEnv.gitCommit()),
     assetManifest: JSON.stringify(assetManifest),
     cdnBase: JSON.stringify(cdnBase),

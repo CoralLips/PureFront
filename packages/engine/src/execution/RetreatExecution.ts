@@ -23,6 +23,12 @@ export class RetreatExecution implements Execution {
   init(mg: Game, ticks: number): void {
     this.mg = mg;
     this.startTick = mg.ticks();
+    // Mark this column before another quick order in the same turn can
+    // absorb it. The normal retreat delay and losses still apply.
+    if (mg.troopFlow) {
+      this.player.orderRetreat(this.attackID);
+      this.retreatOrdered = true;
+    }
   }
 
   tick(ticks: number): void {

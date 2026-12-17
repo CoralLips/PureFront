@@ -141,6 +141,10 @@ export interface RenderSettings {
     territorySaturation: number;
     /** Absolute opacity of the territory fill. 1 = fully opaque (terrain hidden), ~0.588 = default. */
     territoryAlpha: number;
+    /** Quick-play fill at maximum concentration / depletion and transition time. */
+    quickTroopDarken: number;
+    quickTroopLighten: number;
+    quickTroopBlendMs: number;
     coordinateGridOpacity: number;
     staleNukeBase: number;
     staleNukeVariation: number;

@@ -540,7 +540,6 @@
     "traitor_neighbor_info": "裏切り者に対して同盟を破棄しても、裏切り者にはなりません。"
   },
   "cosmetics": {
-    "adfree": "ずっと広告なし！",
     "ai_label": "AIの力を借りて作成する",
     "artist_label": "作者 :",
     "color_label": "色 :",
@@ -803,16 +802,8 @@
     "unit_voluntarily_deleted": "ユニットは自己破壊しました",
     "wants_to_renew_alliance": "{name}が同盟の更新を要請しています"
   },
-  "featured_stream": {
-    "expand": "開く",
-    "hide_today": "今日は表示しない",
-    "live": "配信中",
-    "minimize": "最小化",
-    "open_on_twitch": "Twitchの {channel} を開く"
-  },
   "free_play": {
     "account": "自分のアカウント、戦績、フレンド、外観",
-    "ad_free_steam": "Steamアプリ内で広告は一切表示されません",
     "after_grant_heading": "無料期間が終了しても利用できます",
     "custom_lobbies": "フレンドと遊べる非公開カスタムロビー",
     "free_heading": "無料プレイでも以下の特典を利用できます",
@@ -909,8 +900,6 @@
     "water_nukes": "水核爆弾"
   },
   "game_starting_modal": {
-    "code_license": "本ゲームのコードは AGPL-3.0 ライセンスに基づき公開されています（無保証）",
-    "credits": "クレジット",
     "title": "ゲーム開始中..."
   },
   "game_timer": {
@@ -1316,7 +1305,6 @@
   "main": {
     "account": "アカウント",
     "clans": "クラン",
-    "copyright": "©️ OpenFront™ と貢献者",
     "create": "ロビーを作成",
     "discord_avatar_alt": "Discordのプロフィールアバター",
     "github": "GitHub",
@@ -1514,14 +1502,6 @@
   },
   "map_layers": {
     "label": "ラベル"
-  },
-  "marketing_consent": {
-    "body": "メールで最新情報や更新情報を受け取ります。設定はアカウントからいつでも変更できます。",
-    "dismiss": "解除",
-    "error": "保存できませんでした。もう一度お試しください。",
-    "no": "今はしない",
-    "title": "OpenFrontの最新情報を受け取りますか？",
-    "yes": "はい"
   },
   "matchmaking_modal": {
     "clan_verification_failed": "クランの所属状況を確認できませんでした。もう一度マッチングをやり直してください。",
@@ -1828,12 +1808,6 @@
     "waiting_for_players": "プレイヤーを待っています",
     "players_per_team": "{num}プレイヤー"
   },
-  "purchase_nudge": {
-    "body": "OpenFrontを楽しんでいただけて何よりです！もしよかったらご支援をいただけると嬉しいです。何か1つでも購入すると、以降は広告なしでゲームをお楽しみできます。",
-    "close": "閉じる",
-    "title": "OpenFrontを楽しんでいますか？",
-    "visit_store": "ストアを見る"
-  },
   "radial_menu": {
     "delete_unit_description": "クリックで最も近いユニットを削除します",
     "delete_unit_title": "ユニットを削除する",
@@ -1948,10 +1922,6 @@
   "steam_user_header": {
     "avatar_alt": "Steamアバター",
     "default_name": "Steamプレイヤー"
-  },
-  "steam_wishlist": {
-    "buy_cta": "Steamで購入",
-    "buy_on_steam": "OpenFrontをSteamで購入"
   },
   "store": {
     "already_owned": "すでにこのアイテムを所有しています。課金はされていません。",
@@ -2068,12 +2038,6 @@
     "tribes_purchase_description": "マルチゲーム内の部族名があなたの登録した名前になります！購入後すぐに適用されます。",
     "tribes_purchase_heading": "部族名を購入する",
     "your_tribes_heading": "あなたの登録した部族名"
-  },
-  "streaming_now": {
-    "live_count": "{count}人が配信中",
-    "title": "配信中",
-    "viewers": "{count}人が視聴中",
-    "watch": "{name} を視聴する"
   },
   "subscription_modal": {
     "browse": "サブスクリプションを見る",
@@ -2420,10 +2384,7 @@
   },
   "win_modal": {
     "died": "あなたは死んでしまった",
-    "discord_description": "プレイヤーとつながり、新しい機能を発見し、賞品を獲得しましょう！",
     "exit": "ゲームから退出",
-    "join_discord": "Discordコミュニティに参加しよう！",
-    "join_server": "サーバに入る",
     "keep": "観戦する",
     "match_cancelled": "マッチがキャンセルされました — プレイヤーの一部がスポーンしていません",
     "nation_won": "国家 {nation} が勝利しました！",
@@ -2432,8 +2393,6 @@
     "other_won": "{player}の勝利！",
     "requeue": "もう一度プレイする",
     "spectate": "観戦する",
-    "support_openfront": "OpenFront を支援！",
-    "territory_pattern": "領土スキンを手に入れて広告をなしにしよう！",
     "you_won": "勝利！",
     "your_team": "あなたのチームの勝利！",
     "youtube_tutorial": "ヘルプが必要ですか？"

@@ -137,19 +137,25 @@ export class EventsDisplay extends LitElement implements Controller {
     [GameUpdateType.DonateEvent, this.onDonateEvent.bind(this)],
   ] as const;
 
-  constructor() {
-    super();
-    this.events = [];
-  }
+  private allianceBus?: EventBus;
 
   init() {
-    this.eventBus.on(
+    this.events = [];
+    this._isVisible = false;
+    this.allianceBus?.off(
       SendAllianceRequestIntentEvent,
-      this.onAllianceRequestSentConfirmation.bind(this),
+      this.onAllianceRequestSentConfirmation,
+    );
+    this.allianceBus = this.game.quickPlay ? undefined : this.eventBus;
+    this.allianceBus?.on(
+      SendAllianceRequestIntentEvent,
+      this.onAllianceRequestSentConfirmation,
     );
   }
 
-  private onAllianceRequestSentConfirmation(e: SendAllianceRequestIntentEvent) {
+  private onAllianceRequestSentConfirmation = (
+    e: SendAllianceRequestIntentEvent,
+  ) => {
     const myPlayer = this.game.myPlayer();
     if (!myPlayer || e.requestor.id() !== myPlayer.id()) {
       return;
@@ -167,7 +173,7 @@ export class EventsDisplay extends LitElement implements Controller {
       type: MessageType.ALLIANCE_REQUEST,
       createdAt: this.game.ticks(),
     });
-  }
+  };
 
   tick() {
     this.active = true;
@@ -205,6 +211,7 @@ export class EventsDisplay extends LitElement implements Controller {
     const updates = this.game.updatesSinceLastTick();
     if (updates) {
       for (const [ut, fn] of this.updateMap) {
+        if (this.game.quickPlay && ut !== GameUpdateType.DisplayEvent) continue;
         updates[ut]?.forEach(fn as (event: unknown) => void);
       }
     }
@@ -278,6 +285,14 @@ export class EventsDisplay extends LitElement implements Controller {
   }
 
   onDisplayMessageEvent(event: DisplayMessageUpdate) {
+    if (this.game.quickPlay) {
+      // Running out of transport ships also reports ATTACK_FAILED.
+      const landAttack =
+        event.messageType === MessageType.ATTACK_CANCELLED ||
+        (event.messageType === MessageType.ATTACK_FAILED &&
+          event.message !== "events_display.no_boats_available");
+      if (!landAttack) return;
+    }
     const myPlayer = this.game.myPlayer();
     if (
       event.playerID !== null &&
@@ -688,6 +703,7 @@ export class EventsDisplay extends LitElement implements Controller {
 
     const myPlayer = this.game.myPlayer();
     const showBetrayalTimer = !!(
+      !this.game.quickPlay &&
       myPlayer &&
       myPlayer.isTraitor() &&
       myPlayer.getTraitorRemainingTicks() > 0

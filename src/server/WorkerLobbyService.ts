@@ -18,6 +18,7 @@ import {
   WorkerLobbyList,
   WorkerReady,
 } from "./IPCBridgeSchema";
+import { isLanMode } from "./LanMode";
 import { logger } from "./Logger";
 import { ServerEnv } from "./ServerEnv";
 
@@ -251,7 +252,7 @@ export class WorkerLobbyService {
         // just-delisted lobby must not block the creator from listing a
         // new one.
         const local = this.gm.game(l.gameID);
-        return local === null || local.isListed();
+        return isLanMode() || local === null || local.isListed();
       })
     ) {
       return true;

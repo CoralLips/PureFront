@@ -7,7 +7,7 @@ import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
 import { LitElement, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { Controller } from "../../Controller";
-import { translateText } from "../../Utils";
+import { getMapName, translateText } from "../../Utils";
 import { GameView } from "../../view";
 
 const COLLUSION_WARNING_CLOSED_KEY = "hasClosedCollusionWarning";
@@ -224,9 +224,13 @@ export class HeadsUpMessage extends LitElement implements Controller {
         ? translateText("heads_up_message.random_spawn_spectator")
         : translateText("heads_up_message.choose_spawn_spectator");
     }
-    return this.game.config().isRandomSpawn()
+    const prompt = this.game.config().isRandomSpawn()
       ? translateText("heads_up_message.random_spawn")
       : translateText("heads_up_message.choose_spawn");
+    if (!this.game.quickPlay) return prompt;
+    // A new map can open directly from the result screen without a picker.
+    const name = getMapName(this.game.config().gameConfig().gameMap);
+    return name ? `${name} · ${prompt}` : prompt;
   }
 
   private onCloseCollusionWarning = (): void => {

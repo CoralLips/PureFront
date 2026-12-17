@@ -139,7 +139,9 @@ export class TutorialPanel extends LitElement implements Controller {
       // The steps walk a new game from its spawn; a resumed save is well
       // past that, and would hold the spawn ring up until the next attack.
       this.setActive(
-        !this.userSettings.tutorialDismissed() && !this.game.resumedFromSave(),
+        !this.game.quickPlay &&
+          !this.userSettings.tutorialDismissed() &&
+          !this.game.resumedFromSave(),
       );
     }
     if (!this.active) return;

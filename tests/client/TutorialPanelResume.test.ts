@@ -5,10 +5,11 @@ import type { TutorialPanel } from "../../src/client/hud/layers/TutorialPanel";
 import type { UserSettings } from "../../src/client/UserSettings";
 import type { GameView } from "../../src/client/view";
 
-function firstTick(resumedFromSave: boolean) {
+function firstTick(resumedFromSave: boolean, quickPlay = false) {
   const myPlayer = vi.fn(() => null);
   const panel = document.createElement("tutorial-panel") as TutorialPanel;
   panel.game = {
+    quickPlay,
     config: () => ({ isReplay: () => false }),
     myPlayer,
     resumedFromSave: () => resumedFromSave,
@@ -32,5 +33,10 @@ describe("TutorialPanel", () => {
   // until they next attack.
   it("stays off in a game resumed from a save", () => {
     expect(firstTick(true).myPlayer).not.toHaveBeenCalled();
+  });
+
+  it("skips the guide only for the quick game, leaving normal play alone", () => {
+    expect(firstTick(false, true).myPlayer).not.toHaveBeenCalled();
+    expect(firstTick(false).myPlayer).toHaveBeenCalled();
   });
 });

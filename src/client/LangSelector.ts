@@ -2,6 +2,7 @@ import { assetUrl } from "@openfront/shared/AssetUrls";
 import { LitElement, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { desktopSteamLocale } from "./DesktopShell";
+import { isTerritoryHome } from "./TerritoryHome";
 // The type-only use below is erased at runtime; keep this to register the modal.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
 import "./LanguageModal";
@@ -265,6 +266,7 @@ export class LangSelector extends LitElement {
       "settings-modal",
       "username-input",
       "game-mode-selector",
+      "lan-connection-info",
       "graphics-preset-selector",
       "user-setting",
       "o-modal",
@@ -293,13 +295,13 @@ export class LangSelector extends LitElement {
       "effects-grid",
       "token-login",
       "tribes-panel",
-      "steam-wishlist",
-      "steam-wishlist-button",
-      "streaming-now",
       "tutorial-panel",
     ];
 
-    document.title = this.translateText("main.title") ?? document.title;
+    document.title =
+      this.translateText(
+        isTerritoryHome() ? "quick_play.title" : "main.title",
+      ) ?? document.title;
 
     document.querySelectorAll("[data-i18n]").forEach((element) => {
       const key = element.getAttribute("data-i18n");

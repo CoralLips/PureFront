@@ -177,6 +177,7 @@ export class SettingsModal extends LitElement implements Controller {
     // Keep the pause. Nothing releases it until this menu itself closes, and
     // UserSettingModal knows nothing about pausing — it only calls onReturn.
     this.closeModal({ keepPause: true });
+    gameSettings.quickPlay = this.game?.quickPlay === true;
     gameSettings.open({
       tab: "gameplay",
       // Reopen directly rather than re-emitting ShowSettingsModalEvent: init()
@@ -191,13 +192,42 @@ export class SettingsModal extends LitElement implements Controller {
     this.closeModal();
   }
 
+  private renderDeveloperTools() {
+    if (this.game?.quickPlay) return null;
+    return html`
+      <div class="border-t border-slate-600 pt-3 mt-4">
+        <div
+          class="px-3 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider"
+        >
+          ${translateText("user_setting.development_only")}
+        </div>
+
+        <button
+          class="flex gap-3 items-center w-full text-left p-3 hover:bg-slate-700 rounded-sm text-white transition-colors"
+          @click="${this.onRenderDebugGuiButtonClick}"
+        >
+          <img src=${settingsIcon} alt="" width="20" height="20" />
+          <div class="flex-1">
+            <div class="font-medium">
+              ${translateText("user_setting.render_debug_gui")}
+            </div>
+            <div class="text-sm text-slate-400">
+              ${translateText("user_setting.render_debug_gui_desc")}
+            </div>
+          </div>
+        </button>
+      </div>
+    `;
+  }
+
   // Saves are kept on the player's account: singleplayer games only, and
   // only for a signed-in account, since a guest's saves would be lost with
-  // the browser's session.
+  // the browser's session. Snapshots cannot restore the quick-play flag.
   private canSave(): boolean {
     const game = this.game;
     return (
       game !== null &&
+      !game.quickPlay &&
       game.config().gameConfig().gameType === GameType.Singleplayer &&
       !game.config().isReplay() &&
       responseHasLinkedIdentity(lastUserMeResponse()?.response ?? false)
@@ -271,7 +301,7 @@ export class SettingsModal extends LitElement implements Controller {
 
   private renderModifiers() {
     const c = this.gameConfig;
-    if (c === null) return null;
+    if (c === null || this.game?.quickPlay) return null;
     const settings = notableLobbySettings(c, this.mapNationCount);
     const disabledUnits = disabledUnitsBox(c, "mx-3 mt-2");
     const hostCheats = hostCheatsBox(c, "mx-3 mt-2");
@@ -381,30 +411,7 @@ export class SettingsModal extends LitElement implements Controller {
               </div>
             </button>
 
-            ${this.renderModifiers()}
-
-            <div class="border-t border-slate-600 pt-3 mt-4">
-              <div
-                class="px-3 py-1 text-xs font-semibold text-slate-400 uppercase tracking-wider"
-              >
-                ${translateText("user_setting.development_only")}
-              </div>
-
-              <button
-                class="flex gap-3 items-center w-full text-left p-3 hover:bg-slate-700 rounded-sm text-white transition-colors"
-                @click="${this.onRenderDebugGuiButtonClick}"
-              >
-                <img src=${settingsIcon} alt="" width="20" height="20" />
-                <div class="flex-1">
-                  <div class="font-medium">
-                    ${translateText("user_setting.render_debug_gui")}
-                  </div>
-                  <div class="text-sm text-slate-400">
-                    ${translateText("user_setting.render_debug_gui_desc")}
-                  </div>
-                </div>
-              </button>
-            </div>
+            ${this.renderModifiers()} ${this.renderDeveloperTools()}
 
             <div class="border-t border-slate-600 pt-3 mt-4">
               <button

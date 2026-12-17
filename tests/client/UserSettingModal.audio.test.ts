@@ -47,8 +47,10 @@ function resetUserSettingsState() {
 
 async function mountAudioTab({
   inGame,
-}: { inGame?: boolean } = {}): Promise<TestModal> {
+  quickPlay = false,
+}: { inGame?: boolean; quickPlay?: boolean } = {}): Promise<TestModal> {
   const el = document.createElement("user-setting") as TestModal;
+  el.quickPlay = quickPlay;
   if (!inGame) el.setAttribute("inline", "");
   document.body.appendChild(el);
   el.open({ tab: "audio" });
@@ -135,6 +137,34 @@ describe("user-setting audio tab", () => {
         "audio-interface-slider",
       ],
     );
+  });
+
+  it("keeps active quick play channels without building and alert previews", async () => {
+    const controls = stubControls();
+    setAudioControls(controls);
+    const el = await mountAudioTab({ inGame: true, quickPlay: true });
+    expect([...el.querySelectorAll("setting-slider")].map((s) => s.id)).toEqual(
+      [
+        "audio-master-slider",
+        "audio-music-slider",
+        "audio-effects-slider",
+        "audio-interface-slider",
+      ],
+    );
+    expect(
+      el.querySelector("#audio-effects-slider")?.getAttribute("description"),
+    ).toBeNull();
+    expect(testButton(el, "effects")).toBeNull();
+    expect(testButton(el, "alerts")).toBeNull();
+    expect(el.querySelector("#audio-alerts-when-unfocused-toggle")).toBeNull();
+    expect(el.querySelector("#audio-reset")).toBeNull();
+    testButton(el, "interface")!.click();
+    expect(controls.calls).toEqual(["interface"]);
+    slide(el, "effects", 65);
+    toggle(el, "audio-mute-on-blur-toggle", true);
+    const settings = new UserSettings();
+    expect(settings.audioVolume("effects")).toBeCloseTo(0.65);
+    expect(settings.muteOnBlur()).toBe(true);
   });
 
   it("shows each stored value as a bare 0-100 number, with no percent sign", async () => {

@@ -63,6 +63,26 @@ beforeEach(() => {
   mapFiles.fail = false;
 });
 
+describe("WorkerClient.sendTurn", () => {
+  test.each([true, false])(
+    "only quick play sends a live focus value (quick=%s)",
+    (quick) => {
+      const client = new WorkerClient(start, undefined, undefined, quick);
+      const postMessage = vi.fn();
+      Object.assign(client, { isInitialized: true, worker: { postMessage } });
+      const turn = { turnNumber: 0, intents: [] };
+      client.sendTurn(turn, 0);
+      expect(postMessage).toHaveBeenCalledWith({
+        type: "turn",
+        turn,
+        ...(quick && { quickFocusStrength: 0 }),
+      });
+      client.sendTurn(turn);
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "turn", turn });
+    },
+  );
+});
+
 describe("WorkerClient.initialize", () => {
   test("hands the engine the map files, moved, in init", async () => {
     const client = new WorkerClient(start, undefined);

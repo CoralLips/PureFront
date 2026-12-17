@@ -465,7 +465,6 @@
     "traitor_neighbor_info": "Можеш да предаваш предатели без самия ти да ставаш такъв."
   },
   "cosmetics": {
-    "adfree": "без реклами за живот!",
     "artist_label": "Разработчик:",
     "color_label": "Цвят:",
     "common": "Обикновен",
@@ -655,13 +654,6 @@
     "unit_voluntarily_deleted": "Елементът бе изтрит доброволно",
     "wants_to_renew_alliance": "{name} иска да поднови съюза си с теб"
   },
-  "featured_stream": {
-    "expand": "Разшири",
-    "hide_today": "Скрий за днес",
-    "live": "НА ЖИВО",
-    "minimize": "Скрий",
-    "open_on_twitch": "Отвори {channel} в Twitch"
-  },
   "friends": {
     "accept": "Приеми",
     "add_friend": "Добави приятел",
@@ -750,8 +742,6 @@
     "water_nukes": "Водни бомби"
   },
   "game_starting_modal": {
-    "code_license": "Кодът е лицензиран съгласно AGPL-3.0 (без гаранция)",
-    "credits": "Заслуги",
     "title": "Играта се стартира..."
   },
   "game_timer": {
@@ -1115,7 +1105,6 @@
   "main": {
     "account": "Акаунт",
     "clans": "Кланове",
-    "copyright": "© OpenFront™ and Contributors",
     "create": "Създай частно лоби",
     "discord_avatar_alt": "Discord профилна снимка",
     "github": "GitHub",
@@ -1295,14 +1284,6 @@
     "unfavorite": "Премахни от любими"
   },
   "map_layers": {},
-  "marketing_consent": {
-    "body": "Новини и ъпдейти по имейл. Промени го по всяко време от акаунта си.",
-    "dismiss": "Отхвърли",
-    "error": "Грешка при запазването. Моля, опитай отново.",
-    "no": "Не, благодаря",
-    "title": "Искаш ли да си в крачка с OpenFront?",
-    "yes": "Да, моля"
-  },
   "matchmaking_modal": {
     "clan_verification_failed": "Членството в клана не можеше да бъде потвърдено. Моля, опитай нов мачмейкинг.",
     "connecting": "Свързване със сървъра за мачмейкинг...",
@@ -1590,12 +1571,6 @@
     "trusted_unlocked": "Само доверени акаунти. Твоят е доверен.",
     "waiting_for_players": "Изчакване на играчи"
   },
-  "purchase_nudge": {
-    "body": "Изглежда, че OpenFront ти харесва! Моля, помисли дали да не ни подкрепиш с покупка – всякаква покупка премахва рекламите на твоя акаунт завинаги.",
-    "close": "Затвори",
-    "title": "Харесва ли ти OpenFront?",
-    "visit_store": "Посети магазина"
-  },
   "radial_menu": {
     "delete_unit_description": "Кликни, за да изтриеш най-близкия елемент",
     "delete_unit_title": "Изтриване на елемент",
@@ -1663,12 +1638,6 @@
   "steam_user_header": {
     "avatar_alt": "Steam профилна снимка",
     "default_name": "Играч от Steam"
-  },
-  "steam_wishlist": {
-    "cta": "Добави към списъка си с желания",
-    "on_steam": "OpenFront в Steam",
-    "release": "Налична през третото тримесечие на 2026г.",
-    "title": "Добави OpenFront към списъка си с желания в Steam!"
   },
   "store": {
     "already_subscribed": "Вече си абониран.",
@@ -1758,12 +1727,6 @@
     "merch": "Мърч",
     "merch_blurb": "Поръчай морч на OpenFront с доставка до прага ти!",
     "merch_visit_store": "Посети магазина"
-  },
-  "streaming_now": {
-    "live_count": "{count} са на живо",
-    "title": "На живо сега",
-    "viewers": "{count} зрители",
-    "watch": "Гледай {name}"
   },
   "subscription_modal": {
     "browse": "Преглед на абонаментите",
@@ -2004,10 +1967,7 @@
   },
   "win_modal": {
     "died": "Ти умря",
-    "discord_description": "Свържи се с играчи, открий нови функции и спечели награди!",
     "exit": "Напускане на играта",
-    "join_discord": "Присъедини се към общността ни в Discord!",
-    "join_server": "Влез в сървъра",
     "keep": "Продължаване на играта",
     "match_cancelled": "Мачът е отменен — не всички играчи са се появили в играта",
     "nation_won": "Нацията {nation} спечели!",
@@ -2016,8 +1976,6 @@
     "other_won": "{player} спечели!",
     "requeue": "Играй отново",
     "spectate": "Наблюдаване",
-    "support_openfront": "Подкрепи OpenFront!",
-    "territory_pattern": "Купи териториален шаблон, за да се освободиш от рекламите!",
     "you_won": "Ти спечели!",
     "your_team": "Твоят отбор спечели!",
     "youtube_tutorial": "Нужда от помощ?"

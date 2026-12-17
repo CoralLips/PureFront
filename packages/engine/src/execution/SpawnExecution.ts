@@ -6,6 +6,7 @@ import {
   SpawnArea,
 } from "@openfront/engine-api/game/GameTypes";
 import { GameID } from "@openfront/engine-api/Schemas";
+import { euclDistFN } from "@openfront/engine-lib/game/GameMapImpl";
 import { PseudoRandom } from "@openfront/engine-lib/PseudoRandom";
 import { zNum, zRandom } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { simpleHash } from "@openfront/engine-lib/Util";
@@ -35,6 +36,7 @@ export class SpawnExecution implements Execution {
   private queuedDuringSpawnPhase = false;
   private static readonly MAX_SPAWN_TRIES = 1_000;
   private static readonly RELAX_MIN_DIST_AT = 750;
+  private static readonly QUICK_SPAWN_SIZE = 52;
 
   constructor(
     gameID: GameID,
@@ -137,7 +139,9 @@ export class SpawnExecution implements Execution {
 
   private getSpawn(center?: TileRef): Spawn | undefined {
     if (center !== undefined) {
-      const tiles = getSpawnTiles(this.mg, center, false);
+      const tiles = this.mg.config().quickPlay
+        ? this.quickSpawnTiles(center)
+        : getSpawnTiles(this.mg, center, false);
 
       if (!tiles.length) {
         return;
@@ -184,9 +188,10 @@ export class SpawnExecution implements Execution {
         }
       }
 
-      const tiles = getSpawnTiles(this.mg, center, true);
-      if (!tiles) {
-        // if some of the spawn tile is outside of the land, we want to find another spawn tile
+      const tiles = this.mg.config().quickPlay
+        ? this.quickSpawnTiles(center)
+        : getSpawnTiles(this.mg, center, true);
+      if (!tiles?.length) {
         continue;
       }
 
@@ -194,6 +199,26 @@ export class SpawnExecution implements Execution {
     }
 
     return;
+  }
+
+  private quickSpawnTiles(center: TileRef): TileRef[] {
+    const available = (t: TileRef) =>
+      this.mg.isLand(t) && !this.mg.isImpassable(t) && !this.mg.hasOwner(t);
+    // Keep the connected part of the usual radius-four, 52-tile footprint.
+    const inCircle = euclDistFN(center, 4, true);
+    const tiles = this.mg.bfs(
+      center,
+      (map, t) => inCircle(map, t) && available(t),
+    );
+
+    // Set iteration visits newly added neighbors in order, one layer at a time.
+    for (const tile of tiles) {
+      for (const neighbor of this.mg.neighbors(tile)) {
+        if (tiles.size === SpawnExecution.QUICK_SPAWN_SIZE) return [...tiles];
+        if (available(neighbor)) tiles.add(neighbor);
+      }
+    }
+    return [...tiles];
   }
 
   private randTile(area?: SpawnArea): TileRef {

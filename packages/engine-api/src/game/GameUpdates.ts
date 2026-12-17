@@ -28,6 +28,9 @@ export interface GameUpdateViewData {
    * state (`uint16`) stored in a `uint32` lane.
    */
   packedTileUpdates: Uint32Array;
+  /** Quick play only. Row-major local troop concentration. 0 = no tint,
+   * 128 = evenly held, 255 = massed. Omitted frames retain the last field. */
+  quickTroopDensity?: Uint8Array;
   /**
    * Optional packed motion plan records.
    *
@@ -115,6 +118,10 @@ export enum GameUpdateType {
   SpawnPhaseEnd,
   GamePaused,
   DonateEvent,
+  QuickEnclosure,
+  QuickOccupation,
+  QuickEnclosureShortfall,
+  QuickRally,
 }
 
 export type GameUpdate =
@@ -140,7 +147,44 @@ export type GameUpdate =
   | EmbargoUpdate
   | SpawnPhaseEndUpdate
   | GamePausedUpdate
-  | DonateEventUpdate;
+  | DonateEventUpdate
+  | QuickEnclosureUpdate
+  | QuickOccupationUpdate
+  | QuickEnclosureShortfallUpdate
+  | QuickRallyUpdate;
+
+/** Local garrison at the rally point, relative to an even deployment. */
+export interface QuickRallyUpdate {
+  type: GameUpdateType.QuickRally;
+  playerID: PlayerID;
+  densityRatio: number;
+  releasing: boolean;
+}
+
+/** The closing order could not pay for an entirely surrounded pocket. */
+export interface QuickEnclosureShortfallUpdate {
+  type: GameUpdateType.QuickEnclosureShortfall;
+  playerID: PlayerID;
+  tiles: number;
+  /** Both amounts are in engine troop units, as for QuickOccupation. */
+  missing: number;
+  cost: number;
+}
+
+/** Paid captures this tick, including pockets. Excludes drafts and refunds. */
+export interface QuickOccupationUpdate {
+  type: GameUpdateType.QuickOccupation;
+  playerID: PlayerID;
+  tiles: number;
+  spent: number;
+}
+
+export interface QuickEnclosureUpdate {
+  type: GameUpdateType.QuickEnclosure;
+  playerID: PlayerID;
+  /** Signed change from the pocket alone, excluding the attack that closed it. */
+  tiles: number;
+}
 
 export interface BonusEventUpdate {
   type: GameUpdateType.BonusEvent;

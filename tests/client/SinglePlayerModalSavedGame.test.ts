@@ -16,7 +16,6 @@ vi.mock("../../src/client/Cosmetics", () => ({
 vi.mock("../../src/client/CrazyGamesSDK", () => ({
   crazyGamesSDK: {
     isOnCrazyGames: vi.fn(() => false),
-    requestMidgameAd: vi.fn(async () => {}),
   },
 }));
 
@@ -116,6 +115,19 @@ describe("SinglePlayerModal saved games", () => {
     await modal.startSavedGame(SAVE_ID, false);
     expect(api.downloadSavedGame).toHaveBeenCalledWith(SAVE_ID, false);
     expect(events).toHaveLength(1);
+  });
+
+  it("keeps the stored terrain dimensions when resuming a compact save", async () => {
+    const { modal, events } = createModal();
+    const gameConfig = {
+      ...header().gameConfig,
+      gameMap: GameMapType.Asia,
+      gameMapSize: GameMapSize.Compact,
+    };
+    worker.readSnapshotHeader.mockResolvedValue(header({ gameConfig }));
+    await modal.startSavedGame(SAVE_ID, false);
+    expect(events[0].gameStartInfo.config).toEqual(gameConfig);
+    expect(events[0].snapshot).toBe(SNAPSHOT);
   });
 
   it("refuses a save that isn't a singleplayer game", async () => {

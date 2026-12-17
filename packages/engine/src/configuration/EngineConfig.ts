@@ -1,5 +1,7 @@
 import {
   Difficulty,
+  GameMode,
+  GameType,
   Gold,
   PlayerInfo,
   PlayerType,
@@ -22,6 +24,8 @@ import {
 import type { EngineUnitInfo, Game, Player, Unit } from "../game/Game";
 
 export interface AttackLogicInput {
+  /** Fraction of this paid order already stationed at this contact. */
+  preparedShare?: number;
   terrain: TerrainType;
   attackTroops: number;
   attacker: { type: PlayerType; numTiles: number };
@@ -30,6 +34,8 @@ export interface AttackLogicInput {
     type: PlayerType;
     numTiles: number;
     troops: number;
+    /** Actual home troops on this tile, only for a distributed quick-play army. */
+    garrison?: number;
     isTraitor: boolean;
     /** Defender is disconnected and on the attacker's team. */
     isDisconnectedTeammate: boolean;
@@ -53,6 +59,15 @@ export interface AttackLogicResult {
   tickFraction: number;
 }
 
+export const STARTING_MANPOWER = 25_000;
+
+// Compare actual reserves to an even deployment. Clamp by construction to
+// (-1, 1), ignoring floating-point dust after a redistribution.
+export function garrisonContrast(local: number, average: number) {
+  if (average <= 0 || Math.abs(local - average) < 1e-9) return 0;
+  return (local - average) / (local + average);
+}
+
 // attackLogic tunables
 const LARGE_TERRITORY_MIDPOINT = 300_000;
 const LARGE_TERRITORY_STEEPNESS = 2.5;
@@ -64,6 +79,7 @@ const BOT_DEFENDER_LOSS_MULT = 0.7;
 const TERRA_NULLIUS_COST_SCALE = 2000;
 const TERRA_NULLIUS_MIN_COST = 5;
 const TERRA_NULLIUS_MAX_COST = 100;
+export const MIN_WILDERNESS_STRIDE = 2 / TERRA_NULLIUS_MAX_COST;
 // Attacker loss = mag * clampedRatio * (BASE * largeAttackerBonus + DENSITY * troopsPerTile).
 // BASE is the old 0.48 ratio weight times the 0.965 large-defender sigmoid
 // tail that every defender used to get. DENSITY sets which stack size pays
@@ -117,12 +133,40 @@ function terrainAttackBase(terrain: TerrainType): {
   }
 }
 
+/** A sealed pocket is charged as unopposed terrain, per tile. */
+export function landOccupationCost(terrain: TerrainType): number {
+  return terrainAttackBase(terrain).mag / 5;
+}
+
 /**
  * The engine's rules: everything in Config plus the tunables only the
  * simulation reads (attack resolution, costs, warships, nukes, trade).
  */
 export class EngineConfig extends Config {
+  /** Local slider sampled at the turn boundary, never sent to other players. */
+  quickFocusStrength?: number;
+
   private engineUnitInfoCache = new Map<UnitType, EngineUnitInfo>();
+
+  // This preset is local-only. Matching settings in an ordinary lobby must
+  // never change troop resolution or allow rallies in network games.
+  usesTroopFlow(): boolean {
+    if (!this.quickPlay) return false;
+    const config = this.gameConfig();
+    return (
+      config.gameType === GameType.Singleplayer &&
+      config.gameMode === GameMode.FFA &&
+      config.bots === 0 &&
+      config.customAllianceDuration === 0 &&
+      Object.values(UnitType).every((unit) =>
+        config.disabledUnits?.includes(unit),
+      )
+    );
+  }
+
+  override disableAlliances(): boolean {
+    return this.quickPlay || super.disableAlliances();
+  }
 
   traitorSpeedDebuff(): number {
     return 0.8;
@@ -537,7 +581,8 @@ export class EngineConfig extends Config {
     if (defender === null) {
       const tickBudget = input.borderSize * 2;
       return {
-        attackerTroopLoss: mag / (attacker.type === PlayerType.Bot ? 10 : 5),
+        attackerTroopLoss:
+          mag / (!this.quickPlay && attacker.type === PlayerType.Bot ? 10 : 5),
         defenderTroopLoss: 0,
         tickFraction:
           within(
@@ -553,6 +598,7 @@ export class EngineConfig extends Config {
       mag = 0;
     }
     if (
+      !this.quickPlay &&
       (attacker.type === PlayerType.Human ||
         attacker.type === PlayerType.Nation) &&
       defender.type === PlayerType.Bot
@@ -574,20 +620,54 @@ export class EngineConfig extends Config {
     const traitorLossMod = defender.isTraitor ? this.traitorDefenseDebuff() : 1;
     const traitorCostMod = defender.isTraitor ? this.traitorSpeedDebuff() : 1;
 
-    // Defender loses its average troops-per-tile.
-    const defenderTroopLoss = defender.troops / defender.numTiles;
+    const average = defender.troops / defender.numTiles;
+    // A rally moves troops out of one part of the country into another.
+    // Compare the actual garrison to an even deployment. This bounded
+    // contrast prevents a small, dense point from becoming an infinite wall.
+    const local = this.quickPlay ? (defender.garrison ?? average) : average;
+    const contrast = garrisonContrast(local, average);
 
     // Two ratios drive the attacker's loss: how outnumbered the attack is
     // (defender army / attack stack, clamped: bigger pushes pay less per
     // tile) scales a cost made of a base plus the defender's troop density
     // (packed land is expensive, spread-thin land is cheap).
-    const troopRatio = defender.troops / attackTroops;
-    const attackerTroopLoss =
-      mag *
-      traitorLossMod *
-      within(troopRatio, CHEAPEST_TROOP_RATIO, 2) *
+    // At even deployment this is exactly the stock ratio. Thinning out
+    // one side reduces both combat cost and resistance there. Strong points
+    // use the bounded resistance below, rather than stacking a second buff.
+    const troopRatio =
+      (defender.troops / attackTroops) * (1 + Math.min(0, contrast));
+    const initiative = this.quickPlay ? 1 + (input.preparedShare ?? 0) : 1;
+    const lossScale =
+      mag * traitorLossMod * within(troopRatio, CHEAPEST_TROOP_RATIO, 2);
+    const densityLoss = ATTACKER_LOSS_PER_DENSITY * average;
+    const ordinaryLoss =
+      lossScale *
       (ATTACKER_LOSS_BASE * largeAttackerBonus * largeDefenderBonus +
-        ATTACKER_LOSS_PER_DENSITY * defenderTroopLoss);
+        densityLoss);
+
+    let attackerTroopLoss = ordinaryLoss;
+    if (this.quickPlay) {
+      // The original base already covers occupation in most battles. Only
+      // replace the missing portion when size discounts push it below land
+      // cost. Keep the density charge separate, and never charge it twice.
+      const land = landOccupationCost(input.terrain);
+      const guarded = Math.max(ordinaryLoss, land + lossScale * densityLoss);
+      const resistance =
+        guarded +
+        contrast * (contrast > 0 ? 1.4 * guarded : 0.5 * (guarded - land));
+      attackerTroopLoss =
+        local <= 0
+          ? land
+          : initiative === 1
+            ? resistance
+            : land + (resistance - land) / initiative;
+    }
+    // Only the garrison here can die. Surviving reserves fall back to adjacent
+    // friendly land. A single lost tile must not wipe out an entire rally.
+    const defenderTroopLoss =
+      contrast === 0
+        ? average
+        : Math.min(local, average * (1 + 0.3 * Math.max(0, contrast)));
 
     // Speed: a tile's cost in tick-fractions grows with how outnumbered the
     // attack is. Floored at 0.82 below parity (overwhelming stacks land ~18%
@@ -604,12 +684,13 @@ export class EngineConfig extends Config {
       attackerTroopLoss,
       defenderTroopLoss,
       tickFraction:
-        (speedCost *
+        ((1 + (contrast > 0 ? 2 : 0.45) * contrast) *
+          speedCost *
           tileCost *
           largeAttackerSpeedBonus *
           largeDefenderBonus *
           traitorCostMod) /
-        input.borderSize,
+        (input.borderSize * initiative),
     };
   }
 
@@ -637,7 +718,7 @@ export class EngineConfig extends Config {
   }
 
   attackAmount(attacker: PlayerLike, defender: PlayerLike | TerraNullius) {
-    if (attacker.type() === PlayerType.Bot) {
+    if (!this.quickPlay && attacker.type() === PlayerType.Bot) {
       return attacker.troops() / 20;
     } else {
       return attacker.troops() / 5;
@@ -645,6 +726,7 @@ export class EngineConfig extends Config {
   }
 
   startManpower(playerInfo: PlayerInfo): number {
+    if (this.quickPlay) return STARTING_MANPOWER;
     if (playerInfo.playerType === PlayerType.Bot) {
       return 10_000;
     }
@@ -655,14 +737,16 @@ export class EngineConfig extends Config {
         case Difficulty.Medium:
           return 18_750;
         case Difficulty.Hard:
-          return 25_000; // Like humans
+          return STARTING_MANPOWER;
         case Difficulty.Impossible:
           return 31_250;
         default:
           assertNever(this._gameConfig.difficulty);
       }
     }
-    return this.hasInfiniteTroopsForInfo(playerInfo) ? 1_000_000 : 25_000;
+    return this.hasInfiniteTroopsForInfo(playerInfo)
+      ? 1_000_000
+      : STARTING_MANPOWER;
   }
 
   goldAdditionRate(player: PlayerLike): Gold {

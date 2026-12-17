@@ -23,6 +23,8 @@ export interface FrameData {
   /** True during spawn phase (before gameplay begins). */
   readonly inSpawnPhase: boolean;
   readonly tileState: Uint16Array;
+  /** Latest quick-play snapshot, one byte per tile. New snapshots replace the array. */
+  readonly quickTroopDensity?: Uint8Array;
   readonly trailState: Uint16Array;
   readonly railroadState: Uint8Array;
   readonly units: ReadonlyMap<number, UnitState>;

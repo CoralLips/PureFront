@@ -21,3 +21,8 @@ export class SendToggleGameStartTimer implements GameEvent {
 export class SendSpectateEvent implements GameEvent {
   constructor(public readonly spectator: boolean) {}
 }
+
+// Local UI only. No wire intent or recorded pause turn is needed for results.
+export class QuickResultVisibilityEvent implements GameEvent {
+  constructor(public readonly visible: boolean) {}
+}

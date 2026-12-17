@@ -9,6 +9,7 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import {
   AllPlayersStats,
+  AttackIntent,
   ClientID,
   Intent,
   Winner,
@@ -104,6 +105,9 @@ export class SendAttackIntentEvent implements GameEvent {
   constructor(
     public readonly targetID: PlayerID | null,
     public readonly troops: number,
+    public readonly focusTile?: TileRef,
+    public readonly focusStrength?: number,
+    public readonly paint?: AttackIntent["paint"],
   ) {}
 }
 
@@ -805,10 +809,28 @@ export class Transport {
 
   private onSendAttackIntent(event: SendAttackIntentEvent) {
     if (!this.isSendableTroops("attack", event.troops)) return;
+    const focusTile =
+      this.isLocal && this.lobbyConfig.quickPlay ? event.focusTile : undefined;
+    // Never turn a brush sample into a normal attack on another transport.
+    if (
+      event.paint !== undefined &&
+      (focusTile === undefined ||
+        event.targetID === null ||
+        this.lobbyConfig.gameRecord !== undefined ||
+        this.lobbyConfig.spectator)
+    )
+      return;
     this.sendIntent({
       type: "attack",
       targetID: event.targetID,
       troops: event.troops,
+      ...(focusTile !== undefined && {
+        focusTile,
+        ...(event.focusStrength !== undefined && {
+          focusStrength: event.focusStrength,
+        }),
+        ...(event.paint !== undefined && { paint: event.paint }),
+      }),
     });
   }
 
