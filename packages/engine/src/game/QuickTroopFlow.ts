@@ -22,30 +22,14 @@ import type {
   SnapshotWriter,
 } from "../snapshot/SnapshotContext";
 import type { Attack, Game, Player } from "./Game";
-import { GuardField, guardState } from "./GuardField";
-import { QuickLandLinks, wildernessPath } from "./QuickLandLinks";
+import { guardState } from "./GuardField";
+import { QuickDefenseOrders } from "./QuickDefenseOrders";
+import { QuickDensityView } from "./QuickDensityView";
+import { wildernessPath } from "./QuickLandLinks";
+import { QuickLandTraversal } from "./QuickLandTraversal";
+import { QuickMassField } from "./QuickMassField";
+import { rallySchema } from "./QuickRallies";
 
-// Normal speed is ten ticks/second. Gathering starts immediately, the
-// initial concentration lasts a few seconds, then relaxes without input.
-const HOLD_TICKS = 40;
-const RELEASE_TICKS = 60;
-const FOCUS_RETURN_PER_TICK = 5;
-
-function remainingWave(ticks: number) {
-  const t = ticks / RELEASE_TICKS;
-  return t * t * (3 - 2 * t);
-}
-
-const rallySchema = z.object({
-  tile: zTile(),
-  strength: z.number(),
-  share: z.number(),
-  age: z.number(),
-  reach: z.number(),
-  gathered: z.boolean(),
-  radius: z.number(),
-  speed: z.number(),
-});
 const frontSchema = z.object({
   // Fraction of this order drawn from a prepared position, not extra troops.
   launch: z
@@ -70,8 +54,7 @@ export const QuickTroopFlowSchema = z.object({
 });
 
 type FlowState = z.infer<typeof QuickTroopFlowSchema>;
-type Rally = z.infer<typeof rallySchema>;
-type Front = z.infer<typeof frontSchema>;
+export type Front = z.infer<typeof frontSchema>;
 
 function copyFront(front: Front): Front {
   return front.openings
@@ -79,29 +62,12 @@ function copyFront(front: Front): Front {
     : { ...front };
 }
 
-// A field is only an allocation of the existing home army. Attacks have
-// already been paid for by Player.removeTroops and are kept separate.
 export class QuickTroopFlow {
   private readonly map: GameMap;
-  private readonly mass: Float64Array;
-  private readonly stationed = new Map<Player, number>();
-  // A wave can win hundreds of cells before a tick ends. Allocate their
-  // garrisons together, before anyone consults that army again.
-  private readonly newLand = new Map<Player, Set<TileRef>>();
-  private readonly rallies = new Map<Rally, Player>();
-  private readonly guards = new Map<Player, GuardField>();
-  // A rally already discovers its connected land on the first click. Keep
-  // that traversal while the owner's land is unchanged. Never serialize it.
-  private readonly routes = new WeakMap<
-    Rally,
-    {
-      version: number;
-      origin: TileRef;
-      tiles: Uint32Array;
-      distance: Float32Array;
-      reached: number;
-    }
-  >();
+  private readonly land: QuickLandTraversal;
+  private readonly field: QuickMassField;
+  private readonly defense: QuickDefenseOrders;
+  private readonly densityView = new QuickDensityView();
   private readonly fronts = new Map<Attack, Front>();
   private readonly paces = new Map<number, QuickAttackPace[]>();
   // Cleared at the tick boundary. Overlapping orders cannot use a tile
@@ -111,85 +77,21 @@ export class QuickTroopFlow {
   private readonly advances = new Map<TileRef, Attack>();
   private readonly gaps = new Map<TileRef, QuickEnclosureShortfallUpdate>();
   private occupation?: QuickOccupationUpdate;
-  readonly #links: QuickLandLinks;
-  readonly #sides = [0, 0, 0, 0];
-  readonly #order: Uint32Array;
-  readonly #distance: Float32Array;
-  readonly #marks: Uint32Array;
-  #stamp = 0;
-  #dirty = false;
 
   constructor(private readonly game: Game) {
     this.map = game.map();
-    const size = this.map.width() * this.map.height();
-    this.mass = new Float64Array(size);
-    this.#order = new Uint32Array(size);
-    this.#links = new QuickLandLinks(this.map, this.#order);
-    this.#distance = new Float32Array(size);
-    this.#marks = new Uint32Array(size);
-  }
-
-  // Use cardinal land paths, not straight-line circles. A one-cell bridge
-  // taken between ticks stops a march on that very tick.
-  private flood(id: number, from: TileRef, limit = Infinity) {
-    const { map } = this;
-    const marks = this.#marks,
-      order = this.#order,
-      distance = this.#distance,
-      sides = this.#sides;
-    if (++this.#stamp === 0xffffffff) {
-      marks.fill(0);
-      this.#stamp = 1;
-    }
-    if (map.ownerID(from) !== id || !map.isLand(from)) return 0;
-    const stamp = this.#stamp;
-    let tail = 1;
-    order[0] = from;
-    marks[from] = stamp;
-    distance[from] = 0;
-    for (let head = 0; head < tail; head++) {
-      const tile = order[head];
-      const d = distance[tile] + 1;
-      if (d > limit) break;
-      const n = map.neighbors4(tile, sides);
-      for (let j = 0; j < n; j++) {
-        const next = sides[j];
-        if (
-          marks[next] === stamp ||
-          map.ownerID(next) !== id ||
-          !map.isLand(next)
-        )
-          continue;
-        marks[next] = stamp;
-        distance[next] = d;
-        order[tail++] = next;
-      }
-    }
-    return tail;
-  }
-
-  // Before any manoeuvre the implicit uniform garrison is exactly the stock
-  // model. Materialize it only when a force is split or moved. Newly recruited
-  // troops are raised locally, apportioned by land, including isolated land.
-  private sync(player: Player) {
-    this.settleNewLand(player);
-    const total = player.troops();
-    const previous = this.stationed.get(player) ?? 0;
-    const count = player.numTilesOwned();
-    if (!count || (total === previous && this.stationed.has(player))) return;
-    const { mass } = this;
-    if (previous > total) {
-      const factor = total / previous;
-      player.tiles().forEach((t) => {
-        mass[t] *= factor;
-      });
-    } else {
-      const recruitment = (total - previous) / count;
-      player.tiles().forEach((t) => {
-        mass[t] += recruitment;
-      });
-    }
-    this.stationed.set(player, total);
+    this.land = new QuickLandTraversal(this.map);
+    this.field = new QuickMassField(
+      game,
+      this.land,
+      this.densityView.invalidate,
+    );
+    this.defense = new QuickDefenseOrders(
+      game,
+      this.land,
+      this.field,
+      this.densityView.invalidate,
+    );
   }
 
   paint(
@@ -199,167 +101,20 @@ export class QuickTroopFlow {
     strength: number,
     phase: GuardPaint | "pulse",
   ) {
-    if (
-      !player.isAlive() ||
-      !(player.troops() > 0) ||
-      !(troops > 0) ||
-      this.map.ownerID(tile) !== player.smallID()
-    )
-      return;
-    this.sync(player);
-    let field = this.guards.get(player);
-    if (!field) {
-      this.guards.set(player, (field = new GuardField(this.map)));
-      for (const [rally, owner] of this.rallies)
-        if (owner === player) this.rallies.delete(rally);
-    }
-    field.paint(
-      player,
-      tile,
-      Math.min(1, troops / player.troops()),
-      strength / 100,
-      phase,
-      (id, center, radius, visit) => {
-        const count = this.flood(id, center, Math.ceil(radius * Math.SQRT2));
-        for (let i = 0; i < count; i++) visit(this.#order[i]);
-      },
-    );
-    field.distribute(player, this.mass, this.#links);
-    this.#dirty = true;
+    this.defense.paint(player, tile, troops, strength, phase);
   }
 
   rally(player: Player, tile: TileRef, troops: number, strength: number) {
-    if (this.guards.has(player)) {
-      this.paint(player, tile, troops, strength, "pulse");
-      return;
-    }
-    if (
-      this.map.ownerID(tile) !== player.smallID() ||
-      !player.troops() ||
-      !(troops > 0)
-    )
-      return;
-    const share = Math.min(1, troops / player.troops());
-    for (const [old, owner] of this.rallies) {
-      // Holding the same point extends the order, never its travel allowance.
-      if (
-        owner === player &&
-        old.tile === tile &&
-        old.share === share &&
-        old.strength === strength &&
-        old.age <= HOLD_TICKS
-      ) {
-        old.age = 1;
-        return;
-      }
-    }
-    this.settleNewLand(player);
-    const count = this.flood(player.smallID(), tile);
-    if (!count) return;
-    const scale = Math.sqrt(count);
-    const rally: Rally = {
-      tile,
-      strength,
-      share,
-      age: 0,
-      reach: 0,
-      gathered: false,
-      radius: scale,
-      speed: Math.max(3, Math.ceil(scale / 10)),
-    };
-    for (const [old, owner] of this.rallies) {
-      if (owner === player && this.#marks[old.tile] === this.#stamp) {
-        // A move within one tick's march redirects the existing wave.
-        // Repeated clicks must not stack small peaks inside a mature rally.
-        const step = this.#distance[old.tile];
-        if (step <= rally.speed) {
-          // The previous wave already moved this tick. Refresh the order,
-          // not its travel allowance, even when several inputs arrive together.
-          rally.reach = Math.max(0, old.reach - step - rally.speed);
-        }
-        this.rallies.delete(old);
-      }
-    }
-    const tiles = this.#order.slice(0, count);
-    const distance = new Float32Array(count);
-    for (let i = 0; i < count; i++) distance[i] = this.#distance[tiles[i]];
-    this.routes.set(rally, {
-      version: player.tileChangeVersion(),
-      origin: tile,
-      tiles,
-      distance,
-      reached: 0,
-    });
-    this.rallies.set(rally, player);
-    this.advance(player, rally);
+    this.defense.rally(player, tile, troops, strength);
   }
 
   tick() {
-    for (const player of this.newLand.keys()) this.settleNewLand(player);
-    for (const [p] of this.stationed) {
-      if (!p.isAlive()) {
-        this.stationed.delete(p);
-        this.guards.delete(p);
-        this.#dirty = true;
-        continue;
-      }
-      const field = this.guards.get(p);
-      if (field) {
-        if (field.tick() || p.troops() !== this.stationed.get(p)) {
-          this.sync(p);
-          field.distribute(p, this.mass, this.#links);
-          this.#dirty = true;
-        }
-        if (!field.empty) continue;
-        this.guards.delete(p);
-        if (!this.#links.hasIslands(p)) {
-          p.tiles().forEach((t) => {
-            this.mass[t] = 0;
-          });
-          this.stationed.delete(p);
-          continue;
-        }
-      }
-      // When two isolated armies meet, only the last order on this land
-      // is active. An idle reunited army also takes time to spread out.
-      let latest: Rally | undefined;
-      let separated: Map<number, Rally> | undefined;
-      for (const [rally, owner] of this.rallies) {
-        if (owner !== p) continue;
-        if (latest) {
-          const labels = this.#links.islandLabels(p);
-          if (!labels) this.rallies.delete(latest);
-          else {
-            separated ??= new Map([[labels[latest.tile], latest]]);
-            const prior = separated.get(labels[rally.tile]);
-            if (prior) this.rallies.delete(prior);
-            separated.set(labels[rally.tile], rally);
-          }
-        }
-        latest = rally;
-      }
-      if (!latest && !this.#links.hasIslands(p)) {
-        const tile = p.tiles().values().next().value;
-        if (tile !== undefined)
-          this.rallies.set(
-            {
-              tile,
-              strength: 0,
-              share: 0,
-              age: HOLD_TICKS,
-              reach: 0,
-              gathered: true,
-              radius: 0,
-              speed: 0,
-            },
-            p,
-          );
-      }
-    }
+    this.field.settleAll();
+    this.defense.prepare();
     for (const [attack, front] of this.fronts) {
       if (!attack.isActive()) {
         this.fronts.delete(attack);
-        if (attack.target().isPlayer()) this.#dirty = true;
+        if (attack.target().isPlayer()) this.densityView.invalidate();
       } else {
         front.age++;
         if (attack.attacker().type() === PlayerType.Human)
@@ -367,263 +122,27 @@ export class QuickTroopFlow {
             this.game.config().quickFocusStrength ?? front.strength;
       }
     }
-    for (const [rally, player] of this.rallies) this.advance(player, rally);
+    this.defense.advance();
   }
 
-  private advance(player: Player, rally: Rally) {
-    if (!player.isAlive()) {
-      this.rallies.delete(rally);
-      this.stationed.delete(player);
-      this.#dirty = true;
-      return;
-    }
-    const id = player.smallID();
-    if (this.map.ownerID(rally.tile) !== id || !this.map.isLand(rally.tile)) {
-      // Fall back to the nearest surviving adjacent line, never a distant
-      // pocket. If overrun, let the remaining garrison disperse in place.
-      const n = this.map.neighbors4(rally.tile, this.#sides);
-      let adjacent = -1;
-      for (let j = 0; j < n; j++)
-        if (
-          this.map.ownerID(this.#sides[j]) === id &&
-          this.map.isLand(this.#sides[j])
-        ) {
-          adjacent = this.#sides[j];
-          break;
-        }
-      if (adjacent < 0) {
-        this.rallies.delete(rally);
-        return;
-      }
-      rally.tile = adjacent;
-    }
-    const { map, mass } = this;
-    const target =
-      player.type() === PlayerType.Human
-        ? (this.game.config().quickFocusStrength ?? rally.strength)
-        : rally.strength;
-    rally.age++;
-    if (rally.age > HOLD_TICKS) {
-      this.relax(player, rally);
-      return;
-    }
-    const strength = Math.max(target, rally.strength - FOCUS_RETURN_PER_TICK);
-    if (strength === rally.strength && rally.gathered) return;
-    rally.strength = strength;
-    this.sync(player);
-    rally.reach += rally.speed;
-    const reach = rally.reach;
-    // Visit the full circle, including its diagonals. Only cardinal paths
-    // through friendly land are eligible, even at the edge of the wave.
-    const limit = Math.ceil(reach * Math.SQRT2);
-    let route = this.routes.get(rally);
-    if (
-      route &&
-      (route.version !== player.tileChangeVersion() ||
-        route.origin !== rally.tile)
-    ) {
-      this.routes.delete(rally);
-      route = undefined;
-    }
-    const order = route?.tiles ?? this.#order;
-    const distance = route?.distance ?? this.#distance;
-    // The breadth-first order is sorted by land distance. As reach grows,
-    // convert only the newly reached suffix to smooth radial distances.
-    const previous = route?.reached ?? 0;
-    let count = previous;
-    if (route) {
-      while (count < order.length && distance[count] <= limit) count++;
-      route.reached = count;
-    } else {
-      count = this.flood(id, rally.tile, limit);
-    }
-    if (!count) return;
-    rally.gathered = route
-      ? count === order.length
-      : distance[order[count - 1]] < limit;
-    // The width should grow with the land actually reached. Otherwise a
-    // small start followed by rapid expansion piles a country into a pixel.
-    rally.radius = Math.max(rally.radius, Math.sqrt(count));
-    const focus = strength / 100;
-    const concentrated = rally.share * focus * (2 - focus);
-    const radius = Math.max(
-      1.5,
-      (0.34 - 0.15 * focus) * Math.min(rally.radius, 1.5 * reach),
-    );
-    const feather = Math.min(reach, Math.max(3 * rally.speed, 0.3 * reach));
-    const participation = (d: number) => {
-      const x = Math.min(1, Math.max(0, (reach - d) / feather));
-      return x * x * (3 - 2 * x);
-    };
-    const weight = (d: number) => 1 / (1 + (d / radius) ** 2) ** 2;
-    // Compute both the available troops and their destination using the
-    // same feather. The advancing edge draws a fraction over several ticks.
-    let available = 0,
-      area = 0,
-      weightedArea = 0;
-    for (let i = 0; i < count; i++) {
-      const t = order[i];
-      const index = route ? i : t;
-      // Remove only the diagonal grid penalty, retaining every detour.
-      if (i >= previous) {
-        distance[index] =
-          Math.sqrt(map.euclideanDistSquared(rally.tile, t)) +
-          (distance[index] - map.manhattanDist(rally.tile, t));
-      }
-      const part = participation(distance[index]);
-      if (part < 1) rally.gathered = false;
-      available += part * mass[t];
-      area += part;
-      weightedArea += part * weight(distance[index]);
-    }
-    // Normalize the target so slider changes never compound a levy.
-    // Zero focus gives an exactly uniform garrison.
-    if (available > 0) {
-      const base = (available * (1 - concentrated)) / area;
-      const peak = (available * concentrated) / weightedArea;
-      for (let i = 0; i < count; i++) {
-        const t = order[i],
-          d = distance[route ? i : t];
-        const target = base + peak * weight(d);
-        mass[t] += participation(d) * (target - mass[t]);
-      }
-      this.#dirty = true;
-    }
-  }
-
-  // Fade deviations from the mean without moving any troops across a cut.
-  // New recruits are already uniform and need not be materialized again.
-  private relax(player: Player, rally: Rally) {
-    const remaining = HOLD_TICKS + RELEASE_TICKS - rally.age;
-    const blend = 1 - remainingWave(remaining) / remainingWave(remaining + 1);
-    const { mass } = this;
-    const tiles = player.tiles();
-    const labels = this.#links.islandLabels(player);
-    this.#dirty = true;
-    if (!labels) {
-      if (!remaining) {
-        tiles.forEach((t) => {
-          mass[t] = 0;
-        });
-        this.stationed.delete(player);
-      } else {
-        const mean = this.stationed.get(player)! / tiles.size;
-        tiles.forEach((t) => {
-          mass[t] += blend * (mean - mass[t]);
-        });
-      }
-    } else {
-      // A cut can leave part of a wave without a rally centre. Relax that
-      // part too, once, while allowing independent orders on other shores.
-      const other = new Set<number>();
-      let first: Rally | undefined;
-      for (const [r, owner] of this.rallies) {
-        if (owner !== player) continue;
-        first ??= r;
-        if (r !== rally) other.add(labels[r.tile]);
-      }
-      const regions = new Map<number, { total: number; count: number }>();
-      tiles.forEach((t) => {
-        const label = labels[t];
-        if (first === rally ? other.has(label) : label !== labels[rally.tile])
-          return;
-        let region = regions.get(label);
-        if (!region) {
-          region = { total: 0, count: 0 };
-          regions.set(label, region);
-        }
-        region.total += mass[t];
-        region.count++;
-      });
-      tiles.forEach((t) => {
-        const region = regions.get(labels[t]);
-        if (region) mass[t] += blend * (region.total / region.count - mass[t]);
-      });
-    }
-    if (!remaining) this.rallies.delete(rally);
-  }
-
-  // What is actually stationed here, in the same units as Player.troops().
-  // Omit the unchanged army on the hot path. An attacker's own focus never
-  // enters the defender's calculation.
   defenseAt(player: Player, tile: TileRef): number | undefined {
-    return this.stationed.has(player) ? this.density(player, tile) : undefined;
+    return this.field.defenseAt(player, tile);
   }
 
-  // Sample isolated armies at the start of this order's tick. Never flood
-  // the country for every captured cell. A connected front takes the normal
-  // fast path, using live totals and the actual density of each contact.
   detachedDefense(player: Player) {
-    this.settleNewLand(player);
-    const labels = this.#links.islandLabels(player);
-    if (!labels) return;
-    const regions = new Map<number, { troops: number; numTiles: number }>();
-    player.tiles().forEach((t) => {
-      const id = labels[t];
-      let region = regions.get(id);
-      if (!region) regions.set(id, (region = { troops: 0, numTiles: 0 }));
-      region.troops += this.density(player, t);
-      region.numTiles++;
-    });
-    return (tile: TileRef) => regions.get(labels[tile]);
+    return this.field.detachedDefense(player);
   }
 
-  // Uncommitted recruits are distributed uniformly until the next order.
   density(player: Player, tile: TileRef): number {
-    this.settleNewLand(player);
-    const count = player.numTilesOwned();
-    if (!count || this.map.ownerID(tile) !== player.smallID()) return 0;
-    const recorded = this.stationed.get(player);
-    if (recorded === undefined) return player.troops() / count;
-    if (player.troops() < recorded)
-      return (this.mass[tile] * player.troops()) / recorded;
-    return Math.max(0, this.mass[tile] + (player.troops() - recorded) / count);
+    return this.field.density(player, tile);
   }
 
-  // Settle an enclosed pocket as one loss. Rounding per tile would leak
-  // the remainders across the ring when the last square changes hands.
   encircle(player: Player, tiles: Uint32Array, count: number) {
-    this.sync(player);
-    let trapped = 0;
-    for (let i = 0; i < count; i++) {
-      const t = tiles[i];
-      if (this.map.ownerID(t) !== player.smallID()) continue;
-      trapped += this.mass[t];
-      this.mass[t] = 0;
-    }
-    player.removeTroops(Math.round(trapped));
-    this.stationed.set(
-      player,
-      Math.max(0, this.stationed.get(player)! - trapped),
-    );
-    this.#dirty = true;
+    this.field.encircle(player, tiles, count);
   }
 
-  // A captured tile must not leave its garrison on the map for a second attack.
   lost(player: Player, tile: TileRef, deaths: number, garrison?: number) {
-    if (!this.stationed.has(player)) return;
-    const total = this.stationed.get(player)!;
-    const remaining = Math.max(0, this.mass[tile] - deaths);
-    this.stationed.set(player, Math.max(0, total - this.mass[tile]));
-    this.mass[tile] = 0;
-    if (remaining <= 0 && (garrison ?? 0) <= deaths) return;
-    const id = player.smallID();
-    const n = this.map.neighbors4(tile, this.#sides);
-    let count = 0;
-    for (let i = 0; i < n; i++)
-      if (this.map.ownerID(this.#sides[i]) === id) count++;
-    if (!count) {
-      // No land retreat from the last cell of a severed army. Charge only
-      // the survivors of combat, never a second loss on an ownership edit.
-      if (garrison !== undefined && garrison > deaths)
-        player.removeTroops(Math.round(garrison) - deaths);
-      return;
-    }
-    for (let i = 0; i < n; i++) {
-      const t = this.#sides[i];
-      if (this.map.ownerID(t) === id) this.mass[t] += remaining / count;
-    }
-    this.stationed.set(player, (this.stationed.get(player) ?? 0) + remaining);
+    this.field.lost(player, tile, deaths, garrison);
   }
 
   // Before changing the connectivity index we can still distinguish our
@@ -637,14 +156,14 @@ export class QuickTroopFlow {
       if (order.target().isPlayer()) continue;
       const front = this.fronts.get(order);
       if (!front) continue;
-      const labels = this.#links.islandLabels(owner);
+      const labels = this.land.links.islandLabels(owner);
       if (!fromEnemy && !labels) return;
-      const n = this.map.neighbors4(tile, this.#sides);
+      const n = this.map.neighbors4(tile, this.land.sides);
       let touchesHome = false;
       let shores: Set<number> | undefined;
       let opens = false;
       for (let i = 0; i < n; i++) {
-        const t = this.#sides[i];
+        const t = this.land.sides[i];
         const id = this.map.ownerID(t);
         if (fromEnemy && !id && this.map.isLand(t) && !this.map.isImpassable(t))
           opens = true;
@@ -666,98 +185,26 @@ export class QuickTroopFlow {
     const owner = newID ? this.game.playerBySmallID(newID) : null;
     if (owner?.isPlayer() && this.fronts.size)
       this.noteWildernessContacts(owner, tile, oldID !== 0);
-    this.#links.change(tile, oldID, newID);
+    this.land.links.change(tile, oldID, newID);
     if (oldID) {
-      if (this.guards.size) {
-        const previous = this.game.playerBySmallID(oldID);
-        if (previous.isPlayer()) this.guards.get(previous)?.lose(tile);
-      }
+      this.defense.loseGuard(tile, oldID);
       const group = this.paces.get(oldID);
       if (group) for (const pace of group) pace.lose(tile);
-      for (const [rally, owner] of this.rallies) {
-        if (rally.tile !== tile || owner.smallID() !== oldID) continue;
-        const n = this.map.neighbors4(tile, this.#sides);
-        for (let j = 0; j < n; j++) {
-          if (this.map.ownerID(this.#sides[j]) === oldID) {
-            rally.tile = this.#sides[j];
-            break;
-          }
-        }
-      }
+      this.defense.loseRally(tile, oldID);
       for (const [a, front] of this.fronts) {
         if (front.origin !== tile || a.attacker().smallID() !== oldID) continue;
-        const n = this.map.neighbors4(tile, this.#sides);
+        const n = this.map.neighbors4(tile, this.land.sides);
         for (let i = 0; i < n; i++) {
-          if (this.map.ownerID(this.#sides[i]) === oldID) {
-            front.origin = this.#sides[i];
+          if (this.map.ownerID(this.land.sides[i]) === oldID) {
+            front.origin = this.land.sides[i];
             break;
           }
         }
       }
     }
-    if (oldID && (this.mass[tile] > 0 || this.newLand.size)) {
-      const prev = this.game.playerBySmallID(oldID);
-      if (prev.isPlayer()) {
-        this.newLand.get(prev)?.delete(tile);
-        if (this.mass[tile] > 0) this.lost(prev, tile, 0);
-      }
-    }
-    this.mass[tile] = 0;
-    if (!owner?.isPlayer() || !this.stationed.has(owner)) return;
-    let gained = this.newLand.get(owner);
-    if (!gained) this.newLand.set(owner, (gained = new Set()));
-    gained.add(tile);
+    this.field.changeOwner(tile, oldID, owner);
   }
 
-  // Nearby tiles must not repeatedly halve one another down to zero.
-  // Each new tile takes one share of its connected army. Existing relative
-  // densities are preserved, including the exposed flank behind a rally.
-  private settleNewLand(player: Player) {
-    const gained = this.newLand.get(player);
-    if (!gained) return;
-    this.newLand.delete(player);
-    const tiles = player.tiles();
-    if (!gained.size || !tiles.size) return;
-    const { mass } = this;
-    const labels = this.#links.islandLabels(player);
-    if (!labels) {
-      const keep = 1 - gained.size / tiles.size;
-      const share = this.stationed.get(player)! / tiles.size;
-      tiles.forEach((t) => {
-        mass[t] *= keep;
-      });
-      for (const t of gained) mass[t] = share;
-    } else {
-      const groups = new Map<
-        number,
-        { total: number; count: number; added: number }
-      >();
-      for (const t of gained) {
-        let group = groups.get(labels[t]);
-        if (!group)
-          groups.set(labels[t], (group = { total: 0, count: 0, added: 0 }));
-        group.added++;
-      }
-      tiles.forEach((t) => {
-        const group = groups.get(labels[t]);
-        if (!group) return;
-        group.total += mass[t];
-        group.count++;
-      });
-      tiles.forEach((t) => {
-        const group = groups.get(labels[t]);
-        if (group) mass[t] *= 1 - group.added / group.count;
-      });
-      for (const t of gained) {
-        const group = groups.get(labels[t])!;
-        mass[t] = group.total / group.count;
-      }
-    }
-    this.#dirty = true;
-  }
-
-  // Every order draws from the whole connected reserve in proportion.
-  // A painted position contributes only the share actually ready here.
   dispatch(
     player: Player,
     requested: number,
@@ -766,48 +213,20 @@ export class QuickTroopFlow {
     width: number,
     aim?: TileRef,
   ) {
-    let troops = Math.min(player.troops(), Math.floor(requested));
-    if (!(troops > 0)) return { troops: 0 };
-    const total = player.troops();
-    this.settleNewLand(player);
-    const count = this.flood(player.smallID(), origin);
-    if (!count) return { troops: 0 };
-    let launch: Front["launch"];
-    if (count !== player.numTilesOwned() || this.stationed.has(player)) {
-      this.sync(player);
-      const { mass } = this;
-      const order = this.#order;
-      let available = 0;
-      for (let i = 0; i < count; i++) available += mass[order[i]];
-      troops = Math.min(troops, Math.floor(available + 1e-6));
-      if (troops <= 0) return { troops: 0 };
-      if (this.guards.has(player) && mass[origin] > available / count) {
-        launch = this.guards.get(player)?.prepared(origin);
-        if (launch) launch.share *= 1 - available / (count * mass[origin]);
-      }
-      const retained = Math.max(0, 1 - troops / available);
-      for (let i = 0; i < count; i++) mass[order[i]] *= retained;
-      this.stationed.set(player, total - troops);
-      this.#dirty = true;
-    }
-    troops = player.removeTroops(troops);
-    const front: Front = {
-      ...(launch && { launch }),
-      ...(aim !== undefined && { aim }),
+    return this.field.dispatch(
+      player,
+      requested,
       origin,
       strength,
-      width: Math.max(
-        5,
-        Math.min(width, Math.sqrt(player.numTilesOwned()) * 0.4),
-      ),
-      age: 0,
-    };
-    return { troops, front };
+      width,
+      aim,
+      this.defense.preparedFor(player),
+    );
   }
 
   register(attack: Attack, front: Front) {
     this.fronts.set(attack, front);
-    if (attack.target().isPlayer()) this.#dirty = true;
+    if (attack.target().isPlayer()) this.densityView.invalidate();
   }
 
   // A counterpush is easier only while breaking out of the prepared line.
@@ -849,7 +268,7 @@ export class QuickTroopFlow {
     const reach = Math.max(4, front.width * (1.5 - focus));
     if (focus > 0) {
       // The last paid cell may be on either shoulder of the same wave.
-      this.flood(owner.smallID(), front.origin, 2 * front.width);
+      this.land.flood(owner.smallID(), front.origin, 2 * front.width);
     }
     let redirectable = attack.troops();
     let separate = 0;
@@ -863,7 +282,7 @@ export class QuickTroopFlow {
       )
         continue;
       const old = this.fronts.get(other);
-      if (!old || !this.#links.connected(owner, old.origin, front.origin))
+      if (!old || !this.land.links.connected(owner, old.origin, front.origin))
         continue;
       const carry = other.troops();
       const sameAim = front.aim !== undefined && front.aim === old.aim;
@@ -872,11 +291,11 @@ export class QuickTroopFlow {
       const sameLine =
         !focus ||
         sameAim ||
-        (this.#marks[old.origin] === this.#stamp &&
+        (this.land.marks[old.origin] === this.land.stamp &&
           (front.aim === undefined ||
             old.aim === undefined ||
             !target.isPlayer() ||
-            this.#links.connected(target, old.aim, front.aim)));
+            this.land.links.connected(target, old.aim, front.aim)));
       // Keep the wave already in motion. Reseeding at its tip on every
       // click turns even one extra soldier into a fresh, narrow spearhead.
       let reinforce = !focus && carry > redirectable;
@@ -930,7 +349,8 @@ export class QuickTroopFlow {
         return other;
       }
       const nearby =
-        sameLine && (!focus || sameAim || this.#distance[old.origin] <= reach);
+        sameLine &&
+        (!focus || sameAim || this.land.distance[old.origin] <= reach);
       if (!nearby && carry > redirectable) {
         separate++;
         continue;
@@ -971,7 +391,7 @@ export class QuickTroopFlow {
     let pace = group.find(
       (p) =>
         p.target === target &&
-        this.#links.connected(owner, front.origin, p.origin),
+        this.land.links.connected(owner, front.origin, p.origin),
     );
     if (!pace) {
       pace = new QuickAttackPace(this.map, id, target, front.origin);
@@ -980,7 +400,7 @@ export class QuickTroopFlow {
       this.paces.set(id, group);
     } else {
       if (pace.lostLand) {
-        if (this.#links.hasIslands(owner))
+        if (this.land.links.hasIslands(owner))
           pace.restrict((tile) => this.supplies(attack, tile));
         pace.lostLand = false;
       }
@@ -1021,7 +441,7 @@ export class QuickTroopFlow {
   supplies(attack: Attack, tile: TileRef) {
     const front = this.fronts.get(attack);
     return (
-      !front || this.#links.connected(attack.attacker(), front.origin, tile)
+      !front || this.land.links.connected(attack.attacker(), front.origin, tile)
     );
   }
 
@@ -1097,9 +517,9 @@ export class QuickTroopFlow {
       if (!border.has(t) || this.map.ownerID(t) !== target) {
         eligible = true;
       } else if (!supplied) {
-        const n = this.map.neighbors4(t, this.#sides);
+        const n = this.map.neighbors4(t, this.land.sides);
         for (let j = 0; j < n; j++) {
-          const land = this.#sides[j];
+          const land = this.land.sides[j];
           if (origin !== undefined && land !== origin) continue;
           if (this.supplies(order, land)) {
             supplied = true;
@@ -1141,21 +561,21 @@ export class QuickTroopFlow {
     const owner = attack.attacker(),
       target = attack.target().smallID();
     const { map } = this;
-    const n = map.neighbors4(front.origin, this.#sides);
+    const n = map.neighbors4(front.origin, this.land.sides);
     if (map.ownerID(front.origin) !== owner.smallID()) return;
     for (let i = 0; i < n; i++)
-      if (map.ownerID(this.#sides[i]) === target) return;
+      if (map.ownerID(this.land.sides[i]) === target) return;
     let best = Infinity,
       head = front.origin;
     for (const tile of attack.borderTiles()) {
       if (map.ownerID(tile) !== target) continue;
-      const m = map.neighbors4(tile, this.#sides);
+      const m = map.neighbors4(tile, this.land.sides);
       for (let j = 0; j < m; j++) {
-        const land = this.#sides[j];
+        const land = this.land.sides[j];
         const distance = map.euclideanDistSquared(land, front.origin);
         if (
           distance >= best ||
-          !this.#links.connected(owner, front.origin, land)
+          !this.land.links.connected(owner, front.origin, land)
         )
           continue;
         head = land;
@@ -1166,7 +586,7 @@ export class QuickTroopFlow {
   }
 
   finishTick() {
-    for (const player of this.newLand.keys()) this.settleNewLand(player);
+    this.field.settleAll();
     for (const [tile, gap] of this.gaps) {
       if (this.game.owner(tile).id() !== gap.playerID) this.game.addUpdate(gap);
     }
@@ -1174,31 +594,7 @@ export class QuickTroopFlow {
     this.advances.clear();
     this.wildernessDepth.clear();
     this.occupation = undefined;
-    // Show the player's latest rally, sampled after this tick's combat.
-    // Visual attack pressure is not part of the actual defending garrison.
-    let age = Infinity;
-    let reading;
-    for (const [rally, player] of this.rallies) {
-      if (
-        player.type() !== PlayerType.Human ||
-        !player.isAlive() ||
-        !player.troops() ||
-        rally.age > age ||
-        !rally.strength ||
-        this.map.ownerID(rally.tile) !== player.smallID()
-      )
-        continue;
-      age = rally.age;
-      reading = {
-        type: GameUpdateType.QuickRally as const,
-        playerID: player.id(),
-        densityRatio:
-          (this.density(player, rally.tile) * player.numTilesOwned()) /
-          player.troops(),
-        releasing: rally.age > HOLD_TICKS,
-      };
-    }
-    if (reading) this.game.addUpdate(reading);
+    this.defense.report();
     for (const [id, group] of this.paces) {
       const owner = this.game.playerBySmallID(id);
       if (!owner.isPlayer() || !owner.isAlive()) {
@@ -1224,71 +620,18 @@ export class QuickTroopFlow {
     for (const [attack, front] of this.fronts) {
       if (!attack.isActive()) {
         this.fronts.delete(attack);
-        if (attack.target().isPlayer()) this.#dirty = true;
+        if (attack.target().isPlayer()) this.densityView.invalidate();
       } else if (this.focus(attack, front) === 1 && attack.target().isPlayer())
         this.track(attack);
     }
   }
 
   refund(attack: Attack, amount: number) {
-    const owner = attack.attacker(),
-      front = this.fronts.get(attack);
-    if (!front) {
-      owner.addTroops(amount);
-      return;
-    }
-    this.settleNewLand(owner);
-    const count = this.flood(owner.smallID(), front.origin);
-    if (!count) return;
-    const disconnected = count !== owner.numTilesOwned();
-    if (!disconnected && !this.stationed.has(owner)) {
-      owner.addTroops(amount);
-      return;
-    }
-    this.sync(owner);
-    owner.addTroops(amount);
-    const rate = Math.floor(amount) / count;
-    for (let i = 0; i < count; i++) this.mass[this.#order[i]] += rate;
-    this.stationed.set(owner, owner.troops());
-    this.#dirty = true;
+    this.field.refund(attack.attacker(), amount, this.fronts.get(attack));
   }
 
-  // AI orders have no pointer. Pick an actual point on the shared border
-  // near its centre. An ordinary untargeted army covers the whole line.
   contact(player: Player, target: number) {
-    const map = this.map,
-      sides = this.#sides;
-    let x = 0,
-      y = 0;
-    const borders: number[] = [];
-    player.borderTiles().forEach((tile) => {
-      const n = map.neighbors4(tile, sides);
-      for (let i = 0; i < n; i++) {
-        if (
-          map.ownerID(sides[i]) !== target ||
-          !map.isLand(sides[i]) ||
-          map.isImpassable(sides[i])
-        )
-          continue;
-        borders.push(tile);
-        x += map.x(tile);
-        y += map.y(tile);
-        break;
-      }
-    });
-    if (!borders.length) return null;
-    x /= borders.length;
-    y /= borders.length;
-    let best = Infinity,
-      origin = borders[0];
-    for (const tile of borders) {
-      const d = (map.x(tile) - x) ** 2 + (map.y(tile) - y) ** 2;
-      if (d < best) {
-        best = d;
-        origin = tile;
-      }
-    }
-    return origin;
+    return this.land.contact(player, target);
   }
 
   focusedPosition(attack: Attack): TileRef | undefined {
@@ -1319,9 +662,11 @@ export class QuickTroopFlow {
       const defender = fullA ? attack.attacker() : other.attacker();
       const wide = fullA ? a : b;
       const point = fullA ? b : a;
-      const n = this.map.neighbors4(point.origin, this.#sides);
+      const n = this.map.neighbors4(point.origin, this.land.sides);
       for (let i = 0; i < n; i++) {
-        if (this.#links.connected(defender, wide.origin, this.#sides[i]))
+        if (
+          this.land.links.connected(defender, wide.origin, this.land.sides[i])
+        )
           return 1;
       }
       return 0;
@@ -1349,10 +694,11 @@ export class QuickTroopFlow {
     const { map } = this;
     const reach = Math.ceil(width * 1.75);
     const connected = (start: Front, end: Front, player: Player) => {
-      this.flood(player.smallID(), start.origin, reach);
-      const n = map.neighbors4(end.origin, this.#sides);
+      this.land.flood(player.smallID(), start.origin, reach);
+      const n = map.neighbors4(end.origin, this.land.sides);
       for (let j = 0; j < n; j++)
-        if (this.#marks[this.#sides[j]] === this.#stamp) return true;
+        if (this.land.marks[this.land.sides[j]] === this.land.stamp)
+          return true;
       return false;
     };
     return (
@@ -1377,7 +723,7 @@ export class QuickTroopFlow {
       if (
         other &&
         this.map.euclideanDistSquared(tile, other.origin) < d2 &&
-        this.#links.connected(target, other.origin, tile)
+        this.land.links.connected(target, other.origin, tile)
       )
         return true;
     }
@@ -1391,56 +737,25 @@ export class QuickTroopFlow {
   }
 
   view(): Uint8Array | undefined {
-    if (
-      !this.#dirty &&
-      !this.rallies.size &&
-      (!this.stationed.size || this.game.ticks() % 4)
-    )
-      return;
-    const { mass } = this;
-    const pixels = new Uint8Array(mass.length);
-    this.#dirty = false;
-    for (const [player] of this.stationed) {
-      if (!player.isAlive()) continue;
-      const total = player.troops(),
-        recorded = this.stationed.get(player)!;
-      const scale = player.numTilesOwned() / Math.max(1, total, recorded);
-      const raised = Math.max(0, total - recorded) / Math.max(1, total);
-      player.tiles().forEach((t) => {
-        const ratio = total > 0 ? Math.max(0, mass[t] * scale + raised) : 0;
-        pixels[t] =
-          ratio < 1
-            ? 1 + Math.round(127 * ratio)
-            : 128 + Math.round((127 * (ratio - 1)) / (ratio + 3));
-      });
-    }
-    // Only actual reserves tint a territory. The map already shows
-    // the field army as a number. Tinting its last capture made it
-    // look as if soldiers were wandering behind the active line.
-    return pixels;
+    return this.densityView.view(
+      this.game,
+      this.field.mass,
+      this.field.stationed,
+      this.defense.hasRallies,
+    );
   }
 
   snapshot(w: SnapshotWriter): FlowState {
     return {
-      mass: this.mass,
+      mass: this.field.mass,
       paces: [...this.paces.values()].flatMap((group) =>
         group.map((p) => p.getState()),
       ),
       ...(this.game.config().quickFocusStrength !== undefined && {
         strength: this.game.config().quickFocusStrength,
       }),
-      stationed: Array.from(this.stationed, ([p, v]) => [w.player(p), v]),
-      rallies: Array.from(this.rallies, ([v, p]) => [w.player(p), { ...v }]),
-      ...(this.guards.size && {
-        guards: Array.from(
-          this.guards,
-          ([p, field]) =>
-            [w.player(p), field.snapshot()] as [
-              number,
-              ReturnType<GuardField["snapshot"]>,
-            ],
-        ),
-      }),
+      stationed: Array.from(this.field.stationed, ([p, v]) => [w.player(p), v]),
+      ...this.defense.snapshot(w),
       fronts: Array.from(this.fronts)
         .filter(([a]) => a.isActive())
         .map(([a, v]) => [w.attack(a), copyFront(v)]),
@@ -1448,17 +763,11 @@ export class QuickTroopFlow {
   }
 
   restore(state: FlowState, r: SnapshotReader) {
-    this.mass.set(state.mass);
+    this.field.mass.set(state.mass);
     this.game.config().quickFocusStrength = state.strength;
     for (const [id, total] of state.stationed)
-      this.stationed.set(r.player(id), total);
-    for (const [id, rally] of state.rallies)
-      this.rallies.set({ ...rally }, r.player(id));
-    for (const [id, strokes] of state.guards ?? []) {
-      const field = new GuardField(this.map);
-      field.restore(strokes);
-      this.guards.set(r.player(id), field);
-    }
+      this.field.stationed.set(r.player(id), total);
+    this.defense.restore(r, state.rallies, state.guards);
     for (const [index, front] of state.fronts)
       this.fronts.set(r.attack(index), copyFront(front));
     for (const data of state.paces ?? []) {
@@ -1475,6 +784,6 @@ export class QuickTroopFlow {
       group.push(pace);
       this.paces.set(data.owner, group);
     }
-    this.#dirty = true;
+    this.densityView.invalidate();
   }
 }

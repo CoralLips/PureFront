@@ -1,0 +1,191 @@
+import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
+import { PlayerType } from "@openfront/engine-api/game/GameTypes";
+import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
+import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
+import type {
+  SnapshotReader,
+  SnapshotWriter,
+} from "../snapshot/SnapshotContext";
+import type { Game, Player } from "./Game";
+import { GuardField } from "./GuardField";
+import type { QuickLandTraversal } from "./QuickLandTraversal";
+import type { QuickMassField } from "./QuickMassField";
+import { HOLD_TICKS, QuickRallies, type Rally } from "./QuickRallies";
+
+type GuardState = ReturnType<GuardField["snapshot"]>;
+
+// Each player starts in rally mode. The first valid paint replaces their
+// rallies on all islands. Subsequent clicks are pulses until the guard field
+// expires. Never advance the two representations concurrently for that player.
+export class QuickDefenseOrders {
+  private readonly waves: QuickRallies;
+  private readonly guards = new Map<Player, GuardField>();
+  private readonly map: GameMap;
+
+  constructor(
+    private readonly game: Game,
+    private readonly land: QuickLandTraversal,
+    private readonly field: QuickMassField,
+    private readonly changed: () => void,
+  ) {
+    this.map = land.map;
+    this.waves = new QuickRallies(game, land, field, changed);
+  }
+
+  get hasRallies() {
+    return this.waves.rallies.size > 0;
+  }
+
+  preparedFor(player: Player): Pick<GuardField, "prepared"> | undefined {
+    return this.guards.get(player);
+  }
+
+  paint(
+    player: Player,
+    tile: TileRef,
+    troops: number,
+    strength: number,
+    phase: GuardPaint | "pulse",
+  ) {
+    if (
+      !player.isAlive() ||
+      !(player.troops() > 0) ||
+      !(troops > 0) ||
+      this.map.ownerID(tile) !== player.smallID()
+    )
+      return;
+    this.field.sync(player);
+    let field = this.guards.get(player);
+    if (!field) {
+      this.guards.set(player, (field = new GuardField(this.map)));
+      for (const [rally, owner] of this.waves.rallies)
+        if (owner === player) this.waves.rallies.delete(rally);
+    }
+    field.paint(
+      player,
+      tile,
+      Math.min(1, troops / player.troops()),
+      strength / 100,
+      phase,
+      (id, center, radius, visit) => {
+        const count = this.land.flood(
+          id,
+          center,
+          Math.ceil(radius * Math.SQRT2),
+        );
+        for (let i = 0; i < count; i++) visit(this.land.order[i]);
+      },
+    );
+    field.distribute(player, this.field.mass, this.land.links);
+    this.changed();
+  }
+
+  rally(player: Player, tile: TileRef, troops: number, strength: number) {
+    if (this.guards.has(player)) {
+      this.paint(player, tile, troops, strength, "pulse");
+      return;
+    }
+    this.waves.rally(player, tile, troops, strength);
+  }
+
+  prepare() {
+    for (const [p] of this.field.stationed) {
+      if (!p.isAlive()) {
+        this.field.stationed.delete(p);
+        this.guards.delete(p);
+        this.changed();
+        continue;
+      }
+      const field = this.guards.get(p);
+      if (field) {
+        if (field.tick() || p.troops() !== this.field.stationed.get(p)) {
+          this.field.sync(p);
+          field.distribute(p, this.field.mass, this.land.links);
+          this.changed();
+        }
+        if (!field.empty) continue;
+        this.guards.delete(p);
+        if (!this.land.links.hasIslands(p)) {
+          p.tiles().forEach((t) => {
+            this.field.mass[t] = 0;
+          });
+          this.field.stationed.delete(p);
+          continue;
+        }
+      }
+      this.waves.prepare(p);
+    }
+  }
+
+  advance() {
+    this.waves.advanceAll();
+  }
+
+  loseGuard(tile: TileRef, oldID: number) {
+    if (this.guards.size) {
+      const previous = this.game.playerBySmallID(oldID);
+      if (previous.isPlayer()) this.guards.get(previous)?.lose(tile);
+    }
+  }
+
+  loseRally(tile: TileRef, oldID: number) {
+    this.waves.lose(tile, oldID);
+  }
+
+  report() {
+    // Show the player's latest rally, sampled after this tick's combat.
+    // Visual attack pressure is not part of the actual defending garrison.
+    let age = Infinity;
+    let reading;
+    for (const [rally, player] of this.waves.rallies) {
+      if (
+        player.type() !== PlayerType.Human ||
+        !player.isAlive() ||
+        !player.troops() ||
+        rally.age > age ||
+        !rally.strength ||
+        this.map.ownerID(rally.tile) !== player.smallID()
+      )
+        continue;
+      age = rally.age;
+      reading = {
+        type: GameUpdateType.QuickRally as const,
+        playerID: player.id(),
+        densityRatio:
+          (this.field.density(player, rally.tile) * player.numTilesOwned()) /
+          player.troops(),
+        releasing: rally.age > HOLD_TICKS,
+      };
+    }
+    if (reading) this.game.addUpdate(reading);
+  }
+
+  snapshot(w: SnapshotWriter) {
+    return {
+      rallies: Array.from(this.waves.rallies, ([v, p]): [number, Rally] => [
+        w.player(p),
+        { ...v },
+      ]),
+      ...(this.guards.size && {
+        guards: Array.from(this.guards, ([p, field]): [number, GuardState] => [
+          w.player(p),
+          field.snapshot(),
+        ]),
+      }),
+    };
+  }
+
+  restore(
+    r: SnapshotReader,
+    rallies: [number, Rally][],
+    guards?: [number, GuardState][],
+  ) {
+    for (const [id, rally] of rallies)
+      this.waves.rallies.set({ ...rally }, r.player(id));
+    for (const [id, strokes] of guards ?? []) {
+      const field = new GuardField(this.map);
+      field.restore(strokes);
+      this.guards.set(r.player(id), field);
+    }
+  }
+}
