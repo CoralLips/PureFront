@@ -28,7 +28,7 @@ export class QuickFrontTracker {
         front.age++;
         if (attack.attacker().type() === PlayerType.Human)
           front.strength =
-            this.game.config().quickFocusStrength ?? front.strength;
+            this.game.quickRuntime.focusStrength ?? front.strength;
       }
     }
   }
@@ -348,7 +348,7 @@ export class QuickFrontTracker {
 
   focus(attack: Attack, front: Front) {
     if (attack.attacker().type() === PlayerType.Human)
-      return (this.game.config().quickFocusStrength ?? front.strength) / 100;
+      return (this.game.quickRuntime.focusStrength ?? front.strength) / 100;
     return front.strength / 100;
   }
 }

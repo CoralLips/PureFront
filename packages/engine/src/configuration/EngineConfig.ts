@@ -22,6 +22,7 @@ import {
   within,
 } from "@openfront/engine-lib/Util";
 import type { EngineUnitInfo, Game, Player, Unit } from "../game/Game";
+import { quickRuntimeFor } from "../game/QuickPlayRuntimeState";
 
 export interface AttackLogicInput {
   /** Fraction of this paid order already stationed at this contact. */
@@ -143,8 +144,14 @@ export function landOccupationCost(terrain: TerrainType): number {
  * simulation reads (attack resolution, costs, warships, nukes, trade).
  */
 export class EngineConfig extends Config {
-  /** Local slider sampled at the turn boundary, never sent to other players. */
-  quickFocusStrength?: number;
+  /** @deprecated Use game.quickRuntime.focusStrength for local turn input. */
+  get quickFocusStrength(): number | undefined {
+    return quickRuntimeFor(this).focusStrength;
+  }
+
+  set quickFocusStrength(value: number | undefined) {
+    quickRuntimeFor(this).focusStrength = value;
+  }
 
   private engineUnitInfoCache = new Map<UnitType, EngineUnitInfo>();
 

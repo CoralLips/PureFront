@@ -46,6 +46,7 @@ import type { EngineConfig } from "../configuration/EngineConfig";
 import { AbstractGraph } from "../pathfinding/algorithms/AbstractGraph";
 import { PathFinder } from "../pathfinding/types";
 import type { ExecRecord, SnapshotWriter } from "../snapshot/SnapshotContext";
+import type { QuickPlayRuntimeState } from "./QuickPlayRuntimeState";
 import type { QuickTroopFlow } from "./QuickTroopFlow";
 import { RailNetwork } from "./RailNetwork";
 import { Stats } from "./Stats";
@@ -505,6 +506,7 @@ export interface Player extends PlayerLike {
 }
 
 export interface Game extends GameLike {
+  readonly quickRuntime: QuickPlayRuntimeState;
   readonly troopFlow?: QuickTroopFlow;
   // Map & Dimensions
   isOnMap(cell: Cell): boolean;

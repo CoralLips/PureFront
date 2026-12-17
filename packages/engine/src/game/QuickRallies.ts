@@ -202,7 +202,7 @@ export class QuickRallies {
     const { mass } = this.field;
     const target =
       player.type() === PlayerType.Human
-        ? (this.game.config().quickFocusStrength ?? rally.strength)
+        ? (this.game.quickRuntime.focusStrength ?? rally.strength)
         : rally.strength;
     rally.age++;
     if (rally.age > HOLD_TICKS) {

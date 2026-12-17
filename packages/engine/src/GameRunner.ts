@@ -230,7 +230,7 @@ export class GameRunner {
 
     const turn = this.turns[this.currTurn];
     if (this.game.config().quickPlay) {
-      this.game.config().quickFocusStrength = turn.quickFocusStrength;
+      this.game.quickRuntime.focusStrength = turn.quickFocusStrength;
     }
     this.game.addExecution(...this.execManager.createExecs(turn));
     this.currTurn++;

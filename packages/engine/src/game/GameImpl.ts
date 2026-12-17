@@ -88,6 +88,10 @@ import {
 } from "./Game";
 import { PlayerImpl } from "./PlayerImpl";
 import { settleQuickEnclosures } from "./QuickEnclosures";
+import {
+  type QuickPlayRuntimeState,
+  quickRuntimeFor,
+} from "./QuickPlayRuntimeState";
 import { QuickTroopFlow, QuickTroopFlowSchema } from "./QuickTroopFlow";
 import { RailNetwork } from "./RailNetwork";
 import {
@@ -143,6 +147,7 @@ export class GameImpl implements Game {
 
   private updates: GameUpdates = createGameUpdatesMap();
   private tileUpdatePairs: number[] = [];
+  readonly quickRuntime: QuickPlayRuntimeState;
   troopFlow?: QuickTroopFlow;
   private viewResyncQueued = false;
   /** [smallID, tilesOwned, gold, troops] quads — see PlayerImpl.toUpdate. */
@@ -186,6 +191,7 @@ export class GameImpl implements Game {
     restoring: boolean = false,
   ) {
     const constructorStart = performance.now();
+    this.quickRuntime = quickRuntimeFor(_config);
 
     this._teamGameSpawnAreas = teamGameSpawnAreas;
     this._terraNullius = new TerraNulliusImpl();

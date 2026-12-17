@@ -448,7 +448,7 @@ export class AttackExecution implements Execution {
     if (this.toConquer instanceof FocusedAttackQueue) {
       const strength =
         this._owner.type() === PlayerType.Human
-          ? this.mg.config().quickFocusStrength
+          ? this.mg.quickRuntime.focusStrength
           : undefined;
       if (
         (strength !== undefined &&

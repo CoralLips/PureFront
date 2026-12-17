@@ -223,8 +223,8 @@ export class QuickTroopFlow {
     return {
       mass: this.field.mass,
       paces: this.pacing.snapshot(),
-      ...(this.game.config().quickFocusStrength !== undefined && {
-        strength: this.game.config().quickFocusStrength,
+      ...(this.game.quickRuntime.focusStrength !== undefined && {
+        strength: this.game.quickRuntime.focusStrength,
       }),
       stationed: Array.from(this.field.stationed, ([p, v]) => [w.player(p), v]),
       ...this.defense.snapshot(w),
@@ -236,7 +236,7 @@ export class QuickTroopFlow {
 
   restore(state: FlowState, r: SnapshotReader) {
     this.field.mass.set(state.mass);
-    this.game.config().quickFocusStrength = state.strength;
+    this.game.quickRuntime.focusStrength = state.strength;
     for (const [id, total] of state.stationed)
       this.field.stationed.set(r.player(id), total);
     this.defense.restore(r, state.rallies, state.guards);
