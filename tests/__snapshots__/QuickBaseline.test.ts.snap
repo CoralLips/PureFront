@@ -1,0 +1,151 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`quick-play behavior at the refactor boundary > breakout 1`] = `
+{
+  "cells": [
+    61,
+    467,
+    760,
+    866,
+  ],
+  "defender": 19134,
+  "lastSnapshot": "599ff583400c962086fb12542eca673b6209774bbc56e80232c0766df82cfb49",
+  "spent": 6688.8563232693095,
+  "trace": "451fe4d119771f6ada331aa822ca4a7e5f621ec7f0f5294ec28648d934287309",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > classic 1`] = `
+{
+  "cells": [
+    52,
+    436,
+    726,
+    831,
+  ],
+  "defender": 19169,
+  "lastSnapshot": "0b8d2494ebc284d40582523cf236e7dd6de215d5c4932a2330dc115ace5b6ffd",
+  "spent": 6667.383589521654,
+  "trace": "71a44e0f964e1d34e7fdd20f3ff51c8fedb59a3f42b8548ed3a4a9c547351001",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > flank 1`] = `
+{
+  "cells": [
+    62,
+    508,
+    828,
+    938,
+  ],
+  "defender": 19249.6,
+  "lastSnapshot": "3bf33e441fed2334151ee9eb115e050d4e1c72e8853891a5b12cd0759139905c",
+  "spent": 7113.266820268274,
+  "trace": "ed4685e50f9e8a03f200916a0af5889ea67d44151126fc27d24171bc8713b55d",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > focused 1`] = `
+{
+  "cells": [
+    52,
+    436,
+    726,
+    831,
+  ],
+  "defender": 19169,
+  "lastSnapshot": "406e2295560da6c155be34bd22f28867e9cb588dd99468b5e8e59fe95b44178e",
+  "spent": 6667.383589521654,
+  "trace": "35bee70ca080fe595f9053724ec2a9ab775072dfd710e7703436c3057523d262",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > held 1`] = `
+{
+  "cells": [
+    19,
+    167,
+    318,
+    388,
+  ],
+  "defender": 19557.4,
+  "lastSnapshot": "4c45c19d65b6f8fb1f567510b6b95b516bd3d77bf2c0ba7f55b955780a833643",
+  "spent": 6019.587534936322,
+  "trace": "86616b2dd5250a7164307a8aac72b294bf4b609fae5eb7e720c670217889382c",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > line 1`] = `
+{
+  "cells": [
+    20,
+    196,
+    379,
+    462,
+  ],
+  "defender": 19504.8,
+  "lastSnapshot": "e6c9c0b0179fdf5cafa83e529c8a1708ef5788c1158fac6b151f2f38c94b914c",
+  "spent": 6159.80238438947,
+  "trace": "b0867f77dfa0c6c6e40ad4515f1e2781845343df03bb835ef38f591c203e1ec4",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > live-slider 1`] = `
+{
+  "cells": [
+    52,
+    436,
+    726,
+    831,
+  ],
+  "defender": 19169,
+  "lastSnapshot": "534eff1ecc0631c1cadfdf27be87d50c99b7eb3378d8e2f023d25e2c74f3b370",
+  "spent": 6667.383589521654,
+  "trace": "6a5ad828f646c8e626c3293c6124f7d2e30daf86f583de2e5d625f1ec0994167",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > ordinary 1`] = `
+{
+  "cells": [
+    52,
+    436,
+    726,
+    831,
+  ],
+  "defender": 19169,
+  "lastSnapshot": "e8016514a4005c1a29dde2e62ea56be79010656d3b6d734176379a07a33206a3",
+  "spent": 6667.383589521654,
+  "trace": "6a32070f878a8c2c655612886581752856028ec87a3438976e64e01cc1352331",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > split 1`] = `
+{
+  "cells": [
+    44,
+    396,
+    708,
+    839,
+  ],
+  "defender": 19161,
+  "lastSnapshot": "f68d35fda4dfa6f6f3fd6676dd5335dbb84e7b96b21072e9c552b40f1c16d54e",
+  "spent": 6731.568622930489,
+  "trace": "27eac0ba2773ec13af5be364d9c4fee766d8bd91db846bfc7bd7401c52af7e09",
+}
+`;
+
+exports[`quick-play behavior at the refactor boundary > wilderness 1`] = `
+{
+  "cells": [
+    2,
+    83,
+    190,
+    229,
+  ],
+  "defender": 20000,
+  "lastSnapshot": "97a9af4440747b7890683b59dcc2f83ef7ea14d4123e2db8cb01d6c9d55f0107",
+  "spent": 366.4,
+  "trace": "9795e2465b1e11ccb8ca09f9321443cb8312d15e97ddf6adead84e2c8862fb30",
+}
+`;
