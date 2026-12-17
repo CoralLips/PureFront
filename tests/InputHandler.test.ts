@@ -193,6 +193,7 @@ describe("InputHandler AutoUpgrade", () => {
         document.createElement("game-right-sidebar"),
         { quickDialogOpen: false },
       );
+      inputHandler.uiState.quickDialogOpen = () => sidebar.quickDialogOpen;
       document.body.append(sidebar);
       try {
         window.dispatchEvent(
@@ -226,6 +227,22 @@ describe("InputHandler AutoUpgrade", () => {
       } finally {
         sidebar.remove();
       }
+    });
+
+    test("quick bindings never mutate the settings object, including on a rebind", () => {
+      const settings = inputHandler["userSettings"];
+      const bindings = Object.freeze({
+        ...settings.keybinds(false),
+        resetGfx: "KeyL",
+      });
+      vi.spyOn(settings, "keybinds").mockReturnValue(bindings);
+      inputHandler.initialize();
+      inputHandler["onKeybindsChanged"]();
+      expect(inputHandler["keybinds"].resetGfx).toBeUndefined();
+      expect(bindings.resetGfx).toBe("KeyL");
+      Object.assign(mockGameView, { quickPlay: false });
+      inputHandler.initialize();
+      expect(inputHandler["keybinds"].resetGfx).toBe("KeyL");
     });
 
     test("slider arrows do not pan the map and release previous movement", () => {
@@ -432,6 +449,22 @@ describe("InputHandler AutoUpgrade", () => {
         ]);
         expect(tap).not.toHaveBeenCalled();
         expect(drag).not.toHaveBeenCalled();
+      });
+
+      test("checks a newly opened dialog before committing a pending hold", () => {
+        let open = false;
+        inputHandler.uiState.quickDialogOpen = () => open;
+        down();
+        vi.advanceTimersByTime(399);
+        open = true;
+        vi.advanceTimersByTime(1);
+        up();
+        expect(paint).not.toHaveBeenCalled();
+        expect(tap).not.toHaveBeenCalled();
+        open = false;
+        down();
+        up();
+        expect(tap).toHaveBeenCalledOnce();
       });
 
       test("pans immediately, never arms after dragging back or starting outside", () => {
@@ -2494,14 +2527,15 @@ describe("InputHandler teardown (OPE-411)", () => {
     try {
       handler.initialize();
       touchOrMouseDown(handler, "touch");
-      expect(handler["longPressTimer"]).not.toBeNull();
+      expect(handler["hold"].pending).toBe(true);
 
       handler.destroy();
       const emit = vi.spyOn(bus, "emit");
       vi.advanceTimersByTime(2000);
 
       expect(emit).not.toHaveBeenCalled();
-      expect(handler["longPressActive"]).toBe(false);
+      expect(handler["hold"].pending).toBe(false);
+      expect(handler["hold"].selecting).toBe(false);
     } finally {
       handler.destroy();
       vi.useRealTimers();

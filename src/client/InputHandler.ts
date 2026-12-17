@@ -6,10 +6,10 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import { EventBus, GameEvent } from "@openfront/shared/EventBus";
 import { favoriteSlotForKey } from "./EmojiKeys";
-import type { GameRightSidebar } from "./hud/layers/GameRightSidebar";
 import { QuickResultVisibilityEvent } from "./LobbyEvents";
 import { Platform } from "./Platform";
-import { QuickGuardMap, QuickGuardStroke } from "./QuickGuardStroke";
+import { PointerHold } from "./PointerHold";
+import type { QuickGuardMap } from "./QuickGuardStroke";
 import { UIState } from "./UIState";
 import {
   KEYBINDS_KEY,
@@ -275,6 +275,15 @@ interface WebKitGestureEvent extends Event {
   readonly clientY: number;
 }
 
+const CLASSIC_ONLY_BINDINGS = new Set([
+  "resetGfx",
+  "altKey",
+  "emojiMenu",
+  "emojiMenuModifier",
+  "buildMenuModifier",
+  "boxSelectWarships",
+]);
+
 export class InputHandler {
   private lastPointerX: number = 0;
   private lastPointerY: number = 0;
@@ -310,14 +319,20 @@ export class InputHandler {
   // cancels the selection instead of opening the context menu (#4692).
   private unitSelectionActive: boolean = false;
 
-  // Touch long-press state
-  private longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  private longPressActive: boolean = false;
-  private suppressNextTap: boolean = false;
-  private readonly LONG_PRESS_MS = 800;
-  private readonly GUARD_HOLD_MS = 400;
-  private guardMap?: QuickGuardMap;
-  private guardStroke?: QuickGuardStroke;
+  private readonly hold = new PointerHold({
+    quickPlay: () => this.gameView.quickPlay,
+    dialogOpen: () => this.quickDialogOpen(),
+    pointer: () => ({ x: this.lastPointerX, y: this.lastPointerY }),
+    startSelection: () => {
+      this.canvas.style.cursor = "crosshair";
+      this.eventBus.emit(
+        new TouchLongPressStartEvent(
+          this.lastPointerDownX,
+          this.lastPointerDownY,
+        ),
+      );
+    },
+  });
   private quickPaused = false;
 
   private moveInterval: NodeJS.Timeout | null = null;
@@ -343,7 +358,7 @@ export class InputHandler {
   ) {}
 
   initialize(guardMap?: QuickGuardMap) {
-    this.guardMap = guardMap;
+    this.hold.setMap(guardMap);
     this.buildKeybindTable();
     // Keybinds are editable mid-match now (the in-game settings modal has a
     // Keybinds tab), and this table is otherwise built once per game, so a
@@ -421,15 +436,6 @@ export class InputHandler {
     this.buildKeybindTable();
   };
 
-  private cancelHold() {
-    this.guardStroke?.cancel();
-    this.guardStroke = undefined;
-    if (this.longPressTimer !== null) {
-      clearTimeout(this.longPressTimer);
-      this.longPressTimer = null;
-    }
-  }
-
   /**
    * Drops every piece of in-flight pointer/drag/long-press state. Shared by
    * the blur handler, the re-initialize guard and destroy(): each has to leave
@@ -439,13 +445,11 @@ export class InputHandler {
    * nothing -- blur re-emits the events it owes around this call.
    */
   private resetPointerState() {
-    this.cancelHold();
+    this.hold.reset();
     this.pointerDown = false;
     this.pointers.clear();
     this.passThroughPointers.clear();
     this.lastGestureScale = null;
-    this.longPressActive = false;
-    this.suppressNextTap = false;
     this.selectionBoxActive = false;
     this.multiSelectionActive = false;
   }
@@ -462,18 +466,19 @@ export class InputHandler {
   private readonly onGuardZoom = () => {
     // Trackpad pinches and wheel zoom can move the land under a held mouse
     // without a second pointerdown. Two-finger pointer zoom owns its pointers.
-    if (
-      this.pointers.size === 1 &&
-      (this.guardStroke || this.longPressTimer !== null)
-    ) {
-      this.cancelHold();
-      this.suppressNextTap = true;
-    }
+    if (this.pointers.size === 1) this.hold.zoom();
   };
 
   /** Re-read the player's keybinds and rebuild the key dispatch table. */
   private buildKeybindTable() {
-    this.keybinds = this.userSettings.keybinds(Platform.isMac);
+    const bindings = this.userSettings.keybinds(Platform.isMac);
+    this.keybinds = this.gameView.quickPlay
+      ? Object.fromEntries(
+          Object.entries(bindings).filter(
+            ([key]) => !CLASSIC_ONLY_BINDINGS.has(key),
+          ),
+        )
+      : bindings;
     this.keybindAndEvent = [];
 
     this.addKeybindAndEvent(this.keybinds.groundAttack, () => {
@@ -521,17 +526,7 @@ export class InputHandler {
       this.alternateView = false;
       this.eventBus.emit(new AlternateViewEvent(false));
     });
-    if (this.gameView.quickPlay) {
-      // These are checked directly on keydown or while dragging. Only change
-      // this game's key map, including when bindings are edited mid-match.
-      delete this.keybinds.resetGfx;
-      delete this.keybinds.altKey;
-      delete this.keybinds.emojiMenu;
-      delete this.keybinds.emojiMenuModifier;
-      delete this.keybinds.buildMenuModifier;
-      delete this.keybinds.boxSelectWarships;
-      return;
-    }
+    if (this.gameView.quickPlay) return;
 
     const resetKey = this.keybinds.resetGfx ?? "KeyR";
     const ignoreShift =
@@ -667,7 +662,7 @@ export class InputHandler {
     window.addEventListener("pointercancel", this.onPointerCancel, {
       signal,
     });
-    if (this.guardMap) {
+    if (this.hold.hasMap) {
       document.addEventListener(
         "visibilitychange",
         () => {
@@ -858,7 +853,7 @@ export class InputHandler {
 
         if (e.code === "Escape") {
           e.preventDefault();
-          if (this.guardMap) this.resetPointerState();
+          if (this.hold.hasMap) this.resetPointerState();
           let closedUI = false;
 
           if (this.uiState.ghostStructure !== null) {
@@ -1041,7 +1036,7 @@ export class InputHandler {
 
     if (this.pointers.size === 1) {
       if (this.gameView.quickPlay)
-        this.suppressNextTap = this.quickPaused || this.quickDialogOpen();
+        this.hold.suppressTap = this.quickPaused || this.quickDialogOpen();
       this.lastPointerX = event.clientX;
       this.lastPointerY = event.clientY;
 
@@ -1050,58 +1045,18 @@ export class InputHandler {
 
       this.eventBus.emit(new MouseDownEvent(event.clientX, event.clientY));
 
-      this.armLongPress(event);
+      this.hold.arm(event, this.passThroughPointers.has(event.pointerId));
     } else if (this.pointers.size === 2) {
-      if (this.gameView.quickPlay) this.suppressNextTap = true;
+      if (this.gameView.quickPlay) this.hold.suppressTap = true;
       // Second finger down — cancel any pending long-press to avoid
       // triggering selection mode mid-pinch
-      this.cancelHold();
-      if (this.longPressActive) {
-        this.longPressActive = false;
+      this.hold.cancel();
+      if (this.hold.selecting) {
+        this.hold.selecting = false;
         this.canvas.style.cursor = "";
       }
       this.lastPinchDistance = this.getPinchDistance();
     }
-  }
-
-  private armLongPress(event: PointerEvent) {
-    // A hold must start on actionable land. Check again when it matures
-    // because the front can advance while the pointer stays still.
-    const map = this.guardMap;
-    const canPaint =
-      this.gameView.quickPlay &&
-      map !== undefined &&
-      !this.suppressNextTap &&
-      !(Platform.isMac && event.ctrlKey) &&
-      !this.passThroughPointers.has(event.pointerId) &&
-      map.tileAt(event.clientX, event.clientY) !== null;
-    if (!canPaint && event.pointerType !== "touch") return;
-
-    this.longPressActive = false;
-    if (this.longPressTimer !== null) clearTimeout(this.longPressTimer);
-    const delay = canPaint ? this.GUARD_HOLD_MS : this.LONG_PRESS_MS;
-    this.longPressTimer = setTimeout(() => {
-      this.longPressTimer = null;
-      if (this.gameView.quickPlay) {
-        this.suppressNextTap = true;
-        if (!canPaint || this.quickDialogOpen()) return;
-        const x = this.lastPointerX;
-        const y = this.lastPointerY;
-        const tile = map.tileAt(x, y);
-        if (tile !== null) {
-          this.guardStroke = new QuickGuardStroke(map, x, y, tile);
-        }
-        return;
-      }
-      this.longPressActive = true;
-      this.canvas.style.cursor = "crosshair";
-      this.eventBus.emit(
-        new TouchLongPressStartEvent(
-          this.lastPointerDownX,
-          this.lastPointerDownY,
-        ),
-      );
-    }, delay);
   }
 
   private isGameInputPassThrough(event: PointerEvent): boolean {
@@ -1149,15 +1104,12 @@ export class InputHandler {
       return;
     }
 
-    if (this.longPressTimer !== null) {
-      clearTimeout(this.longPressTimer);
-      this.longPressTimer = null;
-    }
-    if (this.longPressActive) {
+    this.hold.disarm();
+    if (this.hold.selecting) {
       this.canvas.style.cursor = "";
     }
-    this.longPressActive = false;
-    this.suppressNextTap = false;
+    this.hold.selecting = false;
+    this.hold.suppressTap = false;
   }
 
   private onPointerCancel = (event: PointerEvent): void => {
@@ -1197,26 +1149,17 @@ export class InputHandler {
     this.pointerDown = false;
     this.pointers.clear();
 
-    if (this.guardStroke) {
-      event.preventDefault();
-      this.guardStroke.finish(event.clientX, event.clientY);
-      this.guardStroke = undefined;
-      return;
-    }
+    if (this.hold.finish(event)) return;
 
-    // Clean up long-press state
-    if (this.longPressTimer !== null) {
-      clearTimeout(this.longPressTimer);
-      this.longPressTimer = null;
-    }
-    const wasLongPress = this.longPressActive;
-    this.longPressActive = false;
+    this.hold.disarm();
+    const wasLongPress = this.hold.selecting;
+    this.hold.selecting = false;
     if (wasLongPress) {
       this.canvas.style.cursor = "";
       // If long-press fired but no drag happened (selectionBoxActive is false),
       // suppress the tap so we don't emit a spurious TouchEvent
       if (!this.selectionBoxActive) {
-        this.suppressNextTap = true;
+        this.hold.suppressTap = true;
       }
     }
 
@@ -1249,7 +1192,7 @@ export class InputHandler {
     // is not the default build-menu bind and must still attack. Spawn-phase
     // Ctrl+click still needs MouseUpEvent — contextmenu is ignored then.
     if (Platform.isMac && event.ctrlKey && !this.gameView.inSpawnPhase()) {
-      this.suppressNextTap = false;
+      this.hold.suppressTap = false;
       return;
     }
 
@@ -1260,7 +1203,7 @@ export class InputHandler {
       // A tap uses the same land action as a click, even if the player
       // normally opens the radial menu with the primary button.
       if (event.pointerType === "touch") event.preventDefault();
-      if (!this.suppressNextTap && dist < this.DRAG_THRESHOLD_PX) {
+      if (!this.hold.suppressTap && dist < this.DRAG_THRESHOLD_PX) {
         this.eventBus.emit(new MouseUpEvent(event.x, event.y));
       }
       return;
@@ -1269,20 +1212,20 @@ export class InputHandler {
     // Modifier menus: on Win/Linux Ctrl is the default build-menu key, so a
     // ctrl+left must still reach ShowBuildMenuEvent (Mac already returned).
     if (this.activeKeys.has(this.keybinds.buildMenuModifier)) {
-      this.suppressNextTap = false;
+      this.hold.suppressTap = false;
       this.eventBus.emit(new ShowBuildMenuEvent(event.clientX, event.clientY));
       return;
     }
     if (this.activeKeys.has(this.keybinds.emojiMenuModifier)) {
-      this.suppressNextTap = false;
+      this.hold.suppressTap = false;
       this.eventBus.emit(new ShowEmojiMenuEvent(event.clientX, event.clientY));
       return;
     }
 
     if (dist < this.DRAG_THRESHOLD_PX) {
       if (event.pointerType === "touch") {
-        if (this.suppressNextTap) {
-          this.suppressNextTap = false;
+        if (this.hold.suppressTap) {
+          this.hold.suppressTap = false;
           event.preventDefault();
           return;
         }
@@ -1423,25 +1366,21 @@ export class InputHandler {
     this.pointers.set(event.pointerId, event);
 
     if (this.pointers.size === 1) {
-      if (this.guardStroke) {
+      if (this.hold.painting) {
         this.lastPointerX = event.clientX;
         this.lastPointerY = event.clientY;
-        this.guardStroke.move(event.clientX, event.clientY);
+        this.hold.move(event.clientX, event.clientY);
         return;
       }
       const deltaX = event.clientX - this.lastPointerX;
       const deltaY = event.clientY - this.lastPointerY;
 
       // Cancel long-press if finger moved significantly before timer fires
-      if (this.longPressTimer !== null || this.gameView.quickPlay) {
+      if (this.hold.pending || this.gameView.quickPlay) {
         const moveDist =
           Math.abs(event.clientX - this.lastPointerDownX) +
           Math.abs(event.clientY - this.lastPointerDownY);
-        if (moveDist >= this.DRAG_THRESHOLD_PX) {
-          if (this.gameView.quickPlay) this.suppressNextTap = true;
-          if (this.longPressTimer !== null) clearTimeout(this.longPressTimer);
-          this.longPressTimer = null;
-        }
+        if (moveDist >= this.DRAG_THRESHOLD_PX) this.hold.drag();
       }
 
       // If shift is held OR touch long-press is active OR selection box already
@@ -1449,7 +1388,7 @@ export class InputHandler {
       if (
         this.selectionBoxActive ||
         this.activeKeys.has(this.keybinds.boxSelectWarships) ||
-        this.longPressActive
+        this.hold.selecting
       ) {
         this.selectionBoxActive = true;
         this.eventBus.emit(
@@ -1686,11 +1625,7 @@ export class InputHandler {
   }
 
   private quickDialogOpen(): boolean {
-    return (
-      this.gameView.quickPlay &&
-      document.querySelector<GameRightSidebar>("game-right-sidebar")
-        ?.quickDialogOpen === true
-    );
+    return this.gameView.quickPlay && this.uiState.quickDialogOpen?.() === true;
   }
 
   private releaseHeldKeys(): void {
@@ -1747,7 +1682,7 @@ export class InputHandler {
     // bus, into the next game, and setting the cursor on a canvas the
     // renderer has already removed.
     this.resetPointerState();
-    this.guardMap = undefined;
+    this.hold.setMap(undefined);
     this.quickPaused = false;
     this.activeKeys.clear();
     this.emojiTableOpen = false;

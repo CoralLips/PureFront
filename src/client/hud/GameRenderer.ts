@@ -186,6 +186,7 @@ export function createRenderer(
   }
   gameRightSidebar.game = game;
   gameRightSidebar.eventBus = eventBus;
+  uiState.quickDialogOpen = () => gameRightSidebar.quickDialogOpen;
 
   const settingsModal = document.querySelector(
     "settings-modal",
