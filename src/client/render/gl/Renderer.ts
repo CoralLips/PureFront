@@ -71,6 +71,7 @@ import {
   getPaletteSize,
   hexToRgb,
   MAX_TRAIL_COLORS,
+  type TerrainColorOverrides,
 } from "./utils/ColorUtils";
 import { renderDpr } from "./utils/Dpr";
 import {
@@ -272,17 +273,7 @@ export class GPURenderer {
       terrainBytes,
       mapW,
       mapH,
-      {
-        backgroundColor:
-          hexToRgb(this.settings.terrain.backgroundColor) ?? undefined,
-        oceanColor: hexToRgb(this.settings.terrain.oceanColor) ?? undefined,
-        sandColor: hexToRgb(this.settings.terrain.sandColor) ?? undefined,
-        plainsColor: hexToRgb(this.settings.terrain.plainsColor) ?? undefined,
-        highlandColor:
-          hexToRgb(this.settings.terrain.highlandColor) ?? undefined,
-        mountainColor:
-          hexToRgb(this.settings.terrain.mountainColor) ?? undefined,
-      },
+      this.terrainColorOverrides(),
     );
 
     // --- Terrain bytes R8UI texture (shared by map-layer passes) ---
@@ -1015,13 +1006,8 @@ export class GPURenderer {
     }
   }
 
-  /**
-   * Rebuild the terrain texture from the current `settings.terrain` colors.
-   * Terrain is baked into a GPU texture rather than read per-frame, so a
-   * settings change needs this explicit rebuild.
-   */
-  rebuildTerrain(): void {
-    this.terrainPass.setTerrainColors({
+  private terrainColorOverrides(): TerrainColorOverrides {
+    return {
       backgroundColor:
         hexToRgb(this.settings.terrain.backgroundColor) ?? undefined,
       oceanColor: hexToRgb(this.settings.terrain.oceanColor) ?? undefined,
@@ -1029,7 +1015,17 @@ export class GPURenderer {
       plainsColor: hexToRgb(this.settings.terrain.plainsColor) ?? undefined,
       highlandColor: hexToRgb(this.settings.terrain.highlandColor) ?? undefined,
       mountainColor: hexToRgb(this.settings.terrain.mountainColor) ?? undefined,
-    });
+      flat: this.settings.terrain.flat,
+    };
+  }
+
+  /**
+   * Rebuild the terrain texture from the current `settings.terrain` colors.
+   * Terrain is baked into a GPU texture rather than read per-frame, so a
+   * settings change needs this explicit rebuild.
+   */
+  rebuildTerrain(): void {
+    this.terrainPass.setTerrainColors(this.terrainColorOverrides());
   }
 
   applyConquestEvents(events: ConquestFx[]): void {

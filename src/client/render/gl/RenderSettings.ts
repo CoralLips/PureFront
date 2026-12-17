@@ -79,6 +79,7 @@ export interface RenderSettings {
     plainsColor: string;
     highlandColor: string;
     mountainColor: string;
+    flat?: boolean;
   };
   falloutBloom: {
     broilSpeedCold: number;
