@@ -35,17 +35,24 @@ import type {
   SnapshotReader,
   SnapshotWriter,
 } from "../snapshot/SnapshotContext";
+import { AttackAdvance } from "./utils/AttackAdvance";
+import {
+  type AttackQueue,
+  deployTroops,
+  focusedQueue,
+  issueHomeOrder,
+  resolveContacts,
+} from "./utils/AttackOrders";
 import { FlatBinaryHeap } from "./utils/FlatBinaryHeap";
 import { FocusedAttackQueue } from "./utils/FocusedAttackQueue";
-import { attackPriority, combatStride } from "./utils/QuickAttackPace";
-import { MARCH_DISTANCE, WildernessAdvance } from "./utils/WildernessAdvance";
+import { attackPriority } from "./utils/QuickAttackPace";
 
 const malusForRetreat = 25;
 const paintSchema = z.enum(guardPaintKinds);
 type Paint = z.infer<typeof paintSchema>;
 export class AttackExecution implements Execution {
   private active: boolean = true;
-  private toConquer: FlatBinaryHeap | FocusedAttackQueue;
+  private toConquer: AttackQueue;
   private paint?: Paint;
 
   private random = new PseudoRandom(123);
@@ -109,66 +116,19 @@ export class AttackExecution implements Execution {
 
     // An earlier attack can take the clicked tile on this very tick.
     // Drop stale orders before spending troops or merging an existing front.
-    if (
-      this.toConquer instanceof FocusedAttackQueue &&
-      this.map.ownerID(this.toConquer.focusTile) !== this.targetSmallID
-    ) {
+    const focus = focusedQueue(this.toConquer);
+    if (focus && this.map.ownerID(focus.focusTile) !== this.targetSmallID) {
       this.active = false;
       return;
     }
 
     if (this._owner === this.target) {
-      if (mg.troopFlow && this.toConquer instanceof FocusedAttackQueue) {
-        const troops =
-          this.startTroops ??
-          mg.config().attackAmount(this._owner, this.target);
-        if (this.paint)
-          mg.troopFlow.paint(
-            this._owner,
-            this.toConquer.focusTile,
-            troops,
-            this.toConquer.focusStrength,
-            this.paint,
-          );
-        else
-          mg.troopFlow.rally(
-            this._owner,
-            this.toConquer.focusTile,
-            troops,
-            this.toConquer.focusStrength,
-          );
-      } else {
-        console.error(`Player ${this._owner} cannot attack itself`);
-      }
+      issueHomeOrder(mg, this._owner, focus, this.startTroops, this.paint);
       this.active = false;
       return;
     }
 
-    // ALLIANCE CHECK — block attacks on friendly (ally or same team)
-    if (this.target.isPlayer()) {
-      const targetPlayer = this.target as Player;
-      if (this._owner.isFriendly(targetPlayer)) {
-        console.warn(
-          `${this._owner.displayName()} cannot attack ${targetPlayer.displayName()} because they are friendly (allied or same team)`,
-        );
-        this.active = false;
-        return;
-      }
-    }
-
-    if (this.target && this.target.isPlayer()) {
-      const targetPlayer = this.target as Player;
-      if (
-        targetPlayer.type() !== PlayerType.Bot &&
-        this._owner.type() !== PlayerType.Bot
-      ) {
-        // Don't let bots embargo since they can't trade anyway.
-        targetPlayer.addEmbargo(this._owner, true);
-        this.rejectIncomingAllianceRequests(targetPlayer);
-      }
-    }
-
-    if (this.target.isPlayer() && !this._owner.canAttackPlayer(this.target)) {
+    if (!this.canLaunch()) {
       this.active = false;
       return;
     }
@@ -176,40 +136,24 @@ export class AttackExecution implements Execution {
     this.startTroops ??= this.mg
       .config()
       .attackAmount(this._owner, this.target);
-    const flow =
-      this.removeTroops && this.sourceTile === null ? mg.troopFlow : undefined;
-    let dispatch;
-    if (flow) {
-      const focus =
-        this.toConquer instanceof FocusedAttackQueue ? this.toConquer : null;
-      focus?.prepare(mg, this._owner.borderTiles(), this.targetSmallID);
-      const origin = focus
-        ? focus.source
-        : flow.contact(this._owner, this.targetSmallID);
-      if (origin === null) {
-        this.active = false;
-        return;
-      }
-      dispatch = flow.dispatch(
-        this._owner,
-        this.startTroops,
-        origin,
-        focus?.focusStrength ?? 0,
-        focus?.frontRadius ?? Math.sqrt(this._owner.numTilesOwned()) * 0.25,
-        focus?.focusTile,
-      );
-      this.startTroops = dispatch.troops;
-      if (!this.startTroops) {
-        this.active = false;
-        return;
-      }
-    } else if (this.removeTroops) {
-      this.startTroops = Math.min(this._owner.troops(), this.startTroops);
-      // Take the amount that was actually deducted, not the amount asked for.
-      // removeTroops() floors, so a fractional request leaves the attack
-      // holding troops the owner never paid for — and retreat refunds the
-      // combined total, turning the leftover fractions into free troops.
-      this.startTroops = this._owner.removeTroops(this.startTroops);
+    const deployment = deployTroops(
+      mg,
+      this._owner,
+      this.targetSmallID,
+      this.startTroops,
+      focus,
+      this.removeTroops,
+      this.sourceTile,
+    );
+    if (!deployment) {
+      this.active = false;
+      return;
+    }
+    const { flow, troops, front } = deployment;
+    this.startTroops = troops;
+    if (flow && !troops) {
+      this.active = false;
+      return;
     }
     this.attack = this._owner.createAttack(
       this.target,
@@ -218,7 +162,7 @@ export class AttackExecution implements Execution {
       new Set<TileRef>(),
     );
 
-    if (dispatch?.front) flow?.register(this.attack, dispatch.front);
+    if (front) flow?.register(this.attack, front);
 
     if (this.sourceTile !== null) {
       this.addNeighbors(this.sourceTile);
@@ -246,49 +190,12 @@ export class AttackExecution implements Execution {
 
     // A same-line reinforcement may collide only with the troops it
     // brought. A genuine change of front brings the whole redirected army.
-    let arriving = this.active ? this.attack.troops() : this.startTroops;
-    for (const incoming of this._owner.incomingAttacks()) {
-      if (incoming.attacker() === this.target) {
-        if (!flow) {
-          if (incoming.troops() > this.attack.troops()) {
-            incoming.setTroops(incoming.troops() - this.attack.troops());
-            this.attack.delete();
-            this.active = false;
-            return;
-          }
-          this.attack.setTroops(this.attack.troops() - incoming.troops());
-          incoming.delete();
-          continue;
-        }
-        if (incoming.retreating() || incoming.retreated()) continue;
-        const contact = flow.collide(this.attack, incoming);
-        // After a partial clash, the same fraction of the smaller army
-        // has already fought. A split command must have the same result
-        // as sending all its soldiers together on this line.
-        const carried = this.attack.troops() - arriving;
-        const unopposed = Math.max(0, incoming.troops() - carried);
-        const offset = Math.min(unopposed, arriving) * contact;
-        arriving -= offset;
-        incoming.setTroops(incoming.troops() - offset);
-        this.attack.setTroops(this.attack.troops() - offset);
-        if (incoming.troops() === 0) incoming.delete();
-        if (this.attack.troops() === 0) {
-          this.attack.delete();
-          this.active = false;
-          return;
-        }
-      }
-    }
-    if (!flow && this.attack.sourceTile() === null) {
-      for (const outgoing of this._owner.outgoingAttacks()) {
-        if (
-          outgoing !== this.attack &&
-          outgoing.target() === this.attack.target()
-        ) {
-          this.attack.setTroops(this.attack.troops() + outgoing.troops());
-          outgoing.delete();
-        }
-      }
+    const arriving = this.active ? this.attack.troops() : this.startTroops;
+    if (
+      !resolveContacts(this.attack, this._owner, this.target, arriving, flow)
+    ) {
+      this.active = false;
+      return;
     }
 
     // Nothing next to the owner to conquer (no wilderness around them, or a
@@ -310,14 +217,47 @@ export class AttackExecution implements Execution {
 
     // A click inside a sealed pocket commits the actual post-merge force
     // before ordinary combat can spend it on the first tile.
-    if (flow && this.toConquer instanceof FocusedAttackQueue) {
-      retryQuickEnclosure(mg, this.attack, this.toConquer.focusTile);
+    if (flow && focus) {
+      retryQuickEnclosure(mg, this.attack, focus.focusTile);
       if (!this.attack.isActive()) {
         this.active = false;
         return;
       }
     }
+    this.updateRelation();
+  }
 
+  private canLaunch(): boolean {
+    // ALLIANCE CHECK — block attacks on friendly (ally or same team)
+    if (this.target.isPlayer()) {
+      const targetPlayer = this.target as Player;
+      if (this._owner.isFriendly(targetPlayer)) {
+        console.warn(
+          `${this._owner.displayName()} cannot attack ${targetPlayer.displayName()} because they are friendly (allied or same team)`,
+        );
+        return false;
+      }
+    }
+
+    if (this.target && this.target.isPlayer()) {
+      const targetPlayer = this.target as Player;
+      if (
+        targetPlayer.type() !== PlayerType.Bot &&
+        this._owner.type() !== PlayerType.Bot
+      ) {
+        // Don't let bots embargo since they can't trade anyway.
+        targetPlayer.addEmbargo(this._owner, true);
+        this.rejectIncomingAllianceRequests(targetPlayer);
+      }
+    }
+
+    if (this.target.isPlayer() && !this._owner.canAttackPlayer(this.target)) {
+      return false;
+    }
+    return true;
+  }
+
+  private updateRelation() {
     if (!this.target.isPlayer()) return;
     const difficulty = this.mg.config().gameConfig().difficulty;
     // Hitting back at whoever just attacked us doesn't anger them, except on Easy
@@ -356,8 +296,9 @@ export class AttackExecution implements Execution {
     this.attack.clearBorder();
     const flow = this.mg.troopFlow;
     const attack = this.attack;
-    if (this.toConquer instanceof FocusedAttackQueue) {
-      this.toConquer.prepare(
+    const focus = focusedQueue(this.toConquer);
+    if (focus) {
+      focus.prepare(
         this.mg,
         this._owner.borderTiles(),
         this.targetSmallID,
@@ -444,145 +385,48 @@ export class AttackExecution implements Execution {
       return;
     }
 
-    const flow = this.mg.troopFlow;
-    if (this.toConquer instanceof FocusedAttackQueue) {
-      const strength =
-        this._owner.type() === PlayerType.Human
-          ? this.mg.quickRuntime.focusStrength
-          : undefined;
-      if (
-        (strength !== undefined &&
-          this.toConquer.changeStrength(strength, this.targetSmallID)) ||
-        this.toConquer.needsReseed
-      ) {
-        this.refreshToConquer();
-      }
-    }
     const attack = this.attack;
-    if (
-      flow &&
-      targetPlayer &&
-      this.toConquer instanceof FocusedAttackQueue &&
-      this.toConquer.syncArrival(attack, this.targetSmallID, (t) =>
-        flow.supplies(attack, t),
-      )
-    ) {
-      this.refreshToConquer();
-    }
-    const wild =
-      flow && !targetPlayer && this.removeTroops && this.sourceTile === null
-        ? flow
-        : undefined;
-    const advanceLimit = wild
-      ? MARCH_DISTANCE
-      : flow
-        ? combatStride(troopCount)
-        : Infinity;
-    const depth =
-      wild?.wildernessDepth ?? (flow ? new Map<TileRef, number>() : undefined);
-    let deferred: number[] | undefined;
-    flow?.track(attack);
-    const spread =
-      !(this.toConquer instanceof FocusedAttackQueue) ||
-      this.toConquer.focusStrength < 100;
-    const openings = wild?.wildernessOpenings(attack);
-    if (openings && spread)
-      for (const source of openings) this.addNeighbors(source);
-    const jitter = this.random.nextInt(0, 5);
-    const share = targetPlayer ? flow?.beginAdvance(attack, ticks) : undefined;
-    const detached = targetPlayer
-      ? flow?.detachedDefense(targetPlayer)
-      : undefined;
-    const measure = () =>
-      wild
-        ? new WildernessAdvance(this.map, attack, this.toConquer, wild)
-        : undefined;
-    let wave = measure();
-    const borderSize = attack.borderSize() + jitter;
-    let rescanned = false;
-    let tickBudget = share?.time ?? 1;
-
-    while (tickBudget > 0) {
+    const advance = new AttackAdvance(
+      {
+        game: this.mg,
+        map: this.map,
+        attack,
+        owner: this._owner,
+        ownerID: this.ownerSmallID,
+        targetID: this.targetSmallID,
+        targetPlayer,
+        queue: this.toConquer,
+        paidLandOrder: this.removeTroops && this.sourceTile === null,
+        neighbors: this.nbuf,
+        refresh: () => this.refreshToConquer(),
+        addNeighbors: (tile) => this.addNeighbors(tile),
+      },
+      ticks,
+      this.random,
+      troopCount,
+    );
+    const { flow } = advance;
+    while (advance.hasTime) {
       if (troopCount < 1) {
         this.attack.delete();
         this.active = false;
         return;
       }
 
-      if (this.toConquer.size() === 0) {
-        // Keep the closing order available for this tick's pocket settlement.
-        if (deferred || (flow && tickBudget < (share?.time ?? 1))) break;
-        // A different order may have opened a new wilderness border while
-        // a rival closed this one. Retry once on the same supplied land.
-        // A single-point order never jumps to an unrelated pocket.
-        if (
-          flow &&
-          !rescanned &&
-          (targetPlayer
-            ? this.toConquer instanceof FocusedAttackQueue &&
-              this.toConquer.retryEnemy(this.targetSmallID)
-            : !(this.toConquer instanceof FocusedAttackQueue) ||
-              this.toConquer.retryWilderness())
-        ) {
-          rescanned = true;
-          this.refreshToConquer();
-          if (this.toConquer.size()) {
-            wave = measure();
-            continue;
-          }
-        } else if (!flow) this.refreshToConquer();
+      const tileToConquer = advance.next();
+      if (tileToConquer === "done") break;
+      if (tileToConquer === "retreat") {
         this.retreat();
         return;
       }
 
-      const arrival = this.toConquer.peekPriority();
-      if (wave && arrival > wave.lastArrival && tickBudget < 1) break;
-      if (
-        deferred &&
-        this.toConquer instanceof FocusedAttackQueue &&
-        this.toConquer.beyondArrival(arrival, deferred[0], advanceLimit)
-      )
-        break;
-      const tileToConquer = this.toConquer.dequeue();
-      this.attack.removeBorderTile(tileToConquer);
-
-      let steps = Infinity;
-      const numNeighbors = this.map.neighbors4(tileToConquer, this.nbuf);
-      for (let i = 0; i < numNeighbors; i++) {
-        if (
-          this.map.ownerID(this.nbuf[i]) === this.ownerSmallID &&
-          (!this.mg.troopFlow ||
-            this.mg.troopFlow.supplies(this.attack, this.nbuf[i]))
-        ) {
-          const distance = depth?.get(this.nbuf[i]) ?? 0;
-          steps = Math.min(steps, distance + 1);
-          if (steps === 1) break;
-        }
-      }
-      if (
-        this.map.ownerID(tileToConquer) !== this.targetSmallID ||
-        steps === Infinity
-      ) {
-        continue;
-      }
-      if (
-        !this.map.isLand(tileToConquer) ||
-        this.map.isImpassable(tileToConquer)
-      ) {
-        continue;
-      }
-      if (flow?.blockedByCounter(this.attack, tileToConquer)) continue;
-      if (steps > advanceLimit) {
-        (deferred ??= []).push(tileToConquer, arrival);
-        continue;
-      }
       // Focus chooses the next tile. Combat always uses the real armies.
       const input = this.attackLogicInput(
-        troopCount + (wave?.otherTroops ?? 0),
+        advance.force(troopCount),
         tileToConquer,
-        share?.borderSize ?? (wave ? wave.frontage + jitter : borderSize),
-        detached?.(tileToConquer),
-        targetPlayer && flow ? flow.preparedShare(attack, tileToConquer) : 0,
+        advance.frontage(),
+        advance.region(tileToConquer),
+        advance.preparedShare(tileToConquer),
       );
       const {
         attackerTroopLoss: cost,
@@ -594,17 +438,9 @@ export class AttackExecution implements Execution {
         this.retreat();
         return;
       }
-      depth?.set(tileToConquer, steps);
-      if (
-        flow &&
-        targetPlayer &&
-        this.toConquer instanceof FocusedAttackQueue &&
-        tileToConquer === this.toConquer.focusTile
-      )
-        this.toConquer.arrive(this.targetSmallID);
-      this.addNeighbors(tileToConquer, arrival);
-      tickBudget -=
-        wave?.fraction(input.attackTroops, tickFraction) ?? tickFraction;
+      advance.reach(tileToConquer);
+      this.addNeighbors(tileToConquer, advance.arrival);
+      advance.spend(input.attackTroops, tickFraction);
       troopCount -= cost;
       this.attack.setTroops(troopCount);
       if (targetPlayer) {
@@ -612,8 +448,7 @@ export class AttackExecution implements Execution {
         flow?.lost(targetPlayer, tileToConquer, lost, input.defender?.garrison);
       }
       this._owner.conquer(tileToConquer);
-      share?.pace.advance(tileToConquer, ticks, tickFraction);
-      flow?.advanced(this.attack, tileToConquer, cost);
+      advance.advanced(tileToConquer, cost, tickFraction);
       this.handleDeadDefender();
       // Settle on the closing step. A fast wave can otherwise spend the
       // pocket's budget outside its walls during the rest of this tick.
@@ -625,16 +460,7 @@ export class AttackExecution implements Execution {
         troopCount = this.attack.troops();
       }
     }
-    if (deferred) {
-      for (let i = 0; i < deferred.length; i += 2) {
-        const t = deferred[i];
-        if (this.map.ownerID(t) !== this.targetSmallID) continue;
-        this.attack.addBorderTile(t);
-        if (this.toConquer instanceof FocusedAttackQueue)
-          this.toConquer.requeue(t, deferred[i + 1]);
-        else this.toConquer.enqueue(t, deferred[i + 1]);
-      }
-    }
+    advance.finish();
   }
 
   private attackLogicInput(
@@ -702,14 +528,9 @@ export class AttackExecution implements Execution {
     const tickNow = this.mg.ticks(); // cache tick
     const defender =
       this.mg.troopFlow && this.target.isPlayer() ? this.target : null;
-    const broad =
-      this.toConquer instanceof FocusedAttackQueue
-        ? 1 - this.toConquer.focusStrength / 100
-        : 1;
-    const pausedArrival =
-      arrival && this.toConquer instanceof FocusedAttackQueue
-        ? this.toConquer.takePaused(tile)
-        : undefined;
+    const focus = focusedQueue(this.toConquer);
+    const broad = focus ? 1 - focus.focusStrength / 100 : 1;
+    const pausedArrival = arrival && focus ? focus.takePaused(tile) : undefined;
 
     const numNeighbors = this.map.neighbors4(tile, this.nbuf);
     for (let i = 0; i < numNeighbors; i++) {
