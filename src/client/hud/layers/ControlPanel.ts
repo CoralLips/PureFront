@@ -5,10 +5,7 @@ import {
   GameType,
   Gold,
 } from "@openfront/engine-api/game/GameTypes";
-import {
-  GameUpdateType,
-  type QuickRallyUpdate,
-} from "@openfront/engine-api/game/GameUpdates";
+import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
 import { ClientID } from "@openfront/engine-api/Schemas";
 import { Config } from "@openfront/engine-lib/configuration/Config";
 import { renderNumber, renderTroops } from "@openfront/engine-lib/Format";
@@ -19,19 +16,18 @@ import { customElement, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { Controller } from "../../Controller";
 import { AttackRatioEvent, FocusStrengthEvent } from "../../InputHandler";
+import { modeCapabilities } from "../../ModeCapabilities";
 import { UIState } from "../../UIState";
 import { USER_SETTINGS_CHANGED_EVENT, UserSettings } from "../../UserSettings";
 import { getGamesPlayed, translateText } from "../../Utils";
 import { GameView } from "../../view";
 import { PlayerView } from "../../view/PlayerView";
 import { goldCoinIcon, soldierIcon } from "../HotbarIcons";
+import { QuickPlayHudModel } from "../QuickPlayHudModel";
 import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
 const swordIcon = assetUrl("images/SwordIcon.svg");
 const FOCUS_STRENGTH_KEY = "territory.focusStrength";
 const FOCUS_STEP = 5;
-const MIN_ENCLOSURE_TILES = 20;
-const SHORTFALL_TICKS = 35;
-const OCCUPATION_TICKS = 25;
 
 @customElement("control-panel")
 export class ControlPanel extends LitElement implements Controller {
@@ -75,19 +71,7 @@ export class ControlPanel extends LitElement implements Controller {
   private _tutorialHighlight: TutorialHighlight | null = null;
 
   private _troopRateIsIncreasing: boolean = true;
-  private rally?: QuickRallyUpdate;
-  private enclosure: {
-    tiles: number;
-    tick: number;
-    shortfall?: { missing: number; cost: number };
-  } | null = null;
-  private occupation: {
-    tiles: number;
-    spent: number;
-    tick: number;
-    expires: number;
-    done: boolean;
-  } | null = null;
+  private quickHud = new QuickPlayHudModel();
 
   private _lastTroopIncreaseRate: number;
 
@@ -99,6 +83,10 @@ export class ControlPanel extends LitElement implements Controller {
   private _lastAttackTickByTarget: Map<number, number> = new Map();
   private static readonly BORDER_REFRESH_INTERVAL = 10; // recompute every 1s
   private static readonly ATTACK_THRESHOLD_TICKS = 15 * 10; // 15 seconds
+
+  private get mode() {
+    return modeCapabilities(this.game);
+  }
 
   connectedCallback() {
     super.connectedCallback();
@@ -116,7 +104,7 @@ export class ControlPanel extends LitElement implements Controller {
     try {
       return read();
     } catch (error) {
-      if (!this.game?.quickPlay) throw error;
+      if (!this.mode.tolerateUnavailableSettings) throw error;
       return fallback;
     }
   }
@@ -136,11 +124,9 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   init() {
-    this.rally = undefined;
-    this.enclosure = null;
-    this.occupation = null;
+    this.quickHud = new QuickPlayHudModel();
     this.eventBus.off(FocusStrengthEvent, this.onFocusStep);
-    if (this.game?.quickPlay) {
+    if (this.mode.focusSlider) {
       this._isVisible = false;
       this._notification = null;
       this.uiState.focusStrength = this.storedFocusStrength();
@@ -196,7 +182,7 @@ export class ControlPanel extends LitElement implements Controller {
     this.troopRate = config.troopIncreaseRate(player) * 10;
 
     const helpEnabled =
-      !this.game.quickPlay &&
+      this.mode.helpMessages &&
       this.readSetting(() => new UserSettings().helpMessages(), false);
 
     // Don't target veteran players
@@ -211,84 +197,15 @@ export class ControlPanel extends LitElement implements Controller {
       this._notification = this.computeNotification(player, config);
     }
 
-    if (this.game.quickPlay) this.updateQuickHints(player);
-    else this.updateGold(player);
-    this.requestUpdate();
-  }
-
-  private updateQuickHints(player: PlayerView) {
-    const updates = this.game.updatesSinceLastTick();
-    // A rally is a fresh measurement each tick, not a persistent notification.
-    this.rally = updates?.[GameUpdateType.QuickRally]?.find(
-      (event) => event.playerID === player.id(),
-    );
-    const payments = updates?.[GameUpdateType.QuickOccupation];
-    if (this.occupation || payments?.length) {
-      const tick = this.game.ticks();
-      if (this.occupation?.tick !== tick) {
-        for (const payment of payments ?? []) {
-          if (payment.playerID !== player.id()) continue;
-          if (!this.occupation || this.occupation.done)
-            this.occupation = {
-              tiles: 0,
-              spent: 0,
-              tick,
-              expires: 0,
-              done: false,
-            };
-          this.occupation.tiles += payment.tiles;
-          this.occupation.spent += payment.spent;
-          this.occupation.tick = tick;
-          this.occupation.expires = tick + OCCUPATION_TICKS;
-        }
-        if (this.occupation && tick >= this.occupation.expires)
-          this.occupation = null;
-      }
-      if (this.occupation && !this._attackingTroops)
-        this.occupation.done = true;
-    }
-    if (this.enclosure) {
-      // Share the hint line with the total cost, which already includes the pocket.
-      const duration = this.enclosure.shortfall
-        ? SHORTFALL_TICKS
-        : this.occupation
-          ? 10
-          : 30;
-      if (this.game.ticks() - this.enclosure.tick >= duration)
-        this.enclosure = null;
-    }
-    const events = updates?.[GameUpdateType.QuickEnclosure];
-    let tiles = 0;
-    for (const event of events ?? []) {
-      if (event.playerID === player.id()) tiles += event.tiles;
-    }
-    if (Math.abs(tiles) >= MIN_ENCLOSURE_TILES) {
-      this.enclosure = { tiles, tick: this.game.ticks() };
-      return;
-    }
-    // A second order can pay the bill in the very same tick. A warning
-    // must never replace its confirmation or become a paid tile count.
-    const gap = updates?.[GameUpdateType.QuickEnclosureShortfall]?.find(
-      (e) => e.playerID === player.id() && e.tiles >= MIN_ENCLOSURE_TILES,
-    );
-    if (gap) {
-      this.enclosure = {
-        tiles: gap.tiles,
-        tick: this.game.ticks(),
-        shortfall: { missing: gap.missing, cost: gap.cost },
-      };
-    }
-    // Allow the paid part of the push to be read after the longer warning.
-    if (
-      this.enclosure?.shortfall &&
-      this.occupation &&
-      this.occupation.tick >= this.enclosure.tick
-    ) {
-      this.occupation.expires = Math.max(
-        this.occupation.expires,
-        this.enclosure.tick + SHORTFALL_TICKS + 15,
+    if (this.mode.hud === "quick") {
+      this.quickHud.update(
+        this.game.updatesSinceLastTick(),
+        player,
+        this._attackingTroops,
+        () => this.game.ticks(),
       );
-    }
+    } else this.updateGold(player);
+    this.requestUpdate();
   }
 
   private updateGold(player: PlayerView) {
@@ -511,7 +428,7 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private async setFocusStrength(strength: number) {
-    if (!this.game?.quickPlay || !Number.isFinite(strength)) return;
+    if (!this.mode.focusSlider || !Number.isFinite(strength)) return;
     const rounded = Math.round(strength / FOCUS_STEP) * FOCUS_STEP;
     const value = Math.max(0, Math.min(100, rounded));
     if (value === this.uiState.focusStrength) return;
@@ -674,7 +591,7 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private renderGold(mobile: boolean) {
-    if (this.game?.quickPlay) return null;
+    if (!this.mode.gold) return null;
     const layout = mobile
       ? "justify-center p-1 gap-0.5 text-xs w-1/5"
       : "gap-1 text-sm py-0.5 px-1 min-w-[4.5rem]";
@@ -859,8 +776,8 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private renderQuickEnclosure() {
-    if (!this.enclosure) return null;
-    const { tiles, shortfall } = this.enclosure;
+    if (!this.quickHud.enclosure) return null;
+    const { tiles, shortfall } = this.quickHud.enclosure;
     if (shortfall) {
       return html`<span class="text-amber-200" data-quick-shortfall>
         ${translateText("quick_play.enclosure_shortfall", {
@@ -878,8 +795,8 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private renderQuickRally() {
-    const rally = this.rally;
-    if (!rally || this.enclosure) return null;
+    const rally = this.quickHud.rally;
+    if (!rally || this.quickHud.enclosure) return null;
     return html`<span class="text-cyan-200 font-semibold" data-quick-rally>
       ${translateText(
         rally.releasing ? "quick_play.rally_release" : "quick_play.rally",
@@ -898,23 +815,22 @@ export class ControlPanel extends LitElement implements Controller {
         ${this.renderQuickRally()}
         <span
           role="status"
-          class="font-semibold ${this.enclosure ? "" : "sr-only"}"
+          class="font-semibold ${this.quickHud.enclosure ? "" : "sr-only"}"
         >
           ${this.renderQuickEnclosure()}
         </span>
         ${
-          this.occupation && !this.enclosure
+          this.quickHud.occupation && !this.quickHud.enclosure
             ? html`<span class="text-slate-100" data-quick-occupation>
                 ${translateText(
-                  this.rally
+                  this.quickHud.rally
                     ? "quick_play.occupation_compact"
                     : "quick_play.occupation",
                   {
-                    count: this.occupation.tiles.toLocaleString(),
-                    troops: (this.occupation.spent / 10).toLocaleString(
-                      undefined,
-                      { maximumFractionDigits: 1 },
-                    ),
+                    count: this.quickHud.occupation.tiles.toLocaleString(),
+                    troops: (
+                      this.quickHud.occupation.spent / 10
+                    ).toLocaleString(undefined, { maximumFractionDigits: 1 }),
                   },
                 )}
               </span>`
@@ -1033,7 +949,7 @@ export class ControlPanel extends LitElement implements Controller {
         @contextmenu=${(e: MouseEvent) => e.preventDefault()}
       >
         ${
-          this.game?.quickPlay
+          this.mode.hud === "quick"
             ? this.renderQuickPlay()
             : html`
                 <div class="lg:hidden">${this.renderMobile()}</div>

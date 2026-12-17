@@ -1,7 +1,6 @@
 import { TileRef } from "@openfront/engine-api/game/GameMap";
 import {
   BuildableUnit,
-  PlayerID,
   PlayerType,
   Structures,
   UnitType,
@@ -32,6 +31,7 @@ import { reloadForUpdate, translateText } from "../client/Utils";
 import { MapLayerController } from "./controllers/MapLayerController";
 import { isDesktopShell } from "./DesktopShell";
 import { GameMetrics } from "./GameMetrics";
+import { guardTileAt, issueGroundOrder } from "./GroundOrders";
 import { createRenderer, GameRenderer } from "./hud/GameRenderer";
 import { goldRateTracker } from "./hud/layers/lib/GoldRateTracker";
 import { showInGameAlert } from "./InGameModal";
@@ -50,6 +50,7 @@ import {
   ToggleRenderDebugGuiEvent,
 } from "./InputHandler";
 import { rememberLobbyRoster } from "./LobbyRosterLevels";
+import { modeCapabilities } from "./ModeCapabilities";
 import { pagePin } from "./PagePin";
 import { groupTokenOf, loggableStartMessage } from "./PresenceGroup";
 import {
@@ -969,6 +970,10 @@ export class ClientGameRunner {
     this.lastMessageTime = Date.now();
   }
 
+  private get mode() {
+    return modeCapabilities(this.gameView);
+  }
+
   /**
    * Determines whether window closing should be prevented.
    *
@@ -1005,7 +1010,7 @@ export class ClientGameRunner {
       DoRetaliateAttackEvent,
       this.doRetaliateAttackMostRecent.bind(this),
     );
-    if (!this.gameView.quickPlay) {
+    if (this.mode.classicActions) {
       this.eventBus.on(AutoUpgradeEvent, this.autoUpgradeEvent.bind(this));
       this.eventBus.on(
         DoBoatAttackEvent,
@@ -1027,13 +1032,14 @@ export class ClientGameRunner {
 
     this.renderer.initialize();
     if (
-      this.gameView.quickPlay &&
+      this.mode.guardBrush &&
       this.transport.isLocal &&
       !this.lobby.spectator &&
       !this.gameView.config().isReplay()
     ) {
       this.input.initialize({
-        tileAt: (x, y) => this.guardTileAt(x, y),
+        tileAt: (x, y) =>
+          guardTileAt(this.gameView, this.renderer, this.isActive, x, y),
         paint: (tile, phase) => this.doGroundAttack(tile, phase),
       });
       this.eventBus.on(PauseGameIntentEvent, this.onQuickPause);
@@ -1052,7 +1058,7 @@ export class ClientGameRunner {
           this.lobby.gameStartInfo.gameID,
           this.clientID,
           false,
-          !this.gameView.quickPlay,
+          this.mode.showDiscordOnCrash,
         );
         console.error(gu.stack);
         this.stop();
@@ -1211,7 +1217,7 @@ export class ClientGameRunner {
                 (i) => i.type !== "toggle_pause",
               ),
             });
-          } else if (this.gameView.quickPlay) {
+          } else if (this.mode.focusSlider) {
             // Sample the local slider once per turn, even without another tap.
             this.worker.sendTurn(
               message.turn,
@@ -1283,7 +1289,7 @@ export class ClientGameRunner {
     if (this.gameView.inSpawnPhase()) {
       return;
     }
-    if (this.gameView.quickPlay) {
+    if (this.mode.directLandOrders) {
       this.doGroundAttack(tile);
       return;
     }
@@ -1455,33 +1461,13 @@ export class ClientGameRunner {
     this.input.setQuickPaused(event.paused);
   };
 
-  private guardTileAt(x: number, y: number): TileRef | null {
-    const game = this.gameView;
-    const me = game.myPlayer();
-    if (
-      !this.isActive ||
-      game.inSpawnPhase() ||
-      !me?.isAlive() ||
-      this.renderer.uiState.ghostStructure !== null
-    )
-      return null;
-    const cell = this.renderer.transformHandler.screenToWorldCoordinates(x, y);
-    if (!game.isValidCoord(cell.x, cell.y)) return null;
-    const tile = game.ref(cell.x, cell.y);
-    return game.isLand(tile) &&
-      !game.isImpassable(tile) &&
-      game.ownerID(tile) === me.smallID()
-      ? tile
-      : null;
-  }
-
   private doGroundAttack(
     tile = this.getTileUnderCursor(),
     paint?: SendAttackIntentEvent["paint"],
   ): void {
     if (
       tile === null ||
-      (this.gameView.quickPlay && !this.gameView.isLand(tile))
+      (this.mode.directLandOrders && !this.gameView.isLand(tile))
     ) {
       return;
     }
@@ -1493,48 +1479,15 @@ export class ClientGameRunner {
       this.myPlayer = myPlayer;
     }
 
-    // A quick-play tap is a direct order. Don't redirect it if the border
-    // moves while the worker is checking whether the attack is possible.
-    const selection = this.gameView.quickPlay
-      ? {
-          targetID: this.gameView.owner(tile).id(),
-          ratio: this.renderer.uiState.attackRatio,
-          strength: this.renderer.uiState.focusStrength,
-        }
-      : null;
-    const myPlayer = this.myPlayer;
-    if (paint && (!this.isActive || selection?.targetID !== myPlayer.id()))
-      return;
-    const sendOrder = (targetID: PlayerID | null) => {
-      const ratio = selection?.ratio ?? this.renderer.uiState.attackRatio;
-      this.eventBus.emit(
-        new SendAttackIntentEvent(
-          targetID,
-          myPlayer.troops() * ratio,
-          selection ? tile : undefined,
-          selection?.strength,
-          paint,
-        ),
-      );
-    };
-    // Rallying on our own land is not an attackable action in the worker.
-    if (selection && selection.targetID === myPlayer.id()) {
-      if (myPlayer.isAlive() && !this.gameView.config().isReplay()) {
-        sendOrder(selection.targetID);
-      }
-      return;
-    }
-    myPlayer
-      .actions(tile, null)
-      .then((actions) => {
-        if (!actions.canAttack || !this.isActive) return;
-        const targetID = this.gameView.owner(tile).id();
-        if (selection && selection.targetID !== targetID) return;
-        sendOrder(targetID);
-      })
-      .catch((error) => {
-        console.warn("Failed to check ground attack actions:", error);
-      });
+    issueGroundOrder(
+      this.gameView,
+      this.renderer,
+      this.eventBus,
+      this.myPlayer,
+      () => this.isActive,
+      tile,
+      paint,
+    );
   }
 
   private doRetaliateAttackMostRecent(): void {
