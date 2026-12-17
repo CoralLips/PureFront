@@ -22,6 +22,9 @@ const strokeState = z.object({
   path: z.boolean(),
   area: z.number(),
   lost: z.number(),
+  // A capture after this tick's redistribution must wake the next tick.
+  // Older snapshots and unmodified strokes have no pending work.
+  eroded: z.literal(true).optional(),
   tiles: zTiles(),
   weights: z.custom<Float64Array>((a) => a instanceof Float64Array),
 });
@@ -55,7 +58,6 @@ function available(s: Stroke) {
 
 export class GuardField {
   private strokes: Stroke[] = [];
-  private eroded = false;
 
   constructor(private readonly map: GameMap) {}
 
@@ -167,14 +169,17 @@ export class GuardField {
       s.ink.delete(tile);
       s.lost += w;
       s.area = Math.max(0, s.area - w);
-      this.eroded = true;
+      s.eroded = true;
     }
   }
 
   tick() {
-    let changed = this.eroded;
-    this.eroded = false;
+    let changed = false;
     for (const s of this.strokes) {
+      if (s.eroded) {
+        changed = true;
+        delete s.eroded;
+      }
       s.age++;
       if (s.age > hold(s) || !s.ink.size) changed = true;
     }

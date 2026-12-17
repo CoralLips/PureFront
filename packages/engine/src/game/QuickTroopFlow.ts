@@ -221,7 +221,7 @@ export class QuickTroopFlow {
 
   snapshot(w: SnapshotWriter): FlowState {
     return {
-      mass: this.field.mass,
+      mass: this.field.mass.slice(),
       paces: this.pacing.snapshot(),
       ...(this.game.quickRuntime.focusStrength !== undefined && {
         strength: this.game.quickRuntime.focusStrength,

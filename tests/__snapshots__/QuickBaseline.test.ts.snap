@@ -69,9 +69,9 @@ exports[`quick-play behavior at the refactor boundary > held 1`] = `
     388,
   ],
   "defender": 19557.4,
-  "lastSnapshot": "4c45c19d65b6f8fb1f567510b6b95b516bd3d77bf2c0ba7f55b955780a833643",
+  "lastSnapshot": "885a7a340ba5e0251b9bdce96502a24eb782acbab47bab8958b8ae0190c7fe6c",
   "spent": 6019.587534936322,
-  "trace": "86616b2dd5250a7164307a8aac72b294bf4b609fae5eb7e720c670217889382c",
+  "trace": "f29794841b546181d4a49281fd6f8682135493f1b0faaf34ab7814f49b8dc3e2",
 }
 `;
 
@@ -84,9 +84,9 @@ exports[`quick-play behavior at the refactor boundary > line 1`] = `
     462,
   ],
   "defender": 19504.8,
-  "lastSnapshot": "e6c9c0b0179fdf5cafa83e529c8a1708ef5788c1158fac6b151f2f38c94b914c",
+  "lastSnapshot": "9824397b9fca7004f7213381ab98d284966be385b530dbf2f3287a410d20b67a",
   "spent": 6159.80238438947,
-  "trace": "b0867f77dfa0c6c6e40ad4515f1e2781845343df03bb835ef38f591c203e1ec4",
+  "trace": "9f41e0e1d91ca9abfdda6668fdbc09e15f14e95cb30a35748a131696f101cef1",
 }
 `;
 
