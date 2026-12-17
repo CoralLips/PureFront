@@ -1,9 +1,32 @@
 import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
+import { snapshotGame } from "@openfront/engine/snapshot/GameSnapshot";
 import { describe, expect, it } from "vitest";
 import { quickBoard } from "./util/QuickBoard";
-import { expectSnapshotRoundTrip } from "./util/Snapshot";
+import {
+  bytesEqual,
+  expectSnapshotRoundTrip,
+  roundTrip,
+} from "./util/Snapshot";
 
 describe("guard and rally orders on disconnected land", () => {
+  it("does not reuse an enemy's shore label after losing a stroke endpoint", async () => {
+    const b = await quickBoard({ river: true });
+    b.order(b.west, 0, 0, 40_000, 100, "start");
+    b.tick();
+    // The old component keeps its cached label. The enemy can now seed
+    // its own component with that very same tile until a save is reloaded.
+    b.east.conquer(b.tile(0, 0));
+    b.order(b.east, 150, 50, 40_000, 100, "start");
+    b.tick();
+    b.order(b.west, 50, 50, 40_000, 100, "move");
+    const { restored } = await roundTrip(b.g, "big_plains");
+    b.tick();
+    restored.executeNextTick();
+    expect(bytesEqual(snapshotGame(b.g), snapshotGame(restored))).toBe(true);
+    expect(b.at(25, 25)).toBeCloseTo(b.at(95, 95), 9);
+    expect(b.at(50, 50)).toBeGreaterThan(b.at(25, 25));
+  });
+
   it("replaces only the local rally and leaves the other wave free to fade", async () => {
     const b = await quickBoard({ river: true });
     const control = await quickBoard({ river: true });

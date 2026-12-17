@@ -108,7 +108,11 @@ export class GuardField {
     const map = this.map;
     const old = this.strokes[this.strokes.length - 1];
     const pulse = phase === "pulse";
-    const sameShore = (s: Stroke) => !labels || labels[s.tile] === labels[tile];
+    // A cached component label is meaningful only on the owner's land.
+    // A captured endpoint can now carry the same number for another player.
+    const sameShore = (s: Stroke) =>
+      !labels ||
+      (map.ownerID(s.tile) === p.smallID() && labels[s.tile] === labels[tile]);
     const start =
       phase === "start" ||
       pulse ||
