@@ -363,7 +363,8 @@ describe("quick-play area per tick", () => {
     expect(await push(555_000, 100)).toBeLessThan(narrow);
   });
 
-  it("preserves the original opening and charges the same amount along every bearing", async () => {
+  it("trades early area for depth and pays the same final terrain cost", async () => {
+    const opening = [];
     let east = 0;
     for (const focus of [0, 20, 50, 95, 99, 100]) {
       const { game, west, complete } = await expansion(5_000, focus, { x: 50 });
@@ -376,12 +377,14 @@ describe("quick-play area per tick", () => {
           9, 47, 147, 249, 294, 312,
         ]);
       }
-      // A point launch needs a few ticks to widen. At two seconds all
-      // openings should be within 10% of the original paid area.
-      expect(Math.abs(area[20] - 189)).toBeLessThan(19);
-      expect(Math.abs(area.length - 1 - 55)).toBeLessThanOrEqual(6);
-      expect(west.troops()).toBe(8);
       const paid = [...west.tiles()].filter((t) => !start.has(t));
+      if (focus === 0 || focus === 50 || focus === 100) {
+        const depth =
+          Math.max(...paid.slice(0, area[20]).map((t) => game.x(t))) - 53;
+        opening.push([focus, area[20], depth]);
+      }
+      expect(area[area.length - 1]).toBe(312);
+      expect(west.troops()).toBe(8);
       const toward = paid.filter((t) => game.x(t) > 50).length;
       expect(toward).toBeGreaterThan(east);
       east = toward;
@@ -391,15 +394,24 @@ describe("quick-play area per tick", () => {
         expect(new Set(paid.map((t) => game.y(t))).size).toBeGreaterThan(10);
       }
     }
+    // Locked focus, cells after two seconds, furthest paid eastward step.
+    expect(opening).toEqual([
+      [0, 189, 4],
+      [50, 168, 6],
+      [100, 118, 15],
+    ]);
   });
 
   it("does not restart a narrow tip for each token reinforcement", async () => {
     async function run(extra: number) {
       const { game, west, advance } = await expansion(21_000, 100, { x: 50 });
       advance(20_000);
-      for (let t = 1; t < 80; t++) advance(t <= 48 && t % 6 === 0 ? extra : 0);
+      let ticks = 0;
+      while (west.outgoingAttacks().length && ++ticks <= 120)
+        advance(ticks <= 48 && ticks % 6 === 0 ? extra : 0);
       expect(west.outgoingAttacks()).toHaveLength(0);
       return {
+        ticks,
         area: west.numTilesOwned(),
         tip: Math.max(...[...west.tiles()].map((t) => game.x(t))),
       };
@@ -407,6 +419,7 @@ describe("quick-play area per tick", () => {
     const original = await run(0);
     const reinforced = await run(1);
     expect(reinforced.area).toBe(original.area);
+    expect(Math.abs(reinforced.ticks - original.ticks)).toBeLessThanOrEqual(1);
     // Tick rounding can change which equal-priority tile is taken last.
     expect(Math.abs(reinforced.tip - original.tip)).toBeLessThanOrEqual(1);
   });
@@ -470,7 +483,7 @@ describe("quick-play area per tick", () => {
       return { ticks, tip };
     }
     const steady = await run(0, 0);
-    expect(steady.ticks[steady.ticks.length - 1][0]).toBe(87);
+    expect(steady.ticks[steady.ticks.length - 1][0]).toBe(90);
     expect(steady.tip).toBeGreaterThan(10);
     for (const [dx, dy] of [
       [4, 0],
@@ -562,22 +575,28 @@ describe("quick-play area per tick", () => {
       baseline = await run(0);
     });
     it.each([50, 95, 100, "live"] as const)(
-      "respects the locked combat strength and paid terrain budget at %s focus",
+      "keeps direction locked and pays for every tile at %s focus",
       async (focus) => {
         const result = await run(focus);
         if (focus === 100)
           expect(result.toward).toBeGreaterThan(baseline.toward + 0.3);
         if (enemy) {
-          // A live slider change cannot retroactively boost the 0% order.
+          // The slider cannot change an order already in flight. The
+          // same number of troops buy the same number of contested cells.
           if (focus === "live") expect(result.ticks).toEqual(baseline.ticks);
           else {
-            expect(result.ticks[1].gained).toBeGreaterThan(
+            expect(result.ticks[1].gained).toBeLessThan(
               baseline.ticks[1].gained,
             );
-            expect(result.ticks.length).toBeLessThan(baseline.ticks.length);
-            expect(
-              result.ticks[result.ticks.length - 1].gained,
-            ).toBeGreaterThan(baseline.ticks[baseline.ticks.length - 1].gained);
+            expect(result.ticks.length).toBeGreaterThan(baseline.ticks.length);
+            const end = result.ticks[result.ticks.length - 1];
+            const ordinary = baseline.ticks[baseline.ticks.length - 1];
+            expect(end.gained).toBe(ordinary.gained);
+            expect(end.lost).toBe(ordinary.lost);
+            // A different last engagement can leave a different balance.
+            expect(Math.abs(end.spent - ordinary.spent)).toBeLessThan(
+              ordinary.spent / ordinary.gained,
+            );
           }
           for (const { gained, spent } of result.ticks) {
             expect(spent).toBeGreaterThanOrEqual(gained * 16);
@@ -590,7 +609,12 @@ describe("quick-play area per tick", () => {
           expect(result.ticks.length).toBeGreaterThan(
             baseline.ticks.length * 0.75,
           );
-          expect(result.ticks.length).toBeLessThan(baseline.ticks.length * 1.5);
+          // A fresh, independently aimed reinforcement pays for a
+          // separate one-cell start and a second trail of residual troops.
+          const independent = focus === "live" && extra > 0;
+          expect(result.ticks.length).toBeLessThan(
+            baseline.ticks.length * (independent ? 1.75 : 1.5),
+          );
         }
       },
     );
@@ -767,7 +791,8 @@ describe("quick-play area per tick", () => {
     const reference = even.complete(4_000);
     const result = narrow.complete(4_000);
     expect(result[result.length - 1]).toBe(reference[reference.length - 1]);
-    expect(Math.abs(result.length - reference.length)).toBeLessThan(10);
+    expect(result.length).toBeGreaterThan(reference.length);
+    expect(result.length).toBeLessThan(1.5 * reference.length);
   });
 
   it("applies the same depth limit to an AI and a zero-focus human when a broad front narrows to one tile", async () => {

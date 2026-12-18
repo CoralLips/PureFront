@@ -24,6 +24,23 @@ export function settleQuickGate(game: Game, player: Player, tile: TileRef) {
   return true;
 }
 
+// Normal combat and pocket captures must settle the same way even if
+// the last capture ends the game and there is no following tick.
+export function settleDefeatedOrders(game: Game, defender: Player) {
+  const flow = game.troopFlow;
+  for (const attack of defender.outgoingAttacks()) {
+    flow?.feedback.end(attack, "cut_off");
+    attack.delete();
+  }
+  for (const attack of defender.incomingAttacks()) {
+    // An already ordered withdrawal still pays the usual penalty.
+    if (flow && (attack.retreating() || attack.retreated())) continue;
+    if (flow) flow.refund(attack, attack.troops());
+    else attack.attacker().addTroops(attack.troops());
+    attack.delete();
+  }
+}
+
 /** Recheck just the clicked component. The ring may since have reopened. */
 export function retryQuickEnclosure(game: Game, order: Attack, tile: TileRef) {
   searchFor(game.map()).check(game, order.attacker(), [tile], order);
@@ -125,16 +142,7 @@ class EnclosureSearch {
     }
     // One order can seal several pockets. Refund its balance only after
     // charging all the pockets it can afford, even if the first kills its target.
-    const flow = game.troopFlow;
-    for (const defender of defeated) {
-      for (const attack of defender.incomingAttacks()) {
-        // A withdrawal still pays its normal penalty on its original schedule.
-        if (flow && (attack.retreating() || attack.retreated())) continue;
-        if (flow) flow.refund(attack, attack.troops());
-        else attack.attacker().addTroops(attack.troops());
-        attack.delete();
-      }
-    }
+    for (const defender of defeated) settleDefeatedOrders(game, defender);
   }
 
   private hasWalls(seed: TileRef, id: number): boolean {
@@ -215,7 +223,6 @@ class EnclosureSearch {
         continue;
       }
       game.conquerPlayer(player, defender);
-      for (const attack of defender.outgoingAttacks()) attack.delete();
       defeated.push(defender);
     }
     for (let i = 0; i < count; i++) player.conquer(this.queue[i]);

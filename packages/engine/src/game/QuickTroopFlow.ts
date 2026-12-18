@@ -1,10 +1,12 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
+import type { QuickAttackReason } from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
 import type {
   SnapshotReader,
   SnapshotWriter,
 } from "../snapshot/SnapshotContext";
 import type { Attack, Game, Player } from "./Game";
+import { QuickAttackFeedback } from "./QuickAttackFeedback";
 import { QuickDefenseOrders } from "./QuickDefenseOrders";
 import { QuickDensityView } from "./QuickDensityView";
 import { QuickFrontTracker } from "./QuickFrontTracker";
@@ -25,6 +27,7 @@ export class QuickTroopFlow {
   private readonly tracker: QuickFrontTracker;
   private readonly pacing: QuickPaceRegistry;
   private readonly occupation: QuickOccupation;
+  readonly #feedback: QuickAttackFeedback;
   // Cleared at the tick boundary. Overlapping orders cannot use a tile
   // just reached by another wilderness order as a fresh launch site.
   readonly wildernessDepth = new Map<TileRef, number>();
@@ -47,6 +50,7 @@ export class QuickTroopFlow {
       this.land,
       this.densityView.invalidate,
     );
+    this.#feedback = new QuickAttackFeedback(this.tracker);
     this.pacing = new QuickPaceRegistry(game, this.land, this.tracker);
     this.occupation = new QuickOccupation(game, this.land, this.tracker);
   }
@@ -69,7 +73,16 @@ export class QuickTroopFlow {
     this.defense.rally(player, tile, troops, strength);
   }
 
+  get feedback() {
+    return this.#feedback;
+  }
+
+  attackFeedback(player: Player) {
+    return this.#feedback.view(player);
+  }
+
   tick() {
+    this.#feedback.clear();
     this.field.settleAll();
     this.defense.prepare();
     this.tracker.tick();
@@ -147,8 +160,17 @@ export class QuickTroopFlow {
     return this.tracker.preparedShare(attack, tile);
   }
 
-  merge(attack: Attack): Attack {
-    return this.tracker.merge(attack);
+  reinforcement(owner: Player, target: number, tile: TileRef) {
+    return this.tracker.reinforcement(
+      owner,
+      target,
+      tile,
+      this.occupation.capturedBy(tile),
+    );
+  }
+
+  merge(attack: Attack, reinforcement?: Attack): Attack {
+    return this.tracker.merge(attack, reinforcement);
   }
 
   wildernessOpenings(attack: Attack) {
@@ -186,12 +208,25 @@ export class QuickTroopFlow {
     this.tracker.track(attack);
   }
 
-  refund(attack: Attack, amount: number) {
-    this.field.refund(
+  refund(
+    attack: Attack,
+    amount: number,
+    reason: QuickAttackReason = "completed",
+    contact?: TileRef,
+    fallback?: TileRef | null,
+  ) {
+    const front = this.tracker.fronts.get(attack);
+    const cut =
+      front &&
+      this.game.map().ownerID(front.origin) !== attack.attacker().smallID();
+    const returned = this.field.refund(
       attack.attacker(),
       amount,
-      this.tracker.fronts.get(attack),
+      front,
+      fallback,
     );
+    this.#feedback.end(attack, cut ? "cut_off" : reason, returned, contact);
+    return returned;
   }
 
   contact(player: Player, target: number) {
@@ -206,12 +241,16 @@ export class QuickTroopFlow {
     return this.tracker.visibleFront(attack);
   }
 
+  defenseAnchors(player: Player) {
+    return this.defense.anchors(player);
+  }
+
   clashLoss(attack: Attack, other: Attack, arriving: number) {
     return this.tracker.clashLoss(attack, other, arriving);
   }
 
-  blockedByCounter(attack: Attack, tile: TileRef): boolean {
-    return this.tracker.blockedByCounter(attack, tile);
+  blockedByCounter(attack: Attack, tile: TileRef, contestedOnly = false) {
+    return this.tracker.blockedByCounter(attack, tile, contestedOnly);
   }
 
   view(): Uint8Array | undefined {

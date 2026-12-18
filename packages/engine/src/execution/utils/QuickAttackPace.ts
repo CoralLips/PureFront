@@ -11,6 +11,15 @@ import { z } from "zod";
 import type { Attack } from "../../game/Game";
 import { FlatBinaryHeap } from "./FlatBinaryHeap";
 
+// A point attack trades up to a third of the parallel lanes for depth.
+// Keep the first lane in full, even in a one-cell pass. Both wilderness
+// and combat use the order's locked strength, never the live slider.
+export function parallelFrontage(contacts: number, strength: number) {
+  if (contacts <= 1 || !strength) return contacts;
+  const focus = strength / 100;
+  return contacts - (contacts - 1) * ((focus * Math.sqrt(focus)) / 3);
+}
+
 // Maximum land depth reached in one combat tick, shared by the column
 // and the search for a friendly wave that just overtook it.
 export function combatStride(troops: number) {
@@ -69,6 +78,7 @@ export class QuickAttackPace {
   #priority?: Attack;
   #remaining = 0;
   #width = 0;
+  #contacts = 0;
   #allocated = 0;
   #total = 0;
   private readonly sources = new Set<TileRef>();
@@ -160,10 +170,11 @@ export class QuickAttackPace {
     return true;
   }
 
-  beginTick(tick: number, attack: Attack, lanes: () => Attack[]) {
+  beginTick(tick: number, attack: Attack, lanes: () => Attack[], strength = 0) {
     if (this.#tick !== tick) {
       this.#tick = tick;
-      this.#width = Math.max(1, this.border.size + this.random.nextInt(0, 5));
+      this.#contacts = this.border.size;
+      this.#width = Math.max(1, this.#contacts + this.random.nextInt(0, 5));
       this.#remaining = 1;
       const orders = lanes();
       this.#total = orders.reduce((sum, order) => sum + order.troops(), 0);
@@ -180,11 +191,18 @@ export class QuickAttackPace {
       this.#allocated >= this.#total
         ? this.#remaining
         : Math.min(this.#remaining, troops / this.#total);
-    // The clock is shared, the fighting force is not. An order on the far
-    // flank must never discount the price of a tile on this front.
+    // Keep the unsteered width as a ceiling: flanks created by a
+    // column cannot accelerate its next step. A narrow live contact
+    // cannot deploy a wider line than it actually has.
+    const contacts = strength
+      ? Math.min(this.#contacts, attack.borderSize())
+      : this.#contacts;
     return {
       pace: this,
-      borderSize: this.#width,
+      borderSize: Math.max(
+        1,
+        parallelFrontage(contacts, strength) + (this.#width - this.#contacts),
+      ),
       time,
     };
   }

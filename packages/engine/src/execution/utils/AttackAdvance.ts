@@ -37,6 +37,9 @@ export class AttackAdvance {
   private wave: WildernessAdvance | undefined;
   private deferred?: number[];
   private rescanned = false;
+  // A temporary interception must not shrink the arrival radius of a disk.
+  private blocked?: Map<TileRef, number>;
+  private contestedOnly = false;
   private steps = 0;
   private tickBudget: number;
   arrival = 0;
@@ -110,6 +113,14 @@ export class AttackAdvance {
       (this.flow && this.tickBudget < (this.share?.time ?? 1))
     )
       return "done";
+    if (this.blocked) {
+      // Once, when the entire turn is contested, resolve right of way
+      // using survivors. Otherwise leave the contact for the next tick.
+      if (this.contestedOnly) return "done";
+      this.contestedOnly = true;
+      this.restoreBlocked();
+      return "retry";
+    }
     if (
       this.flow &&
       !this.rescanned &&
@@ -165,11 +176,19 @@ export class AttackAdvance {
       if (!map.isLand(tileToConquer) || map.isImpassable(tileToConquer)) {
         continue;
       }
-      if (flow?.blockedByCounter(attack, tileToConquer)) continue;
+      if (flow?.blockedByCounter(attack, tileToConquer, this.contestedOnly)) {
+        // A cell can be queued from multiple neighbours. Retain its best
+        // priority only once, without paying for the cell or another clash.
+        this.blocked ??= new Map();
+        if (!this.blocked.has(tileToConquer))
+          this.blocked.set(tileToConquer, arrival);
+        continue;
+      }
       if (steps > advanceLimit) {
         (this.deferred ??= []).push(tileToConquer, arrival);
         continue;
       }
+      this.contestedOnly = false;
       this.steps = steps;
       this.arrival = arrival;
       return tileToConquer;
@@ -226,17 +245,29 @@ export class AttackAdvance {
     this.flow?.advanced(this.ctx.attack, tile, cost);
   }
 
+  private requeue(tile: TileRef, priority: number) {
+    const { map, attack, targetID, queue } = this.ctx;
+    if (map.ownerID(tile) !== targetID) return;
+    attack.addBorderTile(tile);
+    if (queue instanceof FocusedAttackQueue) queue.requeue(tile, priority);
+    else queue.enqueue(tile, priority);
+  }
+
+  private restoreBlocked() {
+    if (!this.blocked) return;
+    for (const [tile, priority] of this.blocked) this.requeue(tile, priority);
+    this.blocked = undefined;
+  }
+
   finish() {
+    this.flow?.feedback.wait(
+      this.ctx.attack,
+      this.blocked?.keys().next().value,
+    );
+    this.restoreBlocked();
     const { deferred } = this;
     if (!deferred) return;
-    const { map, attack, targetID, queue } = this.ctx;
-    for (let i = 0; i < deferred.length; i += 2) {
-      const t = deferred[i];
-      if (map.ownerID(t) !== targetID) continue;
-      attack.addBorderTile(t);
-      if (queue instanceof FocusedAttackQueue)
-        queue.requeue(t, deferred[i + 1]);
-      else queue.enqueue(t, deferred[i + 1]);
-    }
+    for (let i = 0; i < deferred.length; i += 2)
+      this.requeue(deferred[i], deferred[i + 1]);
   }
 }

@@ -289,7 +289,11 @@ export class GameRunner {
     }
 
     const packedTileUpdates = this.game.drainPackedTileUpdates();
-    const quickTroopDensity = this.game.troopFlow?.view();
+    const flow = this.game.troopFlow;
+    const quickTroopDensity = flow?.view();
+    const client = this.execManager.clientID;
+    const viewer =
+      flow && client !== undefined ? this.game.playerByClientID(client) : null;
     const packedMotionPlans = this.game.drainPackedMotionPlans();
     const packedPlayerUpdates = this.game.drainPackedPlayerUpdates();
     const packedAttackUpdates = this.game.drainPackedAttackUpdates();
@@ -301,6 +305,11 @@ export class GameRunner {
       tick: this.game.ticks(),
       packedTileUpdates,
       ...(quickTroopDensity && { quickTroopDensity }),
+      ...(flow &&
+        viewer && {
+          quickAttackFeedback: flow.attackFeedback(viewer),
+          quickDefenseAnchors: flow.defenseAnchors(viewer),
+        }),
       ...(packedMotionPlans ? { packedMotionPlans } : {}),
       ...(packedPlayerUpdates ? { packedPlayerUpdates } : {}),
       ...(packedAttackUpdates ? { packedAttackUpdates } : {}),

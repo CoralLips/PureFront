@@ -18,6 +18,46 @@ import {
   WarshipState,
 } from "./GameTypes";
 
+export type QuickAttackReason =
+  | "advancing"
+  | "breakthrough"
+  | "heavy_defense"
+  | "counter_clash"
+  | "cut_off"
+  | "insufficient_troops"
+  | "target_lost"
+  | "no_path"
+  | "merged"
+  | "completed";
+
+/** One tick of the viewer's own orders. Troop amounts use the engine's
+ * native units (10 per displayed soldier). Ended orders appear once. */
+export interface QuickAttackFeedbackUpdate {
+  playerID: PlayerID;
+  attackID?: string;
+  contactTile: TileRef;
+  state: "advancing" | "waiting" | "ended";
+  reason: QuickAttackReason;
+  advancedTiles: number;
+  spentTroops: number;
+  returnedTroops: number;
+  availableTroops?: number;
+}
+
+export interface QuickDefenseAnchorUpdate {
+  playerID: PlayerID;
+  tile: TileRef;
+  kind: "rally" | "guard";
+  /** Share of the local reserve concentrated by this order (0–100%),
+   * including charge, erosion and fade. */
+  strength: number;
+  /** Current garrison relative to an even deployment across owned land. */
+  densityRatio: number;
+  phase: "gathering" | "holding" | "fading";
+  /** Time until the order fully expires, including its fade. */
+  remainingTicks: number;
+}
+
 export interface GameUpdateViewData {
   tick: number;
   updates: GameUpdates;
@@ -31,6 +71,10 @@ export interface GameUpdateViewData {
   /** Quick play only. Row-major local troop concentration. 0 = no tint,
    * 128 = evenly held, 255 = massed. Omitted frames retain the last field. */
   quickTroopDensity?: Uint8Array;
+  /** Ephemeral receipts, including refused orders without an attack ID. */
+  quickAttackFeedback?: QuickAttackFeedbackUpdate[];
+  /** Own live positions only. An empty list clears the previous frame. */
+  quickDefenseAnchors?: QuickDefenseAnchorUpdate[];
   /**
    * Optional packed motion plan records.
    *

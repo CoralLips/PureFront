@@ -1,6 +1,8 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import { TerrainType } from "@openfront/engine-api/game/GameTypes";
 import { landOccupationCost } from "../configuration/EngineConfig";
+import { combatStride } from "../execution/utils/QuickAttackPace";
+import { MARCH_DISTANCE } from "../execution/utils/WildernessAdvance";
 import type { Attack, Game, Player } from "./Game";
 import { wildernessPath } from "./QuickLandLinks";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
@@ -107,9 +109,68 @@ export class QuickFrontTracker {
     added.delete();
   }
 
+  // A same-tick payment identifies the exact wave, even after a fast
+  // advance. For a delayed click, require a live contact within one step
+  // of travel along friendly land. A point queue's border set alone can
+  // include untouched contacts along the entire mainland.
+  reinforcement(owner: Player, target: number, tile: TileRef, payer?: Attack) {
+    let best = Infinity;
+    let match: { attack: Attack; origin: TileRef } | undefined;
+    for (const attack of payer ? [payer] : owner.outgoingAttacks()) {
+      if (
+        attack.attacker() !== owner ||
+        attack.target().smallID() !== target ||
+        !attack.isActive() ||
+        attack.retreating() ||
+        attack.retreated()
+      )
+        continue;
+      const front = this.fronts.get(attack);
+      if (!front || !this.supplies(attack, tile)) continue;
+      if (!payer) {
+        const reach = attack.target().isPlayer()
+          ? combatStride(attack.troops())
+          : MARCH_DISTANCE;
+        this.land.flood(owner.smallID(), tile, reach);
+        if (
+          front.strength === 100 &&
+          this.land.marks[front.origin] !== this.land.stamp
+        )
+          continue;
+      }
+      for (const t of attack.borderTiles()) {
+        if (
+          this.map.ownerID(t) !== target ||
+          !this.map.isLand(t) ||
+          this.map.isImpassable(t)
+        )
+          continue;
+        const n = this.map.neighbors4(t, this.land.sides);
+        for (let i = 0; i < n; i++) {
+          const edge = this.land.sides[i];
+          if (payer) {
+            if (this.supplies(attack, edge))
+              return { attack, origin: front.origin };
+          } else if (
+            this.land.marks[edge] === this.land.stamp &&
+            this.land.distance[edge] < best
+          ) {
+            best = this.land.distance[edge];
+            match = { attack, origin: front.origin };
+          }
+        }
+      }
+    }
+    return match;
+  }
+
   // A new order can reinforce one local wave. Troop count never gives it
   // permission to redirect a different front or disband a third one.
-  merge(attack: Attack): Attack {
+  merge(attack: Attack, reinforcement?: Attack): Attack {
+    if (reinforcement) {
+      this.combine(reinforcement, attack);
+      return reinforcement;
+    }
     const front = this.fronts.get(attack);
     const owner = attack.attacker();
     if (!front || owner.outgoingAttacks().length === 1) return attack;
@@ -386,7 +447,11 @@ export class QuickFrontTracker {
     );
   }
 
-  blockedByCounter(attack: Attack, tile: TileRef): boolean {
+  blockedByCounter(
+    attack: Attack,
+    tile: TileRef,
+    contestedOnly: boolean,
+  ): boolean {
     const front = this.fronts.get(attack);
     const target = attack.target();
     if (!front || !target.isPlayer()) return false;
@@ -396,7 +461,14 @@ export class QuickFrontTracker {
         counter.target() !== attack.attacker() ||
         !counter.isActive() ||
         counter.retreating() ||
-        counter.retreated()
+        counter.retreated() ||
+        // Deployment already charged the overlap. When *all* routes are
+        // contested, grant passage to the stronger surviving column. The
+        // stable tie-break makes a cycle of mutual waits impossible.
+        (contestedOnly &&
+          (attack.troops() > counter.troops() ||
+            (attack.troops() === counter.troops() &&
+              attack.attacker().smallID() < target.smallID())))
       )
         continue;
       const other = this.fronts.get(counter);

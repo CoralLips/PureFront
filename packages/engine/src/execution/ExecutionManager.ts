@@ -42,7 +42,7 @@ export class Executor {
   constructor(
     private mg: Game,
     private gameID_: GameID,
-    private clientID: ClientID | undefined,
+    readonly clientID: ClientID | undefined,
     // Purchased bot tribe names drawn for this game (GameStartInfo.tribes).
     private purchasedTribeNames: string[] = [],
   ) {
@@ -84,8 +84,7 @@ export class Executor {
           (intent.paint && intent.targetID !== player.id()) ||
           tile === undefined ||
           !map.isValidRef(tile) ||
-          !map.isLand(tile) ||
-          map.isImpassable(tile)
+          (intent.paint && (!map.isLand(tile) || map.isImpassable(tile)))
         ) {
           return intent.paint === "start"
             ? AttackExecution.rejectedStrokeStart(player)

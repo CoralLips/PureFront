@@ -148,7 +148,7 @@ describe("front-local expense and counterattacks", () => {
     }
     expect(await push(true)).toEqual(await push(false));
   });
-  it("limits local strength to the ordered column and never discounts land", async () => {
+  it("charges the same real force at every focus and never discounts land", async () => {
     const { g, west, east } = await board();
     const defender = {
       type: east.type(),
@@ -183,32 +183,41 @@ describe("front-local expense and counterattacks", () => {
         g.config().attackLogic(unopposed),
       );
       expect(fight(0, average)).toEqual(g.config().attackLogic(input));
-      expect(fight(1, average)).toEqual(
-        g
-          .config()
-          .attackLogic({ ...input, attackTroops: 2 * input.attackTroops }),
-      );
-      expect(fight(1, 2 * average)).toEqual(fight(0, 2 * average));
       for (const density of [0, 0.5, 1, 1.5, 2, 10]) {
         const local = density * average;
-        let previous = fight(0, local);
+        const unsteered = fight(0, local);
         for (const focus of [0.25, 0.5, 0.75, 1]) {
           const result = fight(focus, local);
           expect(result.attackerTroopLoss).toBeGreaterThanOrEqual(
             landOccupationCost(terrain),
           );
-          expect(result.attackerTroopLoss).toBeLessThanOrEqual(
-            previous.attackerTroopLoss,
-          );
-          expect(result.tickFraction).toBeLessThanOrEqual(
-            previous.tickFraction,
-          );
-          expect(result.defenderTroopLoss).toBe(previous.defenderTroopLoss);
-          previous = result;
+          expect(result).toEqual(unsteered);
         }
       }
     }
   });
+  it("allows all three deployments the same single lane in a one-cell pass", async () => {
+    async function passage(focus: number) {
+      const { west, east, g, tick, order, tile } = await board();
+      for (let y = 0; y < g.height(); y++) {
+        if (y === 100) continue;
+        for (const x of [99, 100]) {
+          const t = tile(x, y);
+          (x === 99 ? west : east).relinquish(t);
+          g.setWater(t);
+        }
+      }
+      const start = west.numTilesOwned();
+      order(west, 170, 100, 100_000, focus);
+      tick(2);
+      expect(g.ownerID(tile(100, 100))).toBe(west.smallID());
+      return [west.numTilesOwned() - start, west.outgoingAttacks()[0].troops()];
+    }
+    const line = await passage(0);
+    expect(await passage(50)).toEqual(line);
+    expect(await passage(100)).toEqual(line);
+  });
+
   it("lets one prepared line stop a frontal push but leaves the far flank vulnerable", async () => {
     async function push(
       mode: "even" | "hold" | "thin" | "break" | "elsewhere",
@@ -244,10 +253,22 @@ describe("front-local expense and counterattacks", () => {
       depth,
       Number((price / 10).toFixed(2)),
     ];
-    expect(report(await push("even", false, 0))).toEqual([436, 2, 8.02]);
-    expect(report(ordinary)).toEqual([859, 40, 4.99]);
-    expect(report(hold)).toEqual([167, 18, 17.77]);
-    expect(report(await push("even", true))).toEqual([183, 19, 1.6]);
+    const rows = {
+      broad: report(await push("even", false, 0)),
+      partial: report(await push("even", false, 50)),
+      point: report(ordinary),
+      guard: report(hold),
+      flank: report(flank),
+      wild: report(await push("even", true)),
+    };
+    expect(rows).toEqual({
+      broad: [436, 2, 8.02],
+      partial: [395, 11, 8.02],
+      point: [314, 25, 8.02],
+      guard: [119, 15, 17.88],
+      flank: [366, 27, 7.46],
+      wild: [185, 19, 1.6],
+    });
     expect(hold.area).toBeLessThan(ordinary.area * 0.75);
     expect(hold.price).toBeGreaterThan(ordinary.price);
     expect(flank.area).toBeGreaterThan(ordinary.area);

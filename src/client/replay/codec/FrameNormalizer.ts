@@ -105,6 +105,8 @@ export const VIEW_DATA_ROUTING: Record<
   updates: "normalizer",
   packedTileUpdates: "normalizer",
   quickTroopDensity: "dropped", // Local quick-play overlay, never a replay input.
+  quickAttackFeedback: "dropped",
+  quickDefenseAnchors: "dropped",
   packedMotionPlans: "normalizer",
   packedPlayerUpdates: "normalizer",
   packedAttackUpdates: "normalizer",

@@ -1,6 +1,9 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import { PlayerType } from "@openfront/engine-api/game/GameTypes";
-import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
+import {
+  GameUpdateType,
+  type QuickDefenseAnchorUpdate,
+} from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
 import type {
   SnapshotReader,
@@ -13,6 +16,14 @@ import type { QuickMassField } from "./QuickMassField";
 import { HOLD_TICKS, QuickRallies, type Rally } from "./QuickRallies";
 
 type GuardState = ReturnType<GuardField["snapshot"]>;
+
+export type ReportAnchor = (
+  tile: TileRef,
+  kind: QuickDefenseAnchorUpdate["kind"],
+  share: number,
+  phase: QuickDefenseAnchorUpdate["phase"],
+  remainingTicks: number,
+) => void;
 
 // Paint replaces rallies on its connected land only. The two orders may
 // coexist on different shores but must never redistribute the same reserve.
@@ -37,6 +48,38 @@ export class QuickDefenseOrders {
 
   preparedFor(player: Player): Pick<GuardField, "prepared"> | undefined {
     return this.guards.get(player);
+  }
+
+  anchors(player: Player): QuickDefenseAnchorUpdate[] {
+    const total = player.troops();
+    if (!player.isAlive() || !(total > 0)) return [];
+    const anchors: QuickDefenseAnchorUpdate[] = [];
+    // Read the same field as QuickDensityView. Calling density() here would
+    // settle pending land changes just because a viewer requested a frame.
+    const recorded = this.field.stationed.get(player) ?? 0;
+    const scale = player.numTilesOwned() / Math.max(total, recorded);
+    const raised = Math.max(0, total - recorded) / total;
+    const add: ReportAnchor = (tile, kind, share, phase, remainingTicks) => {
+      if (
+        !(share > 0) ||
+        remainingTicks <= 0 ||
+        this.map.ownerID(tile) !== player.smallID() ||
+        !this.map.isLand(tile)
+      )
+        return;
+      anchors.push({
+        playerID: player.id(),
+        tile,
+        kind,
+        strength: Math.min(1, share) * 100,
+        densityRatio: Math.max(0, this.field.mass[tile] * scale + raised),
+        phase,
+        remainingTicks,
+      });
+    };
+    this.waves.forEachAnchor(player, add);
+    this.guards.get(player)?.forEachAnchor(add);
+    return anchors;
   }
 
   // Component labels can change after a capture. Recheck live ink when a

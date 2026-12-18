@@ -11,7 +11,7 @@ import type { QuickLandTraversal } from "./QuickLandTraversal";
 
 // Tick-local payments and messages. No ownership or pacing state is kept here.
 export class QuickOccupation {
-  // Only used between a conquest and enclosure settlement in the same tick.
+  // The exact payer is used for both pockets and same-tick reinforcements.
   private readonly advances = new Map<TileRef, Attack>();
   private readonly gaps = new Map<TileRef, QuickEnclosureShortfallUpdate>();
   private occupation?: QuickOccupationUpdate;
@@ -23,6 +23,10 @@ export class QuickOccupation {
     private readonly tracker: QuickFrontTracker,
   ) {
     this.map = land.map;
+  }
+
+  capturedBy(tile: TileRef) {
+    return this.advances.get(tile);
   }
 
   advanced(attack: Attack, tile: TileRef, cost: number) {
@@ -113,8 +117,20 @@ export class QuickOccupation {
       return false;
     }
     order.setTroops(order.troops() - cost);
+    const feedback = this.game.troopFlow?.feedback;
+    feedback?.advance(
+      order,
+      closing ? source : pocket[0],
+      cost,
+      count,
+      "breakthrough",
+    );
+    for (let i = 0; i < count; i++) this.advances.set(pocket[i], order);
     // A fully spent order must not absorb another click before its next tick.
-    if (!order.troops()) order.delete();
+    if (!order.troops()) {
+      feedback?.end(order, "completed");
+      order.delete();
+    }
     this.recordOccupation(player, count, cost);
     return true;
   }

@@ -488,10 +488,16 @@ export class FocusedAttackQueue {
       const tighten = squeeze ** 2 / (1.25 - squeeze);
       if (arrival === 0) {
         const base = Math.min(9, cost);
+        // Only delay distant launch sites when the directed part of
+        // the front spans more than one column. Never narrow an active
+        // wave, or tie its behavior to the default slider setting.
+        const distance = Math.sqrt(x * x + y * y);
+        const columns = (strength * this.radius) / (2 * HALF_WIDTH + 1);
+        const spread = Math.min(1, strength * (columns - 1));
+        const delay = 4 * Math.max(tighten, spread);
         this.normal.enqueue(
           tile,
-          1.5 * (base + (cost - base) * factor) +
-            4 * tighten * Math.sqrt(x * x + y * y),
+          1.5 * (base + (cost - base) * factor) + delay * distance,
         );
       } else {
         const outside = Math.min(

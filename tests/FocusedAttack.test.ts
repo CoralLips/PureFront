@@ -498,11 +498,16 @@ describe("quick-play attack direction", () => {
       right.attack(right.right, 100);
       natural.attack();
       const before = left.rival.numTilesOwned();
-      const west = left.advance();
-      const east = right.advance();
-      const normal = natural.advance();
-      expect(west.left).toBeGreaterThan(normal.left);
-      expect(east.right).toBeGreaterThan(normal.right);
+      // The slower wilderness opening needs a few more ticks to fill
+      // out both shoulders. Compare all three directions at the same time.
+      const ticks = enemy ? 8 : 11;
+      const west = left.advance(ticks);
+      const east = right.advance(ticks);
+      const normal = natural.advance(ticks);
+      const depth = (gained: TileRef[], direction: number) =>
+        Math.max(...gained.map((t) => direction * left.game.x(t)));
+      expect(depth(west.gained, -1)).toBeGreaterThan(depth(normal.gained, -1));
+      expect(depth(east.gained, 1)).toBeGreaterThan(depth(normal.gained, 1));
       expect(west.left).toBe(west.total);
       expect(east.right).toBe(east.total);
       for (const [result, x] of [
@@ -718,7 +723,7 @@ describe("quick-play attack direction", () => {
           }
         }
         attack(game.ref(85, 50), strength, troops);
-        const { total } = advance(60);
+        const { total } = advance(100);
         expect(player.outgoingAttacks()).toHaveLength(0);
         if (enemy) expect(rival.isAlive()).toBe(true);
         return { total, enclosed: player.tiles().has(game.ref(70, 50)) };

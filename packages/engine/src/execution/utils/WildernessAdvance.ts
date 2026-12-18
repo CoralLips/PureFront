@@ -7,6 +7,7 @@ import type { Attack } from "../../game/Game";
 import type { QuickTroopFlow } from "../../game/QuickTroopFlow";
 import type { FlatBinaryHeap } from "./FlatBinaryHeap";
 import { FocusedAttackQueue } from "./FocusedAttackQueue";
+import { parallelFrontage } from "./QuickAttackPace";
 
 // Distance along passable land per simulation tick. Every simultaneous
 // wilderness order must respect this, even if two waves have just joined.
@@ -18,7 +19,6 @@ const HALF_SPEED_DENSITY = 400;
 // A wide wave has many points working in parallel; repeatedly queuing a
 // cell or leaving a flank behind the head must not create extra frontage.
 export class WildernessAdvance {
-  private readonly width: number;
   readonly frontage: number;
   private readonly share: number;
   readonly otherTroops: number;
@@ -58,33 +58,31 @@ export class WildernessAdvance {
       }
     });
     const focus = queue instanceof FocusedAttackQueue ? queue.focusStrength : 0;
-    // Full focus scores already measure distance along the intended route.
-    // Do not pour spare work into a far-away flank when the tip is blocked.
-    // Unsteered orders may still have disconnected or stolen tiles in
-    // the heap. For a point launch only the head and its next reachable
-    // rank can count toward the original deployment rate.
-    this.frontage = Math.max(
-      1,
-      focus === 100
-        ? Math.min(attack.borderSize(), contacts.size * MARCH_DISTANCE)
-        : contacts.size,
+    // One lane counts once for both march density and opening speed.
+    // A full-focus heap already contains only the tip. In a partial
+    // deployment, distant lanes can march only their uncommitted share
+    // of the additional reserves until the wave reaches them.
+    let width = Math.min(
+      contacts.size,
+      parallelFrontage(attack.borderSize(), focus),
     );
-    this.lastArrival = focus === 100 ? first + MARCH_DISTANCE : Infinity;
-    let width = 0;
-    const directed = focus / 100;
-    for (const score of contacts.values()) {
-      // One rank of the directed wave is already near the head. The
-      // rest of the force fans out over the remaining contact points.
-      const offset = (score - first) / (focus === 100 ? 1 : 10);
-      width += 1 - directed + directed / (1 + offset * offset);
+    if (focus > 0 && focus < 100 && total > STARTING_MANPOWER) {
+      const directed = (focus / 100) * (1 - STARTING_MANPOWER / total);
+      let active = 0;
+      for (const rank of contacts.values()) {
+        const offset = (rank - first) / 10;
+        active += 1 - directed + directed / (1 + offset * offset);
+      }
+      width = Math.min(width, active);
     }
-    this.width = Math.max(1, width);
+    this.frontage = Math.max(1, width);
+    this.lastArrival = focus === 100 ? first + MARCH_DISTANCE : Infinity;
   }
 
   // Distance per tick at each lane, with diminishing returns from adding
   // more soldiers along that lane. The same limit applies at every focus.
   private speed(troops: number, base: number) {
-    const density = troops / this.width;
+    const density = troops / this.frontage;
     return (
       base +
       ((MARCH_DISTANCE - base) * density) / (density + HALF_SPEED_DENSITY)
@@ -95,12 +93,12 @@ export class WildernessAdvance {
     // Preserve the native terrain/force response of a starting army. Only
     // reserves beyond that fill the unused marching capacity. Neither the
     // opening nor a narrow column may outrun its actual deployment.
-    const opening = 1 / (openingFraction * this.width);
+    const opening = 1 / (openingFraction * this.frontage);
     const unopposed = this.speed(
       Math.max(0, troops - STARTING_MANPOWER),
       opening,
     );
     const limit = this.speed(troops, MIN_WILDERNESS_STRIDE);
-    return 1 / (this.share * this.width * Math.min(limit, unopposed));
+    return 1 / (this.share * this.frontage * Math.min(limit, unopposed));
   }
 }

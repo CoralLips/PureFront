@@ -6,6 +6,7 @@ import {
 import { zTile, zTiles } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
 import type { Player } from "./Game";
+import type { ReportAnchor } from "./QuickDefenseOrders";
 import type { QuickLandLinks } from "./QuickLandLinks";
 
 // A stroke is a request to apportion the existing reserve, not another army.
@@ -226,6 +227,36 @@ export class GuardField {
       if (share > (best?.share ?? 0)) best = { tile, radius: s.radius, share };
     }
     return best;
+  }
+
+  forEachAnchor(report: ReportAnchor) {
+    for (const s of this.strokes) {
+      if (!s.ink.size) continue;
+      let tile = s.tile;
+      // A lost endpoint does not erase the rest of the line. Use a surviving
+      // peak for display only, leaving the gesture's real endpoint intact.
+      if (!s.ink.has(tile)) {
+        let best = 0;
+        for (const [t, weight] of s.ink) {
+          if (weight <= best) continue;
+          tile = t;
+          best = weight;
+          if (best === 1) break;
+        }
+      }
+      const gathering =
+        s === this.strokes[this.strokes.length - 1] &&
+        !s.closed &&
+        s.age === 0 &&
+        s.samples < GUARD_FULL_SAMPLES;
+      report(
+        tile,
+        s.pulse ? "rally" : "guard",
+        charge(s) * available(s),
+        s.age > hold(s) ? "fading" : gathering ? "gathering" : "holding",
+        hold(s) + fade(s) - s.age,
+      );
+    }
   }
 
   distribute(

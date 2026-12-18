@@ -9,6 +9,7 @@ import {
   TerraNullius,
   UnitType,
 } from "@openfront/engine-api/game/GameTypes";
+import type { QuickAttackReason } from "@openfront/engine-api/game/GameUpdates";
 import { guardPaintKinds } from "@openfront/engine-api/game/QuickGuard";
 import { renderTroops } from "@openfront/engine-lib/Format";
 import { PseudoRandom } from "@openfront/engine-lib/PseudoRandom";
@@ -29,7 +30,11 @@ import {
 } from "../configuration/EngineConfig";
 import { AttackImpl } from "../game/AttackImpl";
 import { Attack, Execution, Game, Player } from "../game/Game";
-import { retryQuickEnclosure, settleQuickGate } from "../game/QuickEnclosures";
+import {
+  retryQuickEnclosure,
+  settleDefeatedOrders,
+  settleQuickGate,
+} from "../game/QuickEnclosures";
 import { execSnapshotType } from "../snapshot/ExecutionSnapshot";
 import type {
   ExecRecord,
@@ -103,6 +108,18 @@ export class AttackExecution implements Execution {
     return false;
   }
 
+  private reject(reason: QuickAttackReason, availableTroops?: number) {
+    this.active = false;
+    const tile = focusedQueue(this.toConquer)?.focusTile;
+    if (tile !== undefined && !this.paint)
+      this.mg.troopFlow?.feedback.reject(
+        this._owner,
+        tile,
+        reason,
+        availableTroops,
+      );
+  }
+
   init(mg: Game, ticks: number) {
     if (!this.active) {
       return;
@@ -112,8 +129,7 @@ export class AttackExecution implements Execution {
 
     if (this._targetID !== null && !mg.hasPlayer(this._targetID)) {
       console.warn(`target ${this._targetID} not found`);
-      this.active = false;
-      return;
+      return this.reject("target_lost");
     }
 
     this.target =
@@ -123,16 +139,35 @@ export class AttackExecution implements Execution {
     this.ownerSmallID = this._owner.smallID();
     this.targetSmallID = this.target.smallID();
 
-    // An earlier attack can take the clicked tile on this very tick.
-    // Drop stale orders before spending troops or merging an existing front.
     const focus = focusedQueue(this.toConquer);
     if (
-      (!focus && this.paint === "start") ||
-      (focus && this.map.ownerID(focus.focusTile) !== this.targetSmallID)
-    ) {
+      focus &&
+      !this.paint &&
+      mg.troopFlow &&
+      (!this.map.isLand(focus.focusTile) ||
+        this.map.isImpassable(focus.focusTile))
+    )
+      return this.reject("no_path");
+    const stale =
+      focus && this.map.ownerID(focus.focusTile) !== this.targetSmallID;
+    // A click can be overtaken between intent collection and dispatch.
+    // Keep the original order's target. In particular never turn it into
+    // a rally or start an unrelated attack along a different shore.
+    const reinforcement =
+      stale &&
+      this.removeTroops &&
+      this.sourceTile === null &&
+      this.target !== this._owner &&
+      this.map.ownerID(focus.focusTile) === this.ownerSmallID
+        ? mg.troopFlow?.reinforcement(
+            this._owner,
+            this.targetSmallID,
+            focus.focusTile,
+          )
+        : undefined;
+    if ((!focus && this.paint === "start") || (stale && !reinforcement)) {
       if (this.paint === "start") mg.troopFlow?.interruptStroke(this._owner);
-      this.active = false;
-      return;
+      return this.reject("target_lost");
     }
 
     if (this._owner === this.target) {
@@ -141,10 +176,7 @@ export class AttackExecution implements Execution {
       return;
     }
 
-    if (!this.canLaunch()) {
-      this.active = false;
-      return;
-    }
+    if (!this.canLaunch()) return this.reject("target_lost");
 
     this.startTroops ??= this.mg
       .config()
@@ -157,16 +189,18 @@ export class AttackExecution implements Execution {
       focus,
       this.removeTroops,
       this.sourceTile,
+      reinforcement?.origin,
     );
-    if (!deployment) {
-      this.active = false;
-      return;
-    }
+    if (!deployment) return this.reject("no_path");
     const { flow, troops, front } = deployment;
     this.startTroops = troops;
     if (flow && !troops) {
-      this.active = false;
-      return;
+      return this.reject(
+        this._owner.troops() && !deployment.availableTroops
+          ? "cut_off"
+          : "insufficient_troops",
+        deployment.availableTroops,
+      );
     }
     this.attack = this._owner.createAttack(
       this.target,
@@ -178,17 +212,19 @@ export class AttackExecution implements Execution {
     if (front) flow?.register(this.attack, front);
     if (this.attack instanceof AttackImpl) this.attack.bindLabelQueue(focus);
 
-    if (this.sourceTile !== null) {
-      this.addNeighbors(this.sourceTile);
-    } else {
-      this.refreshToConquer();
+    if (!reinforcement) {
+      if (this.sourceTile !== null) this.addNeighbors(this.sourceTile);
+      else this.refreshToConquer();
     }
 
     // Resolve the actual force on this front before meeting a counterattack.
     if (flow) {
-      const merged = this.toConquer.size() ? flow.merge(this.attack) : null;
+      const merged =
+        reinforcement || this.toConquer.size()
+          ? flow.merge(this.attack, reinforcement?.attack)
+          : null;
       if (!merged) {
-        this.retreat();
+        this.retreat(0, "no_path");
         return;
       }
       if (merged !== this.attack) {
@@ -197,6 +233,11 @@ export class AttackExecution implements Execution {
         this.attack = merged;
         this.active = false;
       }
+      flow.feedback.dispatch(
+        this.attack,
+        !this.active,
+        deployment.availableTroops,
+      );
     }
 
     // Record stats
@@ -216,7 +257,7 @@ export class AttackExecution implements Execution {
     // next tick, the troops would sit out the regen step and come back free,
     // so one such attack per tick kept regen at its peak rate and refunded
     // past maxTroops.
-    if (this.toConquer.size() === 0) {
+    if (this.active && this.toConquer.size() === 0) {
       this.retreat();
       return;
     }
@@ -230,7 +271,7 @@ export class AttackExecution implements Execution {
 
     // A click inside a sealed pocket commits the actual post-merge force
     // before ordinary combat can spend it on the first tile.
-    if (flow && focus) {
+    if (flow && focus && !reinforcement) {
       retryQuickEnclosure(mg, this.attack, focus.focusTile);
       if (!this.attack.isActive()) {
         this.active = false;
@@ -324,7 +365,11 @@ export class AttackExecution implements Execution {
     });
   }
 
-  private retreat(malusPercent = 0) {
+  private retreat(
+    malusPercent = 0,
+    reason: QuickAttackReason = "completed",
+    contact?: TileRef,
+  ) {
     if (this.attack === null) {
       throw new Error("Attack not initialized");
     }
@@ -347,15 +392,24 @@ export class AttackExecution implements Execution {
     }
 
     const survivors = this.attack.troops() - deaths;
-    if (this.mg.troopFlow) this.mg.troopFlow.refund(this.attack, survivors);
-    else this._owner.addTroops(survivors);
+    const flow = this.mg.troopFlow;
+    const returned = flow?.refund(
+      this.attack,
+      survivors,
+      reason,
+      contact,
+      focusedQueue(this.toConquer)?.source,
+    );
+    if (!flow) this._owner.addTroops(survivors);
     this.attack.delete();
     this.active = false;
 
     // Not all retreats are canceled attacks
     if (this.attack.retreated()) {
       // Record stats
-      this.mg.stats().attackCancel(this._owner, this.target, survivors);
+      this.mg
+        .stats()
+        .attackCancel(this._owner, this.target, returned ?? survivors);
     }
   }
 
@@ -394,7 +448,7 @@ export class AttackExecution implements Execution {
 
     if (targetPlayer && this._owner.isFriendly(targetPlayer)) {
       // In this case a new alliance was created AFTER the attack started.
-      this.retreat();
+      this.retreat(0, "target_lost");
       return;
     }
 
@@ -425,6 +479,7 @@ export class AttackExecution implements Execution {
         : 0;
     while (advance.hasTime) {
       if (troopCount < 1) {
+        flow?.feedback.end(attack, "completed");
         this.attack.delete();
         this.active = false;
         return;
@@ -433,7 +488,18 @@ export class AttackExecution implements Execution {
       const tileToConquer = advance.next();
       if (tileToConquer === "done") break;
       if (tileToConquer === "retreat") {
-        this.retreat();
+        const aim = focusedQueue(this.toConquer)?.focusTile;
+        const owner = aim === undefined ? undefined : this.map.ownerID(aim);
+        const completed =
+          owner === this.ownerSmallID || targetPlayer?.numTilesOwned() === 0;
+        this.retreat(
+          0,
+          completed
+            ? "completed"
+            : owner === this.targetSmallID
+              ? "no_path"
+              : "target_lost",
+        );
         return;
       }
 
@@ -453,7 +519,7 @@ export class AttackExecution implements Execution {
       } = this.mg.config().attackLogic(input);
       // Quick orders must pay for the entire tile, at the original price.
       if (flow && troopCount < cost) {
-        this.retreat();
+        this.retreat(0, "insufficient_troops", tileToConquer);
         return;
       }
       if (advance.yieldLastTile(tileToConquer, tickFraction)) break;
@@ -468,16 +534,43 @@ export class AttackExecution implements Execution {
       }
       this._owner.conquer(tileToConquer);
       advance.advanced(tileToConquer, cost, tickFraction);
+      if (flow) {
+        const d = input.defender;
+        const contrast =
+          d?.garrison === undefined
+            ? 0
+            : garrisonContrast(d.garrison, d.troops / d.numTiles);
+        flow.feedback.advance(
+          attack,
+          tileToConquer,
+          cost,
+          1,
+          contrast > 0
+            ? "heavy_defense"
+            : contrast < 0 || focus === 1
+              ? "breakthrough"
+              : "advancing",
+        );
+      }
       this.handleDeadDefender();
       // Settle on the closing step. A fast wave can otherwise spend the
       // pocket's budget outside its walls during the rest of this tick.
-      if (flow && settleQuickGate(this.mg, this._owner, tileToConquer)) {
-        if (!this.attack.isActive()) {
+      if (flow) {
+        const sealed = settleQuickGate(this.mg, this._owner, tileToConquer);
+        if (targetPlayer && !targetPlayer.numTilesOwned() && attack.isActive())
+          settleDefeatedOrders(this.mg, targetPlayer);
+        if (!attack.isActive()) {
           this.active = false;
           return;
         }
-        troopCount = this.attack.troops();
+        if (sealed) troopCount = this.attack.troops();
       }
+    }
+    if (flow && troopCount < 1) {
+      flow.feedback.end(attack, "completed");
+      attack.delete();
+      this.active = false;
+      return;
     }
     advance.finish();
   }

@@ -3,6 +3,7 @@ import { zTile } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
 import type { Player } from "./Game";
 import type { GuardField } from "./GuardField";
+import type { ReportAnchor } from "./QuickDefenseOrders";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
 import type { QuickMassField } from "./QuickMassField";
 
@@ -27,6 +28,10 @@ export const rallySchema = z.object({
   speed: z.number(),
 });
 export type Rally = z.infer<typeof rallySchema>;
+
+function concentration(share: number, focus: number) {
+  return share * focus * (2 - focus);
+}
 
 export class QuickRallies {
   readonly rallies = new Map<Rally, Player>();
@@ -118,6 +123,22 @@ export class QuickRallies {
     for (const owner of this.rallies.values())
       if (owner === player) return true;
     return false;
+  }
+
+  forEachAnchor(player: Player, report: ReportAnchor) {
+    for (const [rally, owner] of this.rallies) {
+      if (owner !== player || !rally.strength) continue;
+      const remaining = HOLD_TICKS + RELEASE_TICKS - rally.age;
+      const fading = rally.age > HOLD_TICKS;
+      report(
+        rally.tile,
+        "rally",
+        concentration(rally.share, rally.strength / 100) *
+          (fading ? remainingWave(remaining) : 1),
+        fading ? "fading" : rally.gathered ? "holding" : "gathering",
+        remaining,
+      );
+    }
   }
 
   prepare(p: Player) {
@@ -247,7 +268,7 @@ export class QuickRallies {
     // small start followed by rapid expansion piles a country into a pixel.
     rally.radius = Math.max(rally.radius, Math.sqrt(count));
     const focus = strength / 100;
-    const concentrated = rally.share * focus * (2 - focus);
+    const concentrated = concentration(rally.share, focus);
     const radius = Math.max(
       1.5,
       (0.34 - 0.15 * focus) * Math.min(rally.radius, 1.5 * reach),

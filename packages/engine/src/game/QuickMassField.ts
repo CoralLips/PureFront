@@ -212,12 +212,13 @@ export class QuickMassField {
     aim?: TileRef,
     guard?: Pick<GuardField, "prepared">,
   ) {
-    let troops = Math.min(player.troops(), Math.floor(requested));
-    if (!(troops > 0)) return { troops: 0 };
     const total = player.troops();
+    if (!total) return { troops: 0, availableTroops: 0 };
+    let troops = Math.min(total, Math.floor(requested));
     this.settleNewLand(player);
     const count = this.land.flood(player.smallID(), origin);
-    if (!count) return { troops: 0 };
+    if (!count) return { troops: 0, availableTroops: 0 };
+    let availableTroops = total;
     let launch: Front["launch"];
     if (count !== player.numTilesOwned() || this.stationed.has(player)) {
       this.sync(player);
@@ -225,8 +226,9 @@ export class QuickMassField {
       const order = this.land.order;
       let available = 0;
       for (let i = 0; i < count; i++) available += mass[order[i]];
-      troops = Math.min(troops, Math.floor(available + 1e-6));
-      if (troops <= 0) return { troops: 0 };
+      availableTroops = Math.min(total, Math.floor(available + 1e-6));
+      troops = Math.min(troops, availableTroops);
+      if (!(troops > 0)) return { troops: 0, availableTroops };
       if (guard && mass[origin] > available / count) {
         launch = guard.prepared(origin);
         if (launch) launch.share *= 1 - available / (count * mass[origin]);
@@ -236,10 +238,14 @@ export class QuickMassField {
       this.stationed.set(player, total - troops);
       this.changed();
     }
+    if (!(troops > 0)) return { troops: 0, availableTroops };
     troops = player.removeTroops(troops);
     const front: Front = {
       ...(launch && { launch }),
       ...(aim !== undefined && { aim }),
+      // Only point orders can reset their route and overwrite the queue
+      // source. Other orders already retain their original deployment.
+      ...(strength === 100 && { deploymentOrigin: origin }),
       origin,
       strength,
       width: Math.max(
@@ -248,27 +254,38 @@ export class QuickMassField {
       ),
       age: 0,
     };
-    return { troops, front };
+    return { troops, front, availableTroops };
   }
 
-  refund(owner: Player, amount: number, front?: Front) {
+  refund(
+    owner: Player,
+    amount: number,
+    front?: Front,
+    fallback?: TileRef | null,
+  ) {
+    const before = owner.troops();
     if (!front) {
       owner.addTroops(amount);
-      return;
+      return owner.troops() - before;
     }
     this.settleNewLand(owner);
-    const count = this.land.flood(owner.smallID(), front.origin);
-    if (!count) return;
-    const disconnected = count !== owner.numTilesOwned();
-    if (!disconnected && !this.stationed.has(owner)) {
-      owner.addTroops(amount);
-      return;
-    }
-    this.sync(owner);
+    // A route refresh can move both the active tip and the queue source.
+    // Try the immutable home shore first. Older saves only have the queue.
+    let count = this.land.flood(owner.smallID(), front.origin);
+    const home = front.deploymentOrigin ?? fallback;
+    if (!count && home != null) count = this.land.flood(owner.smallID(), home);
+    if (!count) return 0;
+    const distributed =
+      count !== owner.numTilesOwned() || this.stationed.has(owner);
+    if (distributed) this.sync(owner);
     owner.addTroops(amount);
-    const rate = Math.floor(amount) / count;
-    for (let i = 0; i < count; i++) this.mass[this.land.order[i]] += rate;
-    this.stationed.set(owner, owner.troops());
-    this.changed();
+    const returned = owner.troops() - before;
+    if (distributed) {
+      const rate = returned / count;
+      for (let i = 0; i < count; i++) this.mass[this.land.order[i]] += rate;
+      this.stationed.set(owner, owner.troops());
+      this.changed();
+    }
+    return returned;
   }
 }

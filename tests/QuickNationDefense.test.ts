@@ -389,9 +389,12 @@ describe("quick nation tactics", () => {
         human.outgoingAttacks()[0].orderRetreat();
         await expectSnapshotRoundTrip(game, "plains", rate);
       } else {
-        tick(rate - 1);
+        // Stop on the first reply after exhaustion. The attack and AI
+        // can both act on the same tick, including after a reload.
+        for (let i = 0; i < 4 && !nation.outgoingAttacks().length; i++) {
+          await expectSnapshotRoundTrip(game, "plains", rate);
+        }
         expect(human.outgoingAttacks()).toHaveLength(0);
-        await expectSnapshotRoundTrip(game, "plains", 1);
       }
       expect(nation.outgoingAttacks()).toHaveLength(1);
       expect(nation.outgoingAttacks()[0].target()).toBe(human);

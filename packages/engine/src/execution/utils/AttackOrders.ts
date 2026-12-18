@@ -45,11 +45,15 @@ export function deployTroops(
   focus: FocusedAttackQueue | undefined,
   removeTroops: boolean,
   sourceTile: TileRef | null,
+  reinforcementOrigin?: TileRef,
 ) {
   const flow = removeTroops && sourceTile === null ? mg.troopFlow : undefined;
   if (flow) {
-    focus?.prepare(mg, owner.borderTiles(), targetID);
-    const origin = focus ? focus.source : flow.contact(owner, targetID);
+    if (reinforcementOrigin === undefined)
+      focus?.prepare(mg, owner.borderTiles(), targetID);
+    const origin =
+      reinforcementOrigin ??
+      (focus ? focus.source : flow.contact(owner, targetID));
     if (origin === null) return;
     const dispatch = flow.dispatch(
       owner,
@@ -99,6 +103,10 @@ export function resolveContacts(
       arriving -= offset;
       incoming.setTroops(incoming.troops() - offset);
       attack.setTroops(attack.troops() - offset);
+      if (offset > 0) {
+        flow.feedback.clash(incoming, offset);
+        flow.feedback.clash(attack, offset);
+      }
       if (incoming.troops() === 0) incoming.delete();
       if (attack.troops() === 0) {
         attack.delete();

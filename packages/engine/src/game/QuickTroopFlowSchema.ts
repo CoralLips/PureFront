@@ -14,6 +14,7 @@ const frontSchema = z.object({
     .object({ tile: zTile(), radius: z.number(), share: z.number() })
     .optional(),
   aim: zTile().optional(),
+  deploymentOrigin: zTile().optional(),
   origin: zTile(),
   strength: z.number(),
   width: z.number(),

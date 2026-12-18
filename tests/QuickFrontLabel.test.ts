@@ -138,10 +138,18 @@ it("keeps a one-cell road on the tip, then clears an exhausted contact", async (
 it("drops a severed tip even if its tiles are still friendly", async () => {
   const { g, west, east, order, tile, tick, flow } = await quickBoard();
   order(west, 170, 45, 100_000);
-  tick(9);
+  tick();
   const [attack] = west.outgoingAttacks();
-  const [tip] = attack.clusteredPositions();
-  const cut = g.x(flow.visibleFront(attack)!) + 1;
+  // Wait for the label to be ahead of its supporting shoulder. Its exact
+  // frame depends on the width available to the advance.
+  let cut = 0;
+  let tip = 0;
+  for (let i = 0; i < 20; i++) {
+    tick();
+    tip = attack.clusteredPositions()[0];
+    cut = g.x(flow.visibleFront(attack)!) + 1;
+    if (g.x(tip) > cut) break;
+  }
   expect(g.x(tip)).toBeGreaterThan(cut);
   for (let y = 0; y < 100; y++) {
     const t = tile(cut, y);

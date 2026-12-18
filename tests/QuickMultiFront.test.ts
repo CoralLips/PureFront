@@ -54,8 +54,8 @@ it("takes the slider only as a default for an order without explicit focus", asy
 it("shares a one-cell combat turn across three affordable fronts, including after restore", async () => {
   const b = await quickBoard();
   const rows = [15, 95, 180];
-  // Full focus doubles combat strength on this uniform line. Keep this
-  // fixture at one affordable step per tick for all three orders together.
+  // Leave enough troops for one paid step by each of the three orders.
+  // All three still share the same tick budget.
   for (const y of rows) b.order(b.west, 180, y, 250);
   b.tick();
   expect(b.west.outgoingAttacks()).toHaveLength(3);

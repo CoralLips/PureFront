@@ -636,15 +636,11 @@ export class EngineConfig extends Config {
     const local = this.quickPlay ? (defender.garrison ?? average) : average;
     const contrast = garrisonContrast(local, average);
 
-    // A point order can put up to twice its normal strength into contact.
-    // Extra local defenders cancel that advantage on the same density scale.
-    // Only the combat ratio changes. Never credit troops to the paid order.
-    const focus = this.quickPlay ? within(input.focus ?? 0, 0, 1) : 0;
-    const defendingFocus = average > 0 ? Math.max(0, local / average - 1) : 0;
-    const effectiveAttack =
-      attackTroops * (1 + Math.max(0, focus - defendingFocus));
+    // Concentration allocates the finite frontage of a paid order. It
+    // grants no extra troops. Only a genuinely thin garrison makes this
+    // contact cheaper, and a prepared launch retains its own initiative.
     const troopRatio =
-      (defender.troops / effectiveAttack) * (1 + Math.min(0, contrast));
+      (defender.troops / attackTroops) * (1 + Math.min(0, contrast));
     const initiative = this.quickPlay ? 1 + (input.preparedShare ?? 0) : 1;
     const lossScale =
       mag * traitorLossMod * within(troopRatio, CHEAPEST_TROOP_RATIO, 2);

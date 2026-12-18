@@ -94,7 +94,12 @@ export class QuickPaceRegistry {
       }
       if (pace.idle) pace.start(ticks - 1);
     }
-    return pace.beginTick(ticks, attack, () => this.suppliedOrders(attack));
+    return pace.beginTick(
+      ticks,
+      attack,
+      () => this.suppliedOrders(attack),
+      front.strength,
+    );
   }
 
   private suppliedBorder(attack: Attack) {

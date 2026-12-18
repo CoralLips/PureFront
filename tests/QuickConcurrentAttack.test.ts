@@ -5,7 +5,7 @@ import { expectSnapshotRoundTrip } from "./util/Snapshot";
 it("keeps a paid point column alive on the second step of a simultaneous broad counter", async () => {
   const { west, east, order, tick, flow, g, tile } = await quickBoard();
   order(east, 30, 100, 100_000, 0);
-  order(west, 170, 58, 150_000, 100);
+  order(west, 170, 10, 150_000, 100);
   tick(2); // Dispatch, then the first paid advance.
   const [column] = west.outgoingAttacks();
   const before = column.troops();
@@ -17,12 +17,12 @@ it("keeps a paid point column alive on the second step of a simultaneous broad c
   // The broad counter takes the shoulder's only link, then the shoulder
   // itself. The central attack still has a path back to its own reserves.
   await expectSnapshotRoundTrip(g, "big_plains", 1);
-  expect(g.owner(shoulder)).toBe(east);
+  expect(g.ownerID(shoulder)).toBe(east.smallID());
   expect(column.isActive()).toBe(true);
   expect(west.outgoingAttacks()).toEqual([column]);
   expect(column.troops()).toBeGreaterThan(0);
   expect(column.troops()).toBeLessThan(before);
-  expect(flow.supplies(column, tile(99, 58))).toBe(true);
+  expect(flow.supplies(column, tile(99, 10))).toBe(true);
   expect(g.x(column.clusteredPositions()[0])).toBeGreaterThan(g.x(tip));
 });
 
@@ -45,7 +45,19 @@ it("cannot move a lost contact to a different shore", async () => {
   east.conquer(tile(99, 99));
   expect(flow.supplies(column, tile(99, 101))).toBe(false);
   const area = west.numTilesOwned();
-  tick(2);
+  const reserve = west.troops();
+  tick();
+  expect(flow.attackFeedback(west)).toMatchObject([
+    {
+      state: "ended",
+      reason: "cut_off",
+      returnedTroops: 0,
+      spentTroops: column.troops(),
+    },
+  ]);
+  tick();
+  expect(flow.attackFeedback(west)).toEqual([]);
   expect(west.outgoingAttacks()).toHaveLength(0);
+  expect(west.troops()).toBe(reserve);
   expect(west.numTilesOwned()).toBe(area);
 });
