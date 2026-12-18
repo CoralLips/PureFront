@@ -2158,7 +2158,17 @@
     "ctrl_ratio_key": "Shift + Wheel",
     "ctrl_ratio_desc": "Adjust next troop ratio",
     "ctrl_pace_key": "P / , .",
-    "ctrl_pace_desc": "Pause and game speed"
+    "ctrl_pace_desc": "Pause and game speed",
+    "legend_fortified": "Striped dark = Heavy defense",
+    "legend_weak": "Pale dotted = Weak flank",
+    "fb_heavy_defense": "Heavy defense",
+    "fb_counter_clash": "Counter clash",
+    "fb_cut_off": "Supply cut off",
+    "fb_insufficient_troops": "Not enough local troops",
+    "fb_target_lost": "Target changed hands",
+    "fb_no_path": "Cannot attack here",
+    "fb_breakthrough": "Breakthrough!",
+    "fb_returned_troops": "{reason} · {troops} returned"
   },
   "radial_menu": {
     "delete_unit_description": "Click to delete the nearest unit",

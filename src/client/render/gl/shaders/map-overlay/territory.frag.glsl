@@ -158,6 +158,26 @@ void main() {
     color.rgb = clamp(deepColor, 0.0, 1.0);
     float thin = uTroopShade.z * max(-d, 0.0);
     color.rgb = mix(color.rgb, vec3(0.97, 0.98, 1.0), thin);
+
+    // Fortified heavy defense: crisp diagonal armor hatching so players can
+    // spot iron walls on both friendly and enemy fronts at a glance.
+    if (d > 0.32) {
+      float armor = smoothstep(0.32, 0.78, d);
+      int diag = (tc.x + tc.y) & 3;
+      if (diag == 0) {
+        color.rgb *= 1.0 - 0.36 * armor;
+      } else if (diag == 2) {
+        color.rgb = mix(color.rgb, vec3(1.0, 0.96, 0.84), 0.24 * armor);
+      }
+    }
+
+    // Thin / exposed flank: crisp pale 2x2 micro-dots indicating breach targets.
+    if (d < -0.30) {
+      float exposed = smoothstep(0.30, 0.78, -d);
+      if ((tc.x & 1) == 0 && (tc.y & 1) == 0) {
+        color.rgb = mix(color.rgb, vec3(0.98, 0.99, 1.0), 0.42 * exposed);
+      }
+    }
   }
 
   color.a = uTerritoryAlpha;

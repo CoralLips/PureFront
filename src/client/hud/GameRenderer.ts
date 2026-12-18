@@ -47,6 +47,7 @@ import { SpawnTimer } from "./layers/SpawnTimer";
 import { TutorialPanel } from "./layers/TutorialPanel";
 import { UnitDisplay } from "./layers/UnitDisplay";
 import { WinModal } from "./layers/WinModal";
+import { QuickPlayTacticalOverlayController } from "./QuickTacticalVisuals";
 import { loadAllSprites } from "./SpriteLoader";
 
 export function createRenderer(
@@ -314,7 +315,12 @@ export function createRenderer(
   tutorialPanel.userSettings = userSettings;
   tutorialPanel.uiState = uiState;
 
+  const quickTacticalOverlay = game.quickPlay
+    ? new QuickPlayTacticalOverlayController(game, eventBus, transformHandler)
+    : undefined;
+
   const layers: Controller[] = [
+    ...(quickTacticalOverlay ? [quickTacticalOverlay] : []),
     ...(game.quickPlay
       ? []
       : [
@@ -385,6 +391,7 @@ export function createRenderer(
     uiState,
     layers,
     performanceOverlay,
+    quickTacticalOverlay,
   );
 }
 
@@ -396,7 +403,12 @@ export class GameRenderer {
     public uiState: UIState,
     private layers: Controller[],
     private performanceOverlay: PerformanceOverlay,
+    public readonly quickTacticalOverlay?: QuickPlayTacticalOverlayController,
   ) {}
+
+  destroy() {
+    this.quickTacticalOverlay?.destroy();
+  }
 
   initialize() {
     loadAllSprites().catch((err) =>

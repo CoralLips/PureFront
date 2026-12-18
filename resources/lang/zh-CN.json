@@ -59,7 +59,17 @@
     "ctrl_ratio_key": "Shift + 滚轮",
     "ctrl_ratio_desc": "调节下次出兵比例",
     "ctrl_pace_key": "P / , .",
-    "ctrl_pace_desc": "暂停与调节对局倍速"
+    "ctrl_pace_desc": "暂停与调节对局倍速",
+    "legend_fortified": "斜纹深色 = 重兵铁壁",
+    "legend_weak": "浅色虚点 = 防线薄弱",
+    "fb_heavy_defense": "撞上重兵防线",
+    "fb_counter_clash": "遭敌反推拦截",
+    "fb_cut_off": "补给已切断",
+    "fb_insufficient_troops": "局部兵力不足",
+    "fb_target_lost": "目标格已易主",
+    "fb_no_path": "此处无法直接进攻",
+    "fb_breakthrough": "突破薄弱防线！",
+    "fb_returned_troops": "{reason} · 退回 {troops} 兵"
   },
   "room_list": {
     "waiting": "等待房主开始",

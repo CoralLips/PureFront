@@ -960,6 +960,27 @@ export class ControlPanel extends LitElement implements Controller {
             `,
           )}
         </div>
+        <div
+          data-quick-legend
+          class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-0.5 text-[11px] text-slate-300"
+        >
+          <span class="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              class="inline-block w-3 h-3 rounded-[1px] border border-amber-300/70"
+              style="background: repeating-linear-gradient(-45deg, #2b1d0b, #2b1d0b 2px, #fbbf24 2px, #fbbf24 3px);"
+            ></span>
+            <span>${translateText("quick_play.legend_fortified")}</span>
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              class="inline-block w-3 h-3 rounded-[1px] border border-slate-300/70"
+              style="background: radial-gradient(#ffffff 1px, #94a3b8 1px); background-size: 4px 4px;"
+            ></span>
+            <span>${translateText("quick_play.legend_weak")}</span>
+          </span>
+        </div>
       </div>
     `;
   }
