@@ -200,8 +200,7 @@ export class AttackExecution implements Execution {
     // Record stats
     this.mg.stats().attack(this._owner, this.target, this.startTroops);
 
-    // A same-line reinforcement may collide only with the troops it
-    // brought. A genuine change of front brings the whole redirected army.
+    // Only the new troops can collide when reinforcing an existing order.
     const arriving = this.active ? this.attack.troops() : this.startTroops;
     if (
       !resolveContacts(this.attack, this._owner, this.target, arriving, flow)
@@ -450,6 +449,7 @@ export class AttackExecution implements Execution {
         this.retreat();
         return;
       }
+      if (advance.yieldLastTile(tileToConquer, tickFraction)) break;
       advance.reach(tileToConquer);
       this.addNeighbors(tileToConquer, advance.arrival);
       advance.spend(input.attackTroops, tickFraction);

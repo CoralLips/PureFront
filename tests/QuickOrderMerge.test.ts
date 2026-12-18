@@ -254,6 +254,47 @@ describe("quick-play order merging", () => {
     },
   );
 
+  it("charges each opposing lane once even when an order is split in one turn", async () => {
+    async function clash(parts: number[]) {
+      const { east, west, order, advance, active } = await arena();
+      for (const row of [42, 158]) order(10_000, row, 100, east);
+      for (const part of parts) order(part, 100);
+      advance();
+      expect(west.troops()).toBe(380_000);
+      expect(east.troops()).toBe(380_000);
+      return [...active(), ...east.outgoingAttacks().map((a) => a.troops())];
+    }
+    const whole = await clash([20_000]);
+    expect(whole).toHaveLength(3);
+    expect(whole[1]).toBeGreaterThan(0);
+    expect(whole[1]).toBeLessThan(10_000);
+    expect(whole[2]).toBeCloseTo(whole[1], 5);
+    for (const parts of [
+      [10_000, 10_000],
+      [5_000, 4_000, 11_000],
+    ]) {
+      const split = await clash(parts);
+      expect(split).toHaveLength(3);
+      split.forEach((n, i) => expect(n).toBeCloseTo(whole[i], 5));
+    }
+  });
+
+  it("keeps a full-line withdrawal handle through a same-turn reinforcement", async () => {
+    const { game, west, order, advance, active } = await arena();
+    order(40_000, north, 0);
+    advance();
+    const existing = west.outgoingAttacks()[0];
+    order(40_000, south, 0);
+    game.addExecution(new RetreatExecution(west, existing.id()));
+    advance();
+    expect(existing.retreating()).toBe(true);
+    const returning = existing.troops();
+    expect(active()).toEqual([returning]);
+    advance(21);
+    expect(active()).toHaveLength(0);
+    expect(west.troops()).toBe(320_000 + Math.floor(returning * 0.75));
+  });
+
   it("honors a withdrawal before a reinforcement in the same turn", async () => {
     const { game, west, order, advance, active } = await arena();
     order(200_000, north);

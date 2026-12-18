@@ -206,8 +206,8 @@ export class QuickTroopFlow {
     return this.tracker.visibleFront(attack);
   }
 
-  collide(attack: Attack, other: Attack): number {
-    return this.tracker.collide(attack, other);
+  clashLoss(attack: Attack, other: Attack, arriving: number) {
+    return this.tracker.clashLoss(attack, other, arriving);
   }
 
   blockedByCounter(attack: Attack, tile: TileRef): boolean {

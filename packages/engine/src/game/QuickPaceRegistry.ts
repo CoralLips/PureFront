@@ -61,7 +61,10 @@ export class QuickPaceRegistry {
   wildernessForce(attack: Attack) {
     const front = this.tracker.fronts.get(attack);
     if (!front || front.strength === 100) return attack.troops();
-    return this.attackingForce(attack);
+    return this.suppliedOrders(attack).reduce(
+      (sum, order) => sum + order.troops(),
+      0,
+    );
   }
 
   // Opposing armies still use a shared, unsteered combat clock.
@@ -91,7 +94,7 @@ export class QuickPaceRegistry {
       }
       if (pace.idle) pace.start(ticks - 1);
     }
-    return pace.beginTick(ticks, attack, this.attackingForce(attack));
+    return pace.beginTick(ticks, attack, () => this.suppliedOrders(attack));
   }
 
   private suppliedBorder(attack: Attack) {
@@ -105,23 +108,20 @@ export class QuickPaceRegistry {
     return sources;
   }
 
-  private attackingForce(attack: Attack) {
-    const owner = attack.attacker();
-    if (owner.outgoingAttacks().length === 1) return attack.troops();
-    let total = 0;
-    for (const order of owner.outgoingAttacks()) {
+  private suppliedOrders(attack: Attack) {
+    const orders = attack.attacker().outgoingAttacks();
+    if (orders.length === 1) return orders;
+    return orders.filter((order) => {
       const front = this.tracker.fronts.get(order);
-      if (
+      return (
         order.target() === attack.target() &&
         front &&
         (order.target().isPlayer() || front.strength !== 100) &&
         !order.retreating() &&
         !order.retreated() &&
         this.tracker.supplies(attack, front.origin)
-      )
-        total += order.troops();
-    }
-    return total;
+      );
+    });
   }
 
   lose(tile: TileRef, oldID: number) {
@@ -138,6 +138,7 @@ export class QuickPaceRegistry {
       }
       for (let i = group.length - 1; i >= 0; i--) {
         const p = group[i];
+        p.depth.clear();
         if (
           p.idle ||
           owner

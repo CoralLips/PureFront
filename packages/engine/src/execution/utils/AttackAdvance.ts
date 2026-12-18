@@ -59,14 +59,16 @@ export class AttackAdvance {
       : flow
         ? combatStride(troopCount)
         : Infinity;
-    this.depth =
-      wild?.wildernessDepth ?? (flow ? new Map<TileRef, number>() : undefined);
     flow?.track(attack);
     const spread = !this.focus || this.focus.focusStrength < 100;
     const openings = wild?.wildernessOpenings(attack);
     if (openings && spread) for (const source of openings) addNeighbors(source);
     this.jitter = random.nextInt(0, 5);
     this.share = targetPlayer ? flow?.beginAdvance(attack, ticks) : undefined;
+    this.depth =
+      wild?.wildernessDepth ??
+      this.share?.pace.depth ??
+      (flow ? new Map<TileRef, number>() : undefined);
     this.detached = targetPlayer
       ? flow?.detachedDefense(targetPlayer)
       : undefined;
@@ -193,6 +195,14 @@ export class AttackAdvance {
     return this.ctx.targetPlayer && this.flow
       ? this.flow.preparedShare(this.ctx.attack, tile)
       : 0;
+  }
+
+  // Requeue without paying or moving if the shared clock must leave a
+  // final step to another column. Depth-limited tiles use the same queue.
+  yieldLastTile(tile: TileRef, fraction: number) {
+    if (!this.share?.pace.yieldLastTile(fraction)) return false;
+    (this.deferred ??= []).push(tile, this.arrival);
+    return true;
   }
 
   reach(tile: TileRef) {

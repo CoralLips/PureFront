@@ -63,7 +63,10 @@ export class QuickAttackPace {
   // fractional cost on the last tile. Never bank an unused tick.
   idle = false;
   lostLand = false;
+  // A second column cannot use this tick's gains as a fresh launch site.
+  readonly depth = new Map<TileRef, number>();
   #tick = -1;
+  #priority?: Attack;
   #remaining = 0;
   #width = 0;
   #allocated = 0;
@@ -157,14 +160,20 @@ export class QuickAttackPace {
     return true;
   }
 
-  beginTick(tick: number, attack: Attack, total: number) {
+  beginTick(tick: number, attack: Attack, lanes: () => Attack[]) {
     if (this.#tick !== tick) {
       this.#tick = tick;
       this.#width = Math.max(1, this.border.size + this.random.nextInt(0, 5));
       this.#remaining = 1;
-      this.#total = total;
+      const orders = lanes();
+      this.#total = orders.reduce((sum, order) => sum + order.troops(), 0);
+      // A tile is indivisible. Rotate who gets a chance at the last one
+      // using the saved tick, without adding time or carrying debt forward.
+      this.#priority =
+        orders.length > 1 ? orders[tick % orders.length] : undefined;
       this.#allocated = 0;
     }
+    if (attack === this.#priority) this.#priority = undefined;
     const troops = attack.troops();
     this.#allocated += troops;
     const time =
@@ -178,6 +187,10 @@ export class QuickAttackPace {
       borderSize: this.#width,
       time,
     };
+  }
+
+  yieldLastTile(fraction: number) {
+    return fraction >= this.#remaining && this.#priority?.isActive();
   }
 
   private ownerAt(tile: TileRef): number {

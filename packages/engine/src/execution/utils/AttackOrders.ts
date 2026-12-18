@@ -95,13 +95,7 @@ export function resolveContacts(
         continue;
       }
       if (incoming.retreating() || incoming.retreated()) continue;
-      const contact = flow.collide(attack, incoming);
-      // After a partial clash, the same fraction of the smaller army
-      // has already fought. A split command must have the same result
-      // as sending all its soldiers together on this line.
-      const carried = attack.troops() - arriving;
-      const unopposed = Math.max(0, incoming.troops() - carried);
-      const offset = Math.min(unopposed, arriving) * contact;
+      const offset = flow.clashLoss(attack, incoming, arriving);
       arriving -= offset;
       incoming.setTroops(incoming.troops() - offset);
       attack.setTroops(attack.troops() - offset);

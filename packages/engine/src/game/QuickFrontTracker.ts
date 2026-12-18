@@ -9,6 +9,9 @@ import type { Front } from "./QuickTroopFlowSchema";
 // One anchor per active order. Front geometry owns no reserve or pacing data.
 export class QuickFrontTracker {
   readonly fronts = new Map<Attack, Front>();
+  // During order initialization an army can meet several columns in sequence.
+  // Remember the survivors at each contact until all orders have been issued.
+  private readonly survivors = new Map<Attack, Map<Attack, number>>();
   private readonly map: GameMap;
 
   constructor(
@@ -31,6 +34,7 @@ export class QuickFrontTracker {
   }
 
   finishTick() {
+    this.survivors.clear();
     for (const [attack, front] of this.fronts) {
       if (!attack.isActive()) {
         this.fronts.delete(attack);
@@ -92,6 +96,8 @@ export class QuickFrontTracker {
     const owner = attack.attacker();
     if (!front || owner.outgoingAttacks().length === 1) return attack;
     const target = attack.target();
+    const funded = attack.troops() >= landOccupationCost(TerrainType.Plains);
+    const reach = Math.max(4, front.width * (1.5 - front.strength / 100));
     if (front.strength > 0) {
       // The last paid cell may be on either shoulder of the same wave.
       this.land.flood(owner.smallID(), front.origin, 2 * front.width);
@@ -114,13 +120,9 @@ export class QuickFrontTracker {
       )
         continue;
       if (front.strength === 0) {
-        // Full-line orders share the same supplied border.
-        if (other.troops() > attack.troops()) {
-          this.combine(other, attack);
-          return other;
-        }
-        this.combine(attack, other);
-        return attack;
+        // Keep the existing full-line order and its withdrawal handle.
+        this.combine(other, attack);
+        return other;
       }
       if (front.aim === undefined || old.aim === undefined) continue;
       if (front.aim === old.aim) {
@@ -141,18 +143,23 @@ export class QuickFrontTracker {
       );
       const distance = this.map.euclideanDistSquared(front.aim, old.aim);
       const offsetSquared = distance - (a - b) ** 2;
+      // Past the nearby launch area only a correction inside the central
+      // half of the existing wave is an adjustment to its destination.
       const width = Math.min(a, b) / 3;
+      const separateLaunch = this.land.distance[old.origin] > reach;
       if (
         width === 0 ||
         offsetSquared > width ** 2 ||
         distance >= best ||
-        (b > a + front.width && attack.troops() >= other.troops())
+        (funded &&
+          (distance > width ** 2 ||
+            (separateLaunch && offsetSquared > (width / 2) ** 2)))
       )
         continue;
       if (
         front.strength === 100 &&
         !target.isPlayer() &&
-        attack.troops() >= landOccupationCost(TerrainType.Plains) &&
+        funded &&
         this.map.ownerID(old.aim) === 0 &&
         !wildernessPath(this.game, front.aim, old.aim)
       )
@@ -223,7 +230,16 @@ export class QuickFrontTracker {
 
   focusedPosition(attack: Attack): TileRef | undefined {
     const front = this.fronts.get(attack);
-    return front?.strength === 100 ? front.origin : undefined;
+    if (front?.strength === 100) return front.origin;
+    if (
+      front?.strength &&
+      attack
+        .attacker()
+        .outgoingAttacks()
+        .some((other) => other !== attack && other.target() === attack.target())
+    )
+      return this.visibleFront(attack);
+    return undefined;
   }
 
   // This is the contact shown on the map, never the attacker's intended goal.
@@ -232,6 +248,23 @@ export class QuickFrontTracker {
     return front && attack.isActive() && front.strength > 0
       ? front.origin
       : undefined;
+  }
+
+  clashLoss(attack: Attack, other: Attack, arriving: number) {
+    const contact = this.collide(attack, other);
+    if (contact === 0) return 0;
+    let contacts = this.survivors.get(attack);
+    if (!contacts) {
+      contacts = new Map();
+      this.survivors.set(attack, contacts);
+    }
+    // Losses on a later flank cannot make an earlier opponent eligible to
+    // fight the same troops again when a second command reinforces this one.
+    const carried = contacts.get(other) ?? attack.troops() - arriving;
+    const unopposed = Math.max(0, other.troops() - carried);
+    const loss = Math.min(unopposed, arriving) * contact;
+    contacts.set(other, carried + arriving - loss);
+    return loss;
   }
 
   // Contact is geometric: a counterpush right at the head of the invasion
