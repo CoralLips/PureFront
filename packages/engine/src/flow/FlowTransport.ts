@@ -54,7 +54,9 @@ export class FlowTransport {
   /** Maps `(y % blockSize) * blockSize + (x % blockSize)` -> index in [0..len), or -1. */
   private readonly mixedSlot: Int8Array;
   private readonly nbuf: TileRef[] = [0, 0, 0, 0];
-  private readonly nbuf2: TileRef[] = [0, 0, 0, 0];
+  private readonly mixedNeighbors: Int8Array;
+  private readonly mixedPull: Uint8Array;
+  private readonly mixedFlow = new Float64Array(4);
 
   constructor(private readonly field: FlowField) {
     const n = field.topo.numCells;
@@ -76,6 +78,8 @@ export class FlowTransport {
     this.mixedComp = new Int8Array(blockCap);
     this.mixedQueue = new Int32Array(blockCap);
     this.mixedSlot = new Int8Array(blockCap);
+    this.mixedNeighbors = new Int8Array(blockCap * 4);
+    this.mixedPull = new Uint8Array(blockCap);
   }
 
   /**
@@ -721,97 +725,70 @@ export class FlowTransport {
       return false;
     };
 
+    // Ownership and orders cannot change between the three substeps.
+    // Cache only the local stencil for this one cell, never troop values.
+    const {
+      mixedNeighbors: neighbors,
+      mixedPull: pull,
+      mixedFlow: flows,
+    } = this;
+    const counts = this.mixedComp;
+    for (let i = 0; i < len; i++) {
+      const t = topo.cellTiles[start + i];
+      counts[i] = 0;
+      if (map.ownerID(t) !== ownerID) continue;
+      const n = map.neighbors4(t, this.nbuf);
+      let flags = 0;
+      for (let j = 0; j < n; j++) {
+        const nb = this.nbuf[j];
+        const c = topo.tileToCell[nb];
+        if (c < 0) continue;
+        if (c === cell) {
+          const k = slot[(map.y(nb) % bs) * bs + (map.x(nb) % bs)];
+          if (k >= 0) {
+            neighbors[4 * i + counts[i]++] = k;
+            continue;
+          }
+        }
+        if (pushMask && !(flags & 1) && pushing(t, map.ownerID(nb))) flags |= 1;
+      }
+      if (holds)
+        for (const h of holds)
+          if (h.tiles.has(t)) {
+            flags |= 2;
+            break;
+          }
+      pull[i] = flags;
+    }
+
     for (let iter = 0; iter < MIXED_PIXEL_SUBSTEPS; iter++) {
-      for (let i = 0; i < len; i++) this.mixedDelta[i] = 0;
-
+      this.mixedDelta.fill(0, 0, len);
       for (let i = 0; i < len; i++) {
-        const t = topo.cellTiles[start + i];
-        if (map.ownerID(t) !== ownerID) continue;
-        const m = tileTroops[t];
+        const n = counts[i];
+        if (!n) continue;
+        const m = tileTroops[topo.cellTiles[start + i]];
         if (m <= 1e-12) continue;
-
-        const n = map.neighbors4(t, this.nbuf);
-        let tTouchesTarget = false;
-        if (pushMask) {
-          for (let j = 0; j < n; j++) {
-            const nb = this.nbuf[j];
-            if (
-              map.isLand(nb) &&
-              !map.isImpassable(nb) &&
-              pushing(t, map.ownerID(nb))
-            ) {
-              tTouchesTarget = true;
-              break;
-            }
-          }
-        }
-        let tInHold = false;
-        if (holds) {
-          for (let h = 0; h < holds.length; h++) {
-            if (holds[h].tiles.has(t)) {
-              tInHold = true;
-              break;
-            }
-          }
-        }
-
         let totalOut = 0;
-        const flows = [0, 0, 0, 0];
-        const indices = [-1, -1, -1, -1];
         for (let j = 0; j < n; j++) {
-          const nb = this.nbuf[j];
-          if (topo.tileToCell[nb] !== cell) continue;
-          const nbIdx = slot[(map.y(nb) % bs) * bs + (map.x(nb) % bs)];
-          if (nbIdx < 0) continue;
-
-          const nbMass = tileTroops[nb];
-          let f = 0;
-          if (m > nbMass) {
-            f += 0.22 * (m - nbMass);
-          }
-          if (!tTouchesTarget && pushMask) {
-            const m2 = map.neighbors4(nb, this.nbuf2);
-            let nbTouches = false;
-            for (let k = 0; k < m2; k++) {
-              const nn = this.nbuf2[k];
-              if (
-                map.isLand(nn) &&
-                !map.isImpassable(nn) &&
-                pushing(nb, map.ownerID(nn))
-              ) {
-                nbTouches = true;
-                break;
-              }
-            }
-            if (nbTouches) f += 0.22 * m;
-          }
-          if (!tInHold && holds) {
-            for (let h = 0; h < holds.length; h++) {
-              if (holds[h].tiles.has(nb)) {
-                f += 0.18 * m;
-                break;
-              }
-            }
-          }
-          if (f > 1e-12) {
-            flows[j] = f;
-            indices[j] = nbIdx;
-            totalOut += f;
-          }
+          const k = neighbors[4 * i + j];
+          const nbMass = tileTroops[topo.cellTiles[start + k]];
+          let f = m > nbMass ? 0.22 * (m - nbMass) : 0;
+          const entering = pull[k] & ~pull[i];
+          if (entering & 1) f += 0.22 * m;
+          if (entering & 2) f += 0.18 * m;
+          flows[j] = f;
+          if (f > 1e-12) totalOut += f;
         }
-
         if (totalOut <= 1e-12) continue;
         const cap = m * 0.75;
         const scale = totalOut > cap ? cap / totalOut : 1;
         for (let j = 0; j < n; j++) {
-          if (indices[j] >= 0 && flows[j] > 0) {
-            const amt = flows[j] * scale;
-            this.mixedDelta[i] -= amt;
-            this.mixedDelta[indices[j]] += amt;
-          }
+          if (flows[j] <= 1e-12) continue;
+          const amt = flows[j] * scale;
+          this.mixedDelta[i] -= amt;
+          this.mixedDelta[neighbors[4 * i + j]] += amt;
         }
       }
-
       for (let i = 0; i < len; i++) {
         const d = this.mixedDelta[i];
         if (d !== 0) {

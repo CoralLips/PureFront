@@ -27,6 +27,8 @@ interface FrontContact {
 }
 
 interface TileComponentPool {
+  /** Search-local membership; the pools themselves live only for this tick. */
+  search?: number;
   troops: number;
   cell: number;
   ownerID: number;
@@ -67,6 +69,12 @@ export class FlowCombat {
 
   private readonly nbuf: TileRef[] = [0, 0, 0, 0];
   private readonly mixedSlot: Int8Array;
+  private readonly mixedVisited: Uint8Array;
+  private readonly mixedQueue: Int32Array;
+  private readonly supplyQueue: Uint32Array;
+  private readonly supplySources: TileComponentPool[] = [];
+  private supplyVisited?: Uint8Array;
+  private search = 0;
 
   constructor(
     private readonly game: Game,
@@ -74,6 +82,9 @@ export class FlowCombat {
   ) {
     const cap = field.topo.blockSize * field.topo.blockSize;
     this.mixedSlot = new Int8Array(cap);
+    this.mixedVisited = new Uint8Array(cap);
+    this.mixedQueue = new Int32Array(cap);
+    this.supplyQueue = new Uint32Array(cap * field.topo.blockSize + 4);
   }
 
   clearTileProgress(tile: TileRef): void {
@@ -413,41 +424,53 @@ export class FlowCombat {
     // A one-pixel beachhead can be poorer than one tile's price. Walk
     // only through friendly pixels to find nearby backing, never across
     // a river, an enemy cut, or a newly captured tile from this tick.
-    const visited = new Set<TileRef>([src]);
-    const sources = new Set([source]);
-    // Keep the fallback bounded to a few adjacent blocks.
-    const block = this.field.topo.blockSize;
-    const searchLimit = block * block * block;
+    const queue = this.supplyQueue;
+    const { tileToCell } = this.field.topo;
+    const visited = (this.supplyVisited ??= new Uint8Array(tileToCell.length));
+    const sources = this.supplySources;
+    const search = ++this.search;
+    source.search = search;
+    sources.push(source);
+    let tail = 1;
+    queue[0] = src;
+    visited[src] = 1;
+    // Keep the previous FIFO order and stop after the same number of
+    // discoveries. Allow four extra slots for the last neighbour scan.
+    const searchLimit = queue.length - 4;
     let available = source.troops;
-    for (const tile of visited) {
-      if (visited.size > searchLimit) break;
+    for (let head = 0; head < tail && tail <= searchLimit; head++) {
+      const tile = queue[head];
       const n = map.neighbors4(tile, this.nbuf);
       for (let j = 0; j < n; j++) {
         const other = this.nbuf[j];
         if (
-          visited.has(other) ||
-          this.field.topo.tileToCell[other] < 0 ||
+          visited[other] ||
+          tileToCell[other] < 0 ||
           map.ownerID(other) !== source.ownerID
         )
           continue;
-        visited.add(other);
+        visited[other] = 1;
+        queue[tail++] = other;
       }
       // keyFor can use nbuf to index a mixed component.
       const pool = pools.get(keyFor(tile, source.ownerID));
-      if (!pool || sources.has(pool)) continue;
-      sources.add(pool);
+      if (!pool || pool.search === search) continue;
+      pool.search = search;
+      sources.push(pool);
       available += pool.troops;
-      if (available >= cost) {
-        const fraction = cost / available;
-        for (const from of sources) {
-          const share = from.troops * fraction;
-          this.deductFromPool(from, share);
-          from.troops = Math.max(0, from.troops - share);
-        }
-        return true;
+      if (available >= cost) break;
+    }
+    for (let i = 0; i < tail; i++) visited[queue[i]] = 0;
+    if (available >= cost) {
+      const fraction = cost / available;
+      for (const from of sources) {
+        const share = from.troops * fraction;
+        this.deductFromPool(from, share);
+        from.troops = Math.max(0, from.troops - share);
       }
     }
-    return false;
+    sources.length = 0;
+    return available >= cost;
   }
   private collectDirectiveContacts(
     attacker: Player,
@@ -572,8 +595,9 @@ export class FlowCombat {
       slot[(map.y(t) % bs) * bs + (map.x(t) % bs)] = i;
     }
 
-    const visited = new Uint8Array(len);
-    const localQueue = new Int32Array(len);
+    const visited = this.mixedVisited;
+    visited.fill(0, 0, len);
+    const localQueue = this.mixedQueue;
     let compIdx = 0;
 
     for (let i = 0; i < len; i++) {
