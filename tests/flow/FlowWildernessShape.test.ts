@@ -9,7 +9,13 @@ import { describe, expect, it } from "vitest";
 import { setup } from "../util/Setup";
 import { UseRealAttackLogic } from "../util/TestConfig";
 
-async function opening(budget: number, mountain = false, nation = false) {
+async function opening(
+  budget: number,
+  mountain = false,
+  nation = false,
+  focus = 0,
+  aimX = 179,
+) {
   const g = await setup(
     "big_plains",
     { customAllianceDuration: 0, disabledUnits: Object.values(UnitType) },
@@ -45,7 +51,13 @@ async function opening(budget: number, mountain = false, nation = false) {
   g.executeNextTick();
   const flow = g.flowV2!;
   expect(
-    flow.issuePush(owner, 0, budget, nation ? undefined : g.ref(179, 100), 0),
+    flow.issuePush(
+      owner,
+      0,
+      budget,
+      nation ? undefined : g.ref(aimX, 100),
+      focus,
+    ),
   ).toBeDefined();
   const tick = (n: number) => {
     for (let i = 0; i < n; i++) g.executeNextTick();
@@ -91,6 +103,37 @@ describe("uniform wilderness front geometry", () => {
       );
     },
   );
+  it("keeps a slight directional bias continuous with uniform expansion", async () => {
+    const board = await opening(5000, false, false, 1);
+    board.tick(30);
+    expect(board.radiusRatio()).toBeGreaterThanOrEqual(0.9);
+    expect(board.radiusRatio()).toBeLessThanOrEqual(1.12);
+  });
+
+  it("widens around a reached point while lower focus covers more of the flanks", async () => {
+    const point = await opening(5000, false, false, 100, 115);
+    point.tick(80);
+    for (const [x, y] of [
+      [115, 100],
+      [115, 106],
+      [115, 94],
+      [121, 100],
+      [109, 100],
+    ]) {
+      expect(point.owned(x, y), `missing ${x},${y}`).toBe(true);
+    }
+    const depths = [];
+    for (const focus of [0, 20, 50, 100]) {
+      const board = await opening(5000, false, false, focus);
+      board.tick(30);
+      let tip = 100;
+      while (board.owned(tip + 1, 100)) tip++;
+      depths.push(tip);
+    }
+    for (let i = 1; i < depths.length; i++)
+      expect(depths[i]).toBeGreaterThan(depths[i - 1]);
+  });
+
   it("follows the plains around a mountain before crossing its centre", async () => {
     const board = await opening(50_000, true);
     for (let i = 0; i < 35; i++) {

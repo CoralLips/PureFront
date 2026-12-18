@@ -40,6 +40,7 @@ interface Capture {
   cost: number;
   priority: number;
   marchTime: number;
+  arrival?: number;
   carry: number;
 }
 
@@ -166,15 +167,13 @@ export class FlowCombat {
         }
         if (dir.targetID) dir.idleTicks = 0;
         if (!dir.targetID) {
-          let width = new Set(line.map((ct) => ct.dstTile)).size;
-          if (!dir.focus || dir.aimTile === undefined) {
-            let wave = this.waves.get(dir);
-            if (!wave) {
-              wave = new WildernessWave();
-              this.waves.set(dir, wave);
-            }
-            width = wave.beginTick(map, line, width);
+          const destinations = new Set(line.map((ct) => ct.dstTile)).size;
+          let wave = this.waves.get(dir);
+          if (!wave) {
+            wave = new WildernessWave();
+            this.waves.set(dir, wave);
           }
+          const width = wave.beginTick(map, line, destinations, dir.focus);
           const pace = wildernessTilesPerTick(
             dir.budgetRemaining,
             width,
@@ -265,29 +264,34 @@ export class FlowCombat {
         // Stable per-tile roughness, independent of scan order.
         const noise =
           (Math.imul(dst ^ (dst >>> 9), 0x9e3779b1) >>> 0) / 0x100000000;
-        const wave = this.waves.get(primary.directive);
-        let priority: number;
-        if (wave) {
-          let x = Infinity;
-          let y = Infinity;
-          for (const ct of list) {
-            if (ct.directive !== primary.directive) continue;
-            const time = wave.at(ct.srcTile);
-            if (Math.abs(ct.srcTile - dst) === 1) x = Math.min(x, time);
-            else y = Math.min(y, time);
-          }
-          const arrival = wave.arrival(x, y, terrain, noise);
-          if (!Number.isFinite(arrival)) continue;
-          priority = -arrival;
-        } else {
-          priority =
-            primary.weight * (1 + 0.35 * (list.length - 1)) + noise * 0.08;
+        const dir = primary.directive;
+        const wave = this.waves.get(dir)!;
+        let x = Infinity;
+        let y = Infinity;
+        for (const ct of list) {
+          if (ct.directive !== dir) continue;
+          const time = wave.at(ct.srcTile);
+          if (Math.abs(ct.srcTile - dst) === 1) x = Math.min(x, time);
+          else y = Math.min(y, time);
         }
+        const arrival = wave.arrival(x, y, terrain, noise);
+        if (!Number.isFinite(arrival)) continue;
+        // Bias the same wave toward the click. Once the tip arrives, fill
+        // around the goal instead of walking back along the approach.
+        const dist =
+          dir.aimTile !== undefined && dir.focus
+            ? Math.sqrt(map.euclideanDistSquared(dst, dir.aimTile))
+            : 0;
+        const priority = -(
+          (dir.arrived ? 1 - dir.focus : 1) * arrival +
+          dir.focus * dist
+        );
         pending.push({
           primary,
           cost,
           priority,
           marchTime: resistance,
+          arrival,
           carry: 0,
         });
         continue;
@@ -406,7 +410,7 @@ export class FlowCombat {
       dir.budgetRemaining -= cap.cost;
       if (!ct.defenderID) {
         this.marchCredit.set(dir, credit - cap.marchTime);
-        this.waves.get(dir)?.capture(ct.dstTile, -cap.priority);
+        this.waves.get(dir)!.capture(ct.dstTile, cap.arrival!);
       }
       paid.push(cap);
     }

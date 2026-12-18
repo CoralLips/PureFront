@@ -24,6 +24,7 @@ export class WildernessWave {
     map: GameMap,
     contacts: readonly { srcTile: TileRef; dstTile: TileRef }[],
     width: number,
+    focus: number,
   ) {
     let left = Infinity,
       top = Infinity,
@@ -49,8 +50,10 @@ export class WildernessWave {
     // actual span so that noise on a straight shoreline adds no free lanes.
     const rise = Math.min(contacts.length - width, right - left, bottom - top);
     this.reach =
-      this.reach === 0 ? 1 + ROUGHNESS : this.reach + (rise ? Math.SQRT1_2 : 1);
-    return Math.sqrt(width * width + rise * rise);
+      this.reach === 0
+        ? 1 + ROUGHNESS
+        : this.reach + (rise ? Math.SQRT1_2 + (1 - Math.SQRT1_2) * focus : 1);
+    return Math.sqrt(width * width + (rise * (1 - focus)) ** 2);
   }
 
   at(tile: TileRef): number {
