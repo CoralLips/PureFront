@@ -1,6 +1,13 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
-import type { TerraNullius } from "@openfront/engine-api/game/GameTypes";
-import type { QuickDefenseAnchorUpdate } from "@openfront/engine-api/game/GameUpdates";
+import {
+  PlayerType,
+  type TerraNullius,
+} from "@openfront/engine-api/game/GameTypes";
+import {
+  GameUpdateType,
+  type QuickDefenseAnchorUpdate,
+  type QuickPushOrderUpdate,
+} from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
 import type { Game, Player } from "../game/Game";
 import { FlowCombat } from "./FlowCombat";
@@ -77,6 +84,9 @@ export class FlowEngine {
     for (const p of players) {
       this.field.syncToPlayerLedger(p);
     }
+
+    // 6. Emit lightweight local rally status for HUD readout.
+    this.emitLocalRallyHint(players);
   }
 
   finishTick(): void {
@@ -368,6 +378,67 @@ export class FlowEngine {
 
   activeHolds(ownerID: number): readonly HoldDirective[] {
     return this.holdsByPlayer.get(ownerID) ?? [];
+  }
+
+  /**
+   * Immediately stop an active FlowV2 push directive without removing any
+   * troops from the map; troops already at the front naturally diffuse back.
+   */
+  cancelPush(owner: Player, orderId: string): boolean {
+    if (!orderId.startsWith("flow:")) return false;
+    const numericId = Number(orderId.slice(5));
+    if (!Number.isFinite(numericId)) return false;
+    const ownerID = owner.smallID();
+    const list = this.pushesByPlayer.get(ownerID);
+    if (!list) return false;
+    const idx = list.findIndex((d) => d.id === numericId);
+    if (idx < 0) return false;
+    list.splice(idx, 1);
+    if (list.length === 0) this.pushesByPlayer.delete(ownerID);
+    return true;
+  }
+
+  /**
+   * Read-only view of active FlowV2 push directives for local HUD progress bars.
+   * Does not create off-map Attack records or alter player.troops().
+   */
+  pushOrders(player: Player): QuickPushOrderUpdate[] {
+    const list = this.pushesByPlayer.get(player.smallID());
+    if (!list || list.length === 0 || !player.isAlive()) return [];
+    const out: QuickPushOrderUpdate[] = [];
+    for (const d of list) {
+      if (d.budgetRemaining < 1) continue;
+      out.push({
+        id: `flow:${d.id}`,
+        targetID: d.targetID,
+        remaining: d.budgetRemaining,
+        initial: Math.max(d.budgetInitial, d.budgetRemaining),
+        focus: Math.round(d.focus * 100),
+      });
+    }
+    return out;
+  }
+
+  private emitLocalRallyHint(players: readonly Player[]): void {
+    for (const p of players) {
+      if (p.type() !== PlayerType.Human || !p.isAlive() || !p.numTilesOwned()) {
+        continue;
+      }
+      const holds = this.holdsByPlayer.get(p.smallID());
+      if (!holds || holds.length === 0) continue;
+      const latest = holds[holds.length - 1];
+      const total = this.field.totalMass(p.smallID());
+      const mean = total / p.numTilesOwned();
+      if (!(mean > 0)) continue;
+      const local = this.field.tileDensity(latest.anchorTile);
+      this.game.addUpdate({
+        type: GameUpdateType.QuickRally,
+        playerID: p.id(),
+        densityRatio: local / mean,
+        releasing: latest.holdTicks - latest.age < 30,
+      });
+      break;
+    }
   }
 
   /**

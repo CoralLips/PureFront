@@ -311,6 +311,7 @@ export class GameRunner {
       ...(flowV2 &&
         viewer && {
           quickDefenseAnchors: flowV2.defenseAnchors(viewer),
+          quickPushOrders: flowV2.pushOrders(viewer),
         }),
       ...(flow &&
         viewer && {

@@ -180,7 +180,17 @@ export class ControlPanel extends LitElement implements Controller {
     }
 
     const config = this.game.config();
-    this.army = readTroopBar(player, config, this.army.perSecond);
+    const baseArmy = readTroopBar(player, config, this.army.perSecond);
+    const flowOrders =
+      this.mode.hud === "quick" ? (this.game.quickPushOrders?.() ?? []) : [];
+    const committed =
+      flowOrders.length > 0
+        ? Math.min(
+            baseArmy.home,
+            flowOrders.reduce((sum, order) => sum + order.remaining, 0),
+          )
+        : 0;
+    this.army = committed > 0 ? { ...baseArmy, committed } : baseArmy;
 
     const helpEnabled =
       this.mode.helpMessages &&

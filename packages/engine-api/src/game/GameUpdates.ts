@@ -58,6 +58,20 @@ export interface QuickDefenseAnchorUpdate {
   remainingTicks: number;
 }
 
+/** Active FlowV2 spatial push order for local HUD readout and cancellation. */
+export interface QuickPushOrderUpdate {
+  /** Cancellation token routed through cancel_attack ("flow:<id>"). */
+  id: string;
+  /** 0 = wilderness, >0 = Player smallID. */
+  targetID: number;
+  /** Remaining authorized push budget in engine troop units. */
+  remaining: number;
+  /** Initial authorized push budget in engine troop units. */
+  initial: number;
+  /** Locked concentration strength, 0..100. */
+  focus: number;
+}
+
 export interface GameUpdateViewData {
   tick: number;
   updates: GameUpdates;
@@ -75,6 +89,8 @@ export interface GameUpdateViewData {
   quickAttackFeedback?: QuickAttackFeedbackUpdate[];
   /** Own live positions only. An empty list clears the previous frame. */
   quickDefenseAnchors?: QuickDefenseAnchorUpdate[];
+  /** Active FlowV2 push directives for the local viewer (empty clears). */
+  quickPushOrders?: QuickPushOrderUpdate[];
   /**
    * Optional packed motion plan records.
    *

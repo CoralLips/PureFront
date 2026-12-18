@@ -15,6 +15,7 @@ import {
 import {
   GameUpdateType,
   GameUpdateViewData,
+  QuickPushOrderUpdate,
   SpawnPhaseEndUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
 import { GameLike, UnitPredicate } from "@openfront/engine-api/game/ReadViews";
@@ -107,6 +108,7 @@ export class GameView implements GameLike {
   private _firstPopulate = true;
 
   private _myPlayer: PlayerView | null = null;
+  private _quickPushOrders: QuickPushOrderUpdate[] = [];
 
   // ── populateFrame dirty flags ──────────────────────────────────────────
   // The derived structures below only depend on rarely-changing player
@@ -515,6 +517,9 @@ export class GameView implements GameLike {
     // Keep the last complete snapshot across quiet ticks and context restores.
     if (this.quickPlay && gu.quickTroopDensity?.length === f.tileState.length) {
       f.quickTroopDensity = gu.quickTroopDensity;
+    }
+    if (this.quickPlay && Array.isArray(gu.quickPushOrders)) {
+      this._quickPushOrders = gu.quickPushOrders;
     }
     f.railroadDirty = this.railroadCache.railroadDirty;
     f.trailDirtyRowMin = this.trailManager.dirtyRowMin;
@@ -1125,5 +1130,9 @@ export class GameView implements GameLike {
 
   ownSpawnRing(): boolean {
     return this._ownSpawnRing;
+  }
+
+  quickPushOrders(): readonly QuickPushOrderUpdate[] {
+    return this._quickPushOrders;
   }
 }

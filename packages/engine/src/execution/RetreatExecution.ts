@@ -23,6 +23,13 @@ export class RetreatExecution implements Execution {
   init(mg: Game, ticks: number): void {
     this.mg = mg;
     this.startTick = mg.ticks();
+    // FlowV2 spatial push directives cancel cleanly with zero troop penalty:
+    // troops stay on the map and relax naturally via diffusion.
+    if (mg.flowV2 && this.attackID.startsWith("flow:")) {
+      mg.flowV2.cancelPush(this.player, this.attackID);
+      this.active = false;
+      return;
+    }
     // Mark this column before another quick order in the same turn can
     // absorb it. The normal retreat delay and losses still apply.
     if (mg.troopFlow) {

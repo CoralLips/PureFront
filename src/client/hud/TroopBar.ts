@@ -7,6 +7,8 @@ import { soldierIcon } from "./HotbarIcons";
 export interface TroopBarState {
   home: number;
   deployed: number;
+  /** Optional FlowV2 committed push budget (a subset of `home`, never added on top). */
+  committed?: number;
   capacity: number;
   perSecond: number;
   increasing: boolean;
@@ -44,6 +46,16 @@ export function troopBarWidths({ home, deployed, capacity }: TroopBarState) {
 
 export function renderTroopBar(state: TroopBarState, highlight = "") {
   const { homePercent, deployedPercent } = troopBarWidths(state);
+  const committedPercent =
+    deployedPercent === 0 && (state.committed ?? 0) > 0
+      ? Math.max(
+          0,
+          Math.min(
+            homePercent,
+            ((state.committed ?? 0) / Math.max(state.capacity, 1)) * 100,
+          ),
+        )
+      : 0;
   return html`
     <div
       data-troop-bar
@@ -54,10 +66,18 @@ export function renderTroopBar(state: TroopBarState, highlight = "") {
         class="absolute inset-y-0 left-0 w-full origin-left bg-malibu-blue transition-transform duration-200 ease-out"
         style="transform: scaleX(${homePercent / 100});"
       ></div>
-      <div
-        class="absolute inset-y-0 left-0 w-full origin-left bg-aquarius transition-transform duration-200 ease-out"
-        style="transform: translateX(${homePercent}%) scaleX(${deployedPercent / 100});"
-      ></div>
+      ${
+        committedPercent > 0
+          ? html`<div
+              data-flow-committed-bar
+              class="absolute inset-y-0 left-0 w-full origin-left bg-aquarius/85 transition-transform duration-200 ease-out"
+              style="transform: translateX(${homePercent - committedPercent}%) scaleX(${committedPercent / 100});"
+            ></div>`
+          : html`<div
+              class="absolute inset-y-0 left-0 w-full origin-left bg-aquarius transition-transform duration-200 ease-out"
+              style="transform: translateX(${homePercent}%) scaleX(${deployedPercent / 100});"
+            ></div>`
+      }
       <div
         class="absolute inset-0 flex items-center justify-between px-1.5 text-xs lg:text-sm font-bold leading-none text-white pointer-events-none"
       >

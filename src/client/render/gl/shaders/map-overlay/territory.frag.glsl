@@ -139,44 +139,64 @@ void main() {
     color.rgb = mix(vec3(luma), color.rgb, uSaturation);
   }
 
-  // Filter inside the territory only. A newly occupied tile has no previous
-  // sample to fade from. Preserve the original alpha so terrain stays visible.
+  // Smooth, owner-masked troop density shading:
+  // Interpolates across 8x8 macro-cell centers using cubic Hermite weights,
+  // strictly rejecting taps across borders or 1px rivers (zero mosaic, zero bleed).
   if (uTroopShade.yz != vec2(0.0) && texelFetch(uBorderTex, tc, 0).r <= 0.25 &&
       texelFetch(uTroops, tc, 0).r > 0.0) {
-    vec2 uv = vWorldPos / uMapSize;
-    float density = textureLod(uTroops, uv, 0.0).r;
-    if (uTroopShade.x < 1.0 && texelFetch(uPreviousTroops, tc, 0).r > 0.0) {
-      density = mix(textureLod(uPreviousTroops, uv, 0.0).r, density, uTroopShade.x);
-    }
-    // Give small departures from even strength more contrast without
-    // clipping peaks. Bytes 1, 128 and 255 still map to -1, 0 and 1.
-    float delta = max(1.0, density * 255.0) - 128.0;
-    float d = 3.0 * delta / (127.0 + 2.0 * abs(delta));
-    // Deepen concentrated strongholds vividly and pale out depleted flanks.
-    float deepen = uTroopShade.y * max(d, 0.0);
-    vec3 deepColor = color.rgb * (1.0 - 0.82 * deepen) * mix(vec3(1.0), color.rgb * 1.15, deepen);
-    color.rgb = clamp(deepColor, 0.0, 1.0);
-    float thin = uTroopShade.z * max(-d, 0.0);
-    color.rgb = mix(color.rgb, vec3(0.97, 0.98, 1.0), thin);
+    ivec2 maxTc = ivec2(uMapSize) - ivec2(1);
+    bool doBlend = uTroopShade.x < 1.0;
 
-    // Fortified heavy defense: crisp diagonal armor hatching so players can
-    // spot iron walls on both friendly and enemy fronts at a glance.
-    if (d > 0.32) {
-      float armor = smoothstep(0.32, 0.78, d);
-      int diag = (tc.x + tc.y) & 3;
-      if (diag == 0) {
-        color.rgb *= 1.0 - 0.26 * armor;
-      } else if (diag == 2) {
-        color.rgb = mix(color.rgb, vec3(1.0, 0.96, 0.84), 0.16 * armor);
+    // Sample current/previous density at an integer tile coordinate.
+    float selfCur = texelFetch(uTroops, tc, 0).r;
+    float selfPrev = doBlend ? texelFetch(uPreviousTroops, tc, 0).r : 0.0;
+    float selfDensity = (doBlend && selfPrev > 0.0)
+      ? mix(selfPrev, selfCur, uTroopShade.x)
+      : selfCur;
+
+    vec2 cellPos = (vWorldPos - 4.0) / 8.0;
+    ivec2 b0 = ivec2(floor(cellPos));
+    vec2 f = clamp(cellPos - vec2(b0), 0.0, 1.0);
+    vec2 s = f * f * (3.0 - 2.0 * f);
+
+    float wSum = 0.0;
+    float dSum = 0.0;
+    for (int dy = 0; dy <= 1; dy++) {
+      float wy = dy == 0 ? (1.0 - s.y) : s.y;
+      for (int dx = 0; dx <= 1; dx++) {
+        float wx = dx == 0 ? (1.0 - s.x) : s.x;
+        float w = wx * wy;
+        ivec2 tap = clamp((b0 + ivec2(dx, dy)) * 8 + ivec2(4), ivec2(0), maxTc);
+        ivec2 mid = (tc + tap) >> 1;
+        uint tapOwner = texelFetch(uTileTex, tap, 0).r & uint(OWNER_MASK);
+        uint midOwner = texelFetch(uTileTex, mid, 0).r & uint(OWNER_MASK);
+        if (tapOwner == owner && midOwner == owner) {
+          float cur = texelFetch(uTroops, tap, 0).r;
+          if (cur > 0.0) {
+            float prev = doBlend ? texelFetch(uPreviousTroops, tap, 0).r : 0.0;
+            float val = (doBlend && prev > 0.0) ? mix(prev, cur, uTroopShade.x) : cur;
+            dSum += val * w;
+            wSum += w;
+          }
+        }
       }
     }
 
-    // Thin / exposed flank: crisp pale 2x2 micro-dots indicating breach targets.
-    if (d < -0.30) {
-      float exposed = smoothstep(0.30, 0.78, -d);
-      if ((tc.x & 1) == 0 && (tc.y & 1) == 0) {
-        color.rgb = mix(color.rgb, vec3(0.98, 0.99, 1.0), 0.30 * exposed);
-      }
+    float density = wSum > 0.001 ? (dSum / wSum) : selfDensity;
+
+    // Clean, unified water-depth shading:
+    // 1.0x (128) keeps exact original palette color; dense regions deepen cleanly
+    // with richer saturation; thinned regions gently lighten without dots or stripes.
+    float delta = (max(1.0, density * 255.0) - 128.0) / 127.0;
+    float d = sign(delta) * smoothstep(0.03, 0.90, abs(delta));
+    if (d > 0.0) {
+      float deepen = uTroopShade.y * d;
+      float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+      vec3 rich = mix(vec3(luma), color.rgb, 1.0 + 0.42 * deepen);
+      color.rgb = clamp(rich * (1.0 - 0.44 * deepen), 0.0, 1.0);
+    } else if (d < 0.0) {
+      float thin = uTroopShade.z * (-d);
+      color.rgb = mix(color.rgb, mix(color.rgb, vec3(0.96, 0.98, 1.0), 0.58), thin);
     }
   }
 
