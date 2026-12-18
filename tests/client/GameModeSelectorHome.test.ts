@@ -113,7 +113,7 @@ describe("standalone untimed quick play", () => {
   const control = (name: string) =>
     selector.querySelector<HTMLButtonElement>(`[data-quick-${name}]`)!;
   const preview = () =>
-    control("pick").querySelector("img")!.getAttribute("src");
+    selector.querySelector("[data-quick-preview] img")!.getAttribute("src");
   const setting = (name: string) =>
     selector.querySelector<HTMLSelectElement>(`[data-quick-${name}]`)!;
   const choose = async (name: string, value: string) => {
@@ -220,13 +220,15 @@ describe("standalone untimed quick play", () => {
       additionalNations: [],
     });
     await mount(false);
-    expect(control("pick").querySelector("canvas")).toMatchObject({
-      width: 2,
-      height: 1,
-    });
+    expect(selector.querySelector("[data-quick-preview] canvas")).toMatchObject(
+      {
+        width: 2,
+        height: 1,
+      },
+    );
     control("shuffle").click();
     await selector.updateComplete;
-    expect(control("pick").querySelector("canvas")).toBeNull();
+    expect(selector.querySelector("[data-quick-preview] canvas")).toBeNull();
     expect(preview()).toBeTruthy();
   });
 
@@ -273,7 +275,7 @@ describe("standalone untimed quick play", () => {
     control("shuffle").click();
     await selector.updateComplete;
     expect(preview()).not.toBe(first);
-    control("pick").click();
+    selector.querySelector<HTMLButtonElement>("[data-map-toggle]")!.click();
     await selector.updateComplete;
     const choices =
       selector.querySelectorAll<HTMLButtonElement>("[data-quick-map]");

@@ -27,7 +27,7 @@ export class QuickOpponentHover implements Controller {
     // Match the bottom HUD's width and insets. Stay below the corner
     // controls on narrower screens, without tracking the mouse position.
     this.panel.className =
-      "fixed left-1/2 -translate-x-1/2 top-12 min-[1100px]:top-1 w-full sm:w-[500px] px-2 select-none text-white";
+      "fixed left-1/2 -translate-x-1/2 top-12 min-[1100px]:top-1 z-40 w-full sm:w-[500px] px-2 select-none text-white";
     this.panel.style.pointerEvents = "none";
     this.panel.hidden = true;
     this.input.appendChild(this.panel);

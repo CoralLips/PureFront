@@ -53,8 +53,13 @@ export interface TacticalCallout {
 }
 
 const GUARD_LIFETIME_MS = 520;
-const QUICK_BURST_LIFETIME_MS = 550;
+const QUICK_CHARGE_DURATION_MS = 1000;
+const QUICK_CHARGE_FADE_MS = 260;
+const QUICK_CHARGE_LIFETIME_MS =
+  QUICK_CHARGE_DURATION_MS + QUICK_CHARGE_FADE_MS;
+const QUICK_INITIAL_RATIO = 10 / GUARD_FULL_SAMPLES;
 const ACTIVE_HOLD_GRACE_MS = 220;
+const FULL_HOLD_GRACE_MS = 1150;
 const RALLY_LIFETIME_MS = 450;
 const CALLOUT_LIFETIME_MS = 1300;
 const CALLOUT_COOLDOWN_MS = 3000;
@@ -91,7 +96,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private lastCleared = true;
 
   private guardPoints: TimedGuardPoint[] = [];
-  private quickBursts: { tile: TileRef; createdAt: number }[] = [];
+  private quickCharges: { tile: TileRef; createdAt: number }[] = [];
   private activeGuardSamples = 0;
   private rallies: TimedRally[] = [];
   private callouts: TacticalCallout[] = [];
@@ -158,6 +163,13 @@ export class QuickPlayTacticalOverlayController implements Controller {
     return this.guardPoints;
   }
 
+  getActiveQuickCharges(
+    now = performance.now(),
+  ): readonly { tile: TileRef; createdAt: number }[] {
+    this.prune(now);
+    return this.quickCharges;
+  }
+
   private onVisualEvent = (event: QuickTacticalVisualEvent) => {
     if (!this.game.quickPlay || this.destroyed) return;
     const now = performance.now();
@@ -166,12 +178,17 @@ export class QuickPlayTacticalOverlayController implements Controller {
       const last = this.guardPoints[this.guardPoints.length - 1];
       const isStart =
         p.phase === "start" || p.phase === "resume" || p.phase === "quick";
+      const continueGrace =
+        this.activeGuardSamples >= GUARD_FULL_SAMPLES
+          ? FULL_HOLD_GRACE_MS
+          : 250;
       if (p.phase === "quick") {
         this.activeGuardSamples = 10;
-        this.quickBursts.push({ tile: p.tile, createdAt: now });
+        this.quickCharges = this.quickCharges.filter((q) => q.tile !== p.tile);
+        this.quickCharges.push({ tile: p.tile, createdAt: now });
       } else if (p.phase === "start") {
         this.activeGuardSamples = 1;
-      } else if (last && now - last.createdAt <= 250) {
+      } else if (last && now - last.createdAt <= continueGrace) {
         this.activeGuardSamples = Math.min(
           GUARD_FULL_SAMPLES,
           this.activeGuardSamples + 1,
@@ -296,8 +313,8 @@ export class QuickPlayTacticalOverlayController implements Controller {
     this.guardPoints = this.guardPoints.filter(
       (p) => now - p.createdAt < GUARD_LIFETIME_MS,
     );
-    this.quickBursts = this.quickBursts.filter(
-      (b) => now - b.createdAt < QUICK_BURST_LIFETIME_MS,
+    this.quickCharges = this.quickCharges.filter(
+      (q) => now - q.createdAt < QUICK_CHARGE_LIFETIME_MS,
     );
     this.rallies = this.rallies.filter(
       (m) => now - m.createdAt < RALLY_LIFETIME_MS,
@@ -320,7 +337,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
 
     const hasWork =
       this.guardPoints.length > 0 ||
-      this.quickBursts.length > 0 ||
+      this.quickCharges.length > 0 ||
       this.rallies.length > 0 ||
       this.callouts.length > 0;
 
@@ -349,7 +366,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
     this.lastCleared = false;
 
     this.drawGuardStrokes(ctx, now);
-    this.drawQuickBursts(ctx, now);
+    this.drawQuickCharges(ctx, now);
     this.drawRallies(ctx, now);
     this.drawCallouts(ctx, now);
 
@@ -377,7 +394,14 @@ export class QuickPlayTacticalOverlayController implements Controller {
       }
     }
     const latest = this.guardPoints[this.guardPoints.length - 1];
-    if (now - latest.createdAt < ACTIVE_HOLD_GRACE_MS) {
+    const holdGrace =
+      this.activeGuardSamples >= GUARD_FULL_SAMPLES
+        ? FULL_HOLD_GRACE_MS
+        : ACTIVE_HOLD_GRACE_MS;
+    const coveredByQuick = this.quickCharges.some(
+      (q) => q.tile === latest.tile,
+    );
+    if (!coveredByQuick && now - latest.createdAt < holdGrace) {
       const pos = this.worldToScreen(latest.tile);
       const ratio = Math.max(
         0.04,
@@ -404,22 +428,45 @@ export class QuickPlayTacticalOverlayController implements Controller {
     ctx.restore();
   }
 
-  private drawQuickBursts(ctx: CanvasRenderingContext2D, now: number) {
-    if (!this.quickBursts.length) return;
+  private drawQuickCharges(ctx: CanvasRenderingContext2D, now: number) {
+    if (!this.quickCharges.length) return;
     ctx.save();
-    for (const burst of this.quickBursts) {
-      const progress = Math.min(
-        1,
-        (now - burst.createdAt) / QUICK_BURST_LIFETIME_MS,
-      );
-      const alpha = (1 - progress) * 0.72;
-      const radius = 7 + progress * 15;
-      const pos = this.worldToScreen(burst.tile);
-      ctx.strokeStyle = `rgba(251, 191, 36, ${alpha.toFixed(3)})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
-      ctx.stroke();
+    ctx.lineCap = "round";
+    for (const charge of this.quickCharges) {
+      const elapsed = Math.max(0, now - charge.createdAt);
+      const pos = this.worldToScreen(charge.tile);
+      const radius = 13;
+      if (elapsed < QUICK_CHARGE_DURATION_MS) {
+        const ratio =
+          QUICK_INITIAL_RATIO +
+          (1 - QUICK_INITIAL_RATIO) * (elapsed / QUICK_CHARGE_DURATION_MS);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.24)";
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.88)";
+        ctx.beginPath();
+        ctx.arc(
+          pos.x,
+          pos.y,
+          radius,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * ratio,
+        );
+        ctx.stroke();
+      } else {
+        const fade = Math.min(
+          1,
+          (elapsed - QUICK_CHARGE_DURATION_MS) / QUICK_CHARGE_FADE_MS,
+        );
+        const alpha = (1 - fade) * 0.88;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = `rgba(254, 240, 138, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius + fade * 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

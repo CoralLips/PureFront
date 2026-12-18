@@ -121,6 +121,10 @@ describe("QuickPlayTacticalOverlayController", () => {
     expect(points[1].breakBefore).toBe(false);
     expect(points[2].breakBefore).toBe(true);
 
+    const quickCreatedAt = points[2].createdAt;
+    expect(ctrl.getActiveQuickCharges(quickCreatedAt + 900)).toHaveLength(1);
+    expect(ctrl.getActiveQuickCharges(quickCreatedAt + 1300)).toHaveLength(0);
+
     const callouts = ctrl.getActiveCallouts();
     expect(callouts).toHaveLength(1);
     expect(callouts[0].text).toBe("Heavy defense");
