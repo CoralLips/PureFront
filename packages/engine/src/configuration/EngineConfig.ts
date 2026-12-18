@@ -25,6 +25,8 @@ import type { EngineUnitInfo, Game, Player, Unit } from "../game/Game";
 import { quickRuntimeFor } from "../game/QuickPlayRuntimeState";
 
 export interface AttackLogicInput {
+  /** Concentration locked into the order (0..1), never the live slider. */
+  focus?: number;
   /** Fraction of this paid order already stationed at this contact. */
   preparedShare?: number;
   terrain: TerrainType;
@@ -634,15 +636,15 @@ export class EngineConfig extends Config {
     const local = this.quickPlay ? (defender.garrison ?? average) : average;
     const contrast = garrisonContrast(local, average);
 
-    // Two ratios drive the attacker's loss: how outnumbered the attack is
-    // (defender army / attack stack, clamped: bigger pushes pay less per
-    // tile) scales a cost made of a base plus the defender's troop density
-    // (packed land is expensive, spread-thin land is cheap).
-    // At even deployment this is exactly the stock ratio. Thinning out
-    // one side reduces both combat cost and resistance there. Strong points
-    // use the bounded resistance below, rather than stacking a second buff.
+    // A point order can put up to twice its normal strength into contact.
+    // Extra local defenders cancel that advantage on the same density scale.
+    // Only the combat ratio changes. Never credit troops to the paid order.
+    const focus = this.quickPlay ? within(input.focus ?? 0, 0, 1) : 0;
+    const defendingFocus = average > 0 ? Math.max(0, local / average - 1) : 0;
+    const effectiveAttack =
+      attackTroops * (1 + Math.max(0, focus - defendingFocus));
     const troopRatio =
-      (defender.troops / attackTroops) * (1 + Math.min(0, contrast));
+      (defender.troops / effectiveAttack) * (1 + Math.min(0, contrast));
     const initiative = this.quickPlay ? 1 + (input.preparedShare ?? 0) : 1;
     const lossScale =
       mag * traitorLossMod * within(troopRatio, CHEAPEST_TROOP_RATIO, 2);

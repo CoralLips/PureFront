@@ -141,14 +141,16 @@ it("drops a severed tip even if its tiles are still friendly", async () => {
   tick(9);
   const [attack] = west.outgoingAttacks();
   const [tip] = attack.clusteredPositions();
+  const cut = g.x(flow.visibleFront(attack)!) + 1;
+  expect(g.x(tip)).toBeGreaterThan(cut);
   for (let y = 0; y < 100; y++) {
-    const t = tile(112, y);
+    const t = tile(cut, y);
     if (g.owner(t) === west) east.conquer(t);
   }
   expect(flow.supplies(attack, tip)).toBe(false);
   const [remaining] = attack.clusteredPositions();
   expect(flow.supplies(attack, remaining)).toBe(true);
-  expect(g.x(remaining)).toBeLessThan(112);
+  expect(g.x(remaining)).toBeLessThan(cut);
   expect(g.neighbors(remaining).some((t) => g.owner(t) === east)).toBe(true);
 });
 
@@ -194,7 +196,19 @@ it.each([
     for (let i = 0; i < 35; i++) {
       tick();
       const [head] = attack.clusteredPositions();
-      expect(g.manhattanDist(head, last)).toBeLessThanOrEqual(5);
+      // At a shore the advancing disk can lose an entire arc in one tick.
+      // A larger move is legitimate only when no nearer contact survives.
+      const distance = g.manhattanDist(head, last);
+      if (distance > 5) {
+        expect(g.x(last)).toBeGreaterThanOrEqual(wall - 2);
+        expect(Math.sign(g.y(head) - row)).toBe(row < 100 ? 1 : -1);
+        let closest = Infinity;
+        for (const t of west.borderTiles())
+          if (g.neighbors(t).some((n) => g.owner(n) === east))
+            closest = Math.min(closest, g.manhattanDist(t, last));
+        expect(closest).toBeGreaterThan(5);
+        expect(distance).toBeLessThanOrEqual(closest + 1);
+      }
       expect(g.owner(head)).toBe(west);
       expect(g.neighbors(head).some((t) => g.owner(t) === east)).toBe(true);
       last = head;

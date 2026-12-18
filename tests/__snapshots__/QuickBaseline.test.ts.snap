@@ -3,15 +3,15 @@
 exports[`quick-play behavior at the refactor boundary > breakout 1`] = `
 {
   "cells": [
-    61,
-    467,
-    760,
-    866,
+    119,
+    896,
+    1329,
+    1434,
   ],
-  "defender": 19134,
-  "lastSnapshot": "599ff583400c962086fb12542eca673b6209774bbc56e80232c0766df82cfb49",
-  "spent": 6688.8563232693095,
-  "trace": "3b76042b648e721f7500f499b549d048adbe899ad353b5250fe8f3c664e114db",
+  "defender": 18566,
+  "lastSnapshot": "38a9ea54b48428ba8e0dd63d3286cb88f780a7c15d327d2c21985a7d96db0d63",
+  "spent": 8566.751290621129,
+  "trace": "b4d8ad0a357a2b4dc830f6eb61301cab3876a4e19d87b97b42e4c9ad6bec312e",
 }
 `;
 
@@ -33,30 +33,30 @@ exports[`quick-play behavior at the refactor boundary > classic 1`] = `
 exports[`quick-play behavior at the refactor boundary > flank 1`] = `
 {
   "cells": [
-    62,
-    508,
-    828,
-    938,
+    123,
+    1018,
+    1511,
+    1623,
   ],
-  "defender": 19249.6,
-  "lastSnapshot": "3bf33e441fed2334151ee9eb115e050d4e1c72e8853891a5b12cd0759139905c",
-  "spent": 7113.266820268274,
-  "trace": "206e64704642a82a6ee1908755f6abf94d5cfce8b8790e4e458fe2d28d66f955",
+  "defender": 18701.6,
+  "lastSnapshot": "b54e416bcc7a636444964b92b59cc8856f13603f7541aecc7a0f4eb9635b1aca",
+  "spent": 8773.381921602642,
+  "trace": "02f4a164df8f693222fa8f07c4fbc4f367a17d246fa124b8d1471799a92e8ff3",
 }
 `;
 
 exports[`quick-play behavior at the refactor boundary > focused 1`] = `
 {
   "cells": [
-    52,
-    436,
-    726,
-    831,
+    104,
+    852,
+    1290,
+    1400,
   ],
-  "defender": 19169,
-  "lastSnapshot": "406e2295560da6c155be34bd22f28867e9cb588dd99468b5e8e59fe95b44178e",
-  "spent": 6667.383589521654,
-  "trace": "13d4c147dc74b18abc4d6b76e539d552db4fb7a7aef4dd48e0f527186bf375ba",
+  "defender": 18600,
+  "lastSnapshot": "15bfa66008c8e0fa3b7483a4a4e1f349d1d4f7b10f5bf22dfad6716a7675320f",
+  "spent": 8532.315170142067,
+  "trace": "671077dd61dfd7a482d68fd2bbb636ec329b1b9525327eabf9ef18a0ef4df241",
 }
 `;
 
@@ -65,13 +65,13 @@ exports[`quick-play behavior at the refactor boundary > held 1`] = `
   "cells": [
     19,
     167,
-    318,
-    388,
+    327,
+    411,
   ],
-  "defender": 19557.4,
-  "lastSnapshot": "885a7a340ba5e0251b9bdce96502a24eb782acbab47bab8958b8ae0190c7fe6c",
-  "spent": 6019.587534936322,
-  "trace": "a743aef7b5509c7596d78c4768fb2eb651988e703364a98403de80597ae61904",
+  "defender": 19534.7,
+  "lastSnapshot": "a6f9a38993a971bac34f86546ebe90d00d500ddf7fd6a057ec090e2f251bc1f6",
+  "spent": 6255.440108204208,
+  "trace": "e1883770671b779d655990fa078e8ff99165ffafeb55fc6578dd150ff81d27ad",
 }
 `;
 
@@ -79,29 +79,29 @@ exports[`quick-play behavior at the refactor boundary > line 1`] = `
 {
   "cells": [
     20,
-    196,
-    379,
-    462,
+    197,
+    413,
+    504,
   ],
-  "defender": 19504.8,
-  "lastSnapshot": "9824397b9fca7004f7213381ab98d284966be385b530dbf2f3287a410d20b67a",
-  "spent": 6159.80238438947,
-  "trace": "3c989c3287307562a96dec7f7a431724a758f27ef2a972d34d39e03224759945",
+  "defender": 19464.3,
+  "lastSnapshot": "6df4fb7e19cf370f7380d737e7115f680d04bac2452f93fa87f887f0e4dee86f",
+  "spent": 6541.272245017505,
+  "trace": "75c36b154b5c648f70d5a34036395a37452d2666aa6effb66bb9b6115717a0ce",
 }
 `;
 
 exports[`quick-play behavior at the refactor boundary > live-slider 1`] = `
 {
   "cells": [
-    52,
-    436,
-    726,
-    831,
+    104,
+    859,
+    1294,
+    1402,
   ],
-  "defender": 19169,
-  "lastSnapshot": "bea19b3d16f9bc21cc147687d007f2477380c484573dcb24ece4e48ea9f1375f",
-  "spent": 6667.383589521654,
-  "trace": "b9d2d250e0e4fe9208be095975ddb5ea1a67703f50f0f33d98fa1b70057a9172",
+  "defender": 18598,
+  "lastSnapshot": "5246df6890de45a2c98bd4c6713b33f873cb2a5ed7990df5ec06f1e0159a26f5",
+  "spent": 8547.228596145722,
+  "trace": "f77e22bd8f93cbe506b339d2c96af16c8ebdb755765049a3dbfc94a7a6e18bd1",
 }
 `;
 
@@ -123,15 +123,15 @@ exports[`quick-play behavior at the refactor boundary > ordinary 1`] = `
 exports[`quick-play behavior at the refactor boundary > split 1`] = `
 {
   "cells": [
-    44,
-    396,
-    708,
-    839,
+    88,
+    779,
+    1333,
+    1523,
   ],
-  "defender": 19161,
-  "lastSnapshot": "f68d35fda4dfa6f6f3fd6676dd5335dbb84e7b96b21072e9c552b40f1c16d54e",
-  "spent": 6731.568622930489,
-  "trace": "7952a712704df7bfe646c8e654ec59b0e2d2e9ae2d51ea7db719a8dd62c13683",
+  "defender": 18477,
+  "lastSnapshot": "0a9d39c9874239da2e453dc6559cacab2c4d44f953cf5bca331c465521cf123b",
+  "spent": 9472.748969607854,
+  "trace": "a4826810a2190c47ac823166b0615e4a71c799ead5b2920a056d814c774f18f7",
 }
 `;
 

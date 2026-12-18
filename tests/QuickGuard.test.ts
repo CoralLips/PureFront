@@ -1,4 +1,6 @@
+import { TerrainType } from "@openfront/engine-api/game/GameTypes";
 import { GameUpdateType } from "@openfront/engine-api/game/GameUpdates";
+import { landOccupationCost } from "@openfront/engine/configuration/EngineConfig";
 import { describe, expect, it, vi } from "vitest";
 import { quickBoard as board } from "./util/QuickBoard";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
@@ -146,32 +148,106 @@ describe("front-local expense and counterattacks", () => {
     }
     expect(await push(true)).toEqual(await push(false));
   });
+  it("limits local strength to the ordered column and never discounts land", async () => {
+    const { g, west, east } = await board();
+    const defender = {
+      type: east.type(),
+      numTiles: east.numTilesOwned(),
+      troops: east.troops(),
+      isTraitor: false,
+      isDisconnectedTeammate: false,
+    };
+    const average = defender.troops / defender.numTiles;
+    for (const terrain of [
+      TerrainType.Plains,
+      TerrainType.Highland,
+      TerrainType.Mountain,
+    ]) {
+      const input = {
+        terrain,
+        attacker: { type: west.type(), numTiles: west.numTilesOwned() },
+        attackTroops: 100_000,
+        borderSize: 200,
+        defenderHasDefensePost: false,
+        falloutRatio: null,
+        defender,
+      };
+      const fight = (focus: number, garrison: number) =>
+        g.config().attackLogic({
+          ...input,
+          focus,
+          defender: { ...defender, garrison },
+        });
+      const unopposed = { ...input, defender: null };
+      expect(g.config().attackLogic({ ...unopposed, focus: 1 })).toEqual(
+        g.config().attackLogic(unopposed),
+      );
+      expect(fight(0, average)).toEqual(g.config().attackLogic(input));
+      expect(fight(1, average)).toEqual(
+        g
+          .config()
+          .attackLogic({ ...input, attackTroops: 2 * input.attackTroops }),
+      );
+      expect(fight(1, 2 * average)).toEqual(fight(0, 2 * average));
+      for (const density of [0, 0.5, 1, 1.5, 2, 10]) {
+        const local = density * average;
+        let previous = fight(0, local);
+        for (const focus of [0.25, 0.5, 0.75, 1]) {
+          const result = fight(focus, local);
+          expect(result.attackerTroopLoss).toBeGreaterThanOrEqual(
+            landOccupationCost(terrain),
+          );
+          expect(result.attackerTroopLoss).toBeLessThanOrEqual(
+            previous.attackerTroopLoss,
+          );
+          expect(result.tickFraction).toBeLessThanOrEqual(
+            previous.tickFraction,
+          );
+          expect(result.defenderTroopLoss).toBe(previous.defenderTroopLoss);
+          previous = result;
+        }
+      }
+    }
+  });
   it("lets one prepared line stop a frontal push but leaves the far flank vulnerable", async () => {
     async function push(
       mode: "even" | "hold" | "thin" | "break" | "elsewhere",
       empty = false,
+      focus = 100,
     ) {
-      const { west, east, draw, order, tick, total } = await board({ empty });
+      const { west, east, draw, order, tick, total, tile } = await board({
+        empty,
+      });
       if (mode === "hold" || mode === "thin") draw(east, 103, 45);
       else if (mode === "break" || mode === "elsewhere") draw(west, 97, 45);
       else tick(30);
-      order(
-        west,
-        170,
-        mode === "thin" || mode === "elsewhere" ? 155 : 45,
-        100_000,
-      );
+      const row = mode === "thin" || mode === "elsewhere" ? 155 : 45;
+      order(west, 170, row, 100_000, focus);
       tick(11);
       const area = west.numTilesOwned() - 20_000;
       const spent = 100_000 - west.outgoingAttacks()[0].troops();
       expect(total()).toBeCloseTo(west.troops(), 4);
       if (!empty) expect(total(east)).toBeCloseTo(east.troops(), 4);
-      return { area, price: spent / area };
+      let depth = 0;
+      while (depth < 100 && west.tiles().has(tile(100 + depth, row))) depth++;
+      return { area, price: spent / area, depth };
     }
     const ordinary = await push("even");
     const hold = await push("hold"),
       flank = await push("thin");
-    expect(ordinary.area).toBe(436);
+    const report = ({
+      area,
+      price,
+      depth,
+    }: Awaited<ReturnType<typeof push>>) => [
+      area,
+      depth,
+      Number((price / 10).toFixed(2)),
+    ];
+    expect(report(await push("even", false, 0))).toEqual([436, 2, 8.02]);
+    expect(report(ordinary)).toEqual([859, 40, 4.99]);
+    expect(report(hold)).toEqual([167, 18, 17.77]);
+    expect(report(await push("even", true))).toEqual([183, 19, 1.6]);
     expect(hold.area).toBeLessThan(ordinary.area * 0.75);
     expect(hold.price).toBeGreaterThan(ordinary.price);
     expect(flank.area).toBeGreaterThan(ordinary.area);

@@ -470,11 +470,11 @@ describe("quick-play attack direction", () => {
   );
 
   it.each([false, true])(
-    "keeps the original first tick budget and losses on flat ground (enemy: %s)",
+    "keeps the original first tick budget and losses at zero focus (enemy: %s)",
     async (enemy) => {
       const focused = await arena(enemy);
       const ordinary = await arena(enemy);
-      focused.attack(focused.left);
+      focused.attack(focused.left, 0);
       ordinary.attack();
       // Tick one initializes the execution. Tick two spends the first budget.
       const directed = focused.advance(2);
@@ -674,7 +674,8 @@ describe("quick-play attack direction", () => {
     async (enemy) => {
       const { attack, advance, left, right, player, game } = await arena(enemy);
       attack(left, 100);
-      const first = advance();
+      // Give the second order while the faster point attack is still live.
+      const first = advance(4);
       attack(right, 100);
       game.executeNextTick();
       expect(player.outgoingAttacks()).toHaveLength(2);

@@ -419,6 +419,10 @@ export class AttackExecution implements Execution {
       troopCount,
     );
     const { flow } = advance;
+    const focus =
+      flow && targetPlayer
+        ? (focusedQueue(this.toConquer)?.focusStrength ?? 0) / 100
+        : 0;
     while (advance.hasTime) {
       if (troopCount < 1) {
         this.attack.delete();
@@ -438,6 +442,7 @@ export class AttackExecution implements Execution {
         advance.force(troopCount),
         tileToConquer,
         advance.frontage(),
+        focus,
         advance.region(tileToConquer),
         advance.preparedShare(tileToConquer),
       );
@@ -481,6 +486,7 @@ export class AttackExecution implements Execution {
     attackTroops: number,
     tile: TileRef,
     borderSize: number,
+    focus: number,
     region?: { troops: number; numTiles: number },
     preparedShare?: number,
   ): AttackLogicInput {
@@ -500,6 +506,7 @@ export class AttackExecution implements Execution {
     return {
       terrain: this.map.terrainType(tile),
       attackTroops,
+      ...(focus && { focus }),
       ...(preparedShare && { preparedShare }),
       attacker: {
         type: this._owner.type(),

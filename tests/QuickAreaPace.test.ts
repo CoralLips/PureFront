@@ -470,7 +470,7 @@ describe("quick-play area per tick", () => {
       return { ticks, tip };
     }
     const steady = await run(0, 0);
-    expect(steady.ticks[steady.ticks.length - 1][0]).toBe(89);
+    expect(steady.ticks[steady.ticks.length - 1][0]).toBe(87);
     expect(steady.tip).toBeGreaterThan(10);
     for (const [dx, dy] of [
       [4, 0],
@@ -562,13 +562,27 @@ describe("quick-play area per tick", () => {
       baseline = await run(0);
     });
     it.each([50, 95, 100, "live"] as const)(
-      "keeps the paid area and enemy combat clock at %s focus",
+      "respects the locked combat strength and paid terrain budget at %s focus",
       async (focus) => {
         const result = await run(focus);
         if (focus === 100)
           expect(result.toward).toBeGreaterThan(baseline.toward + 0.3);
         if (enemy) {
-          expect(result.ticks).toEqual(baseline.ticks);
+          // A live slider change cannot retroactively boost the 0% order.
+          if (focus === "live") expect(result.ticks).toEqual(baseline.ticks);
+          else {
+            expect(result.ticks[1].gained).toBeGreaterThan(
+              baseline.ticks[1].gained,
+            );
+            expect(result.ticks.length).toBeLessThan(baseline.ticks.length);
+            expect(
+              result.ticks[result.ticks.length - 1].gained,
+            ).toBeGreaterThan(baseline.ticks[baseline.ticks.length - 1].gained);
+          }
+          for (const { gained, spent } of result.ticks) {
+            expect(spent).toBeGreaterThanOrEqual(gained * 16);
+            expect(spent).toBeLessThanOrEqual(troops);
+          }
         } else {
           expect(result.ticks[result.ticks.length - 1]).toEqual(
             baseline.ticks[baseline.ticks.length - 1],
@@ -602,7 +616,7 @@ describe("quick-play area per tick", () => {
   ] as const)(
     "shares a single %i troop budget across a split front (enemy: %s)",
     async (army, enemy) => {
-      async function run(focus: number) {
+      async function run(focus: number, split = true) {
         const { game, west, east, order } = await arena("big_plains");
         game.forEachTile((t) => {
           if (game.x(t) < 100) west.conquer(t);
@@ -611,8 +625,10 @@ describe("quick-play area per tick", () => {
         west.setTroops(army);
         east.setTroops(army);
         const start = west.numTilesOwned();
-        order((army * 2) / 3, game.ref(190, 36), focus);
-        order(army / 3, game.ref(190, 163), focus);
+        if (split) {
+          order((army * 2) / 3, game.ref(190, 36), focus);
+          order(army / 3, game.ref(190, 163), focus);
+        } else order(army, game.ref(190, 36), focus);
         game.executeNextTick();
         expect(west.troops()).toBe(0);
         const ticks = [];
@@ -629,7 +645,7 @@ describe("quick-play area per tick", () => {
         }
         expect(ticks[0].area).toBeGreaterThan(0);
         if (focus === 100) {
-          for (const y of [36, 163])
+          for (const y of split ? [36, 163] : [36])
             expect(west.tiles().has(game.ref(101, y))).toBe(true);
         }
         return ticks;
@@ -638,13 +654,18 @@ describe("quick-play area per tick", () => {
       const full = await run(100);
       const broad = await run(1);
       if (enemy) {
-        // A split against the same enemy shares march time but not troops:
-        // a weaker northern column can't borrow the southern one for combat.
-        for (const split of [full, broad]) {
+        // Compare the same locked strength. Splitting cannot borrow
+        // another column's troops or duplicate its combat clock.
+        for (const [focus, split] of [
+          [100, full],
+          [1, broad],
+          [0, even],
+        ] as const) {
+          const single = await run(focus, false);
           split.forEach(({ area, lost }, i) => {
-            expect(area).toBeLessThanOrEqual(even[i].area);
+            expect(area).toBeLessThanOrEqual(single[i].area);
             expect(lost / area).toBeGreaterThanOrEqual(
-              even[i].lost / even[i].area,
+              single[i].lost / single[i].area,
             );
           });
         }
