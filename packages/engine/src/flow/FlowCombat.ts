@@ -74,6 +74,7 @@ export class FlowCombat {
   private readonly mixedVisited: Uint8Array;
   private readonly mixedQueue: Int32Array;
   private readonly supplyQueue: Uint32Array;
+  private readonly supplyPools: (TileComponentPool | undefined)[];
   private readonly supplySources: TileComponentPool[] = [];
   private supplyVisited?: Uint8Array;
   private search = 0;
@@ -87,6 +88,7 @@ export class FlowCombat {
     this.mixedVisited = new Uint8Array(cap);
     this.mixedQueue = new Int32Array(cap);
     this.supplyQueue = new Uint32Array(cap * field.topo.blockSize + 4);
+    this.supplyPools = new Array(this.supplyQueue.length);
   }
 
   clearTileProgress(tile: TileRef): void {
@@ -463,6 +465,7 @@ export class FlowCombat {
     // only through friendly pixels to find nearby backing, never across
     // a river, an enemy cut, or a newly captured tile from this tick.
     const queue = this.supplyQueue;
+    const path = this.supplyPools;
     const { tileToCell } = this.field.topo;
     const visited = (this.supplyVisited ??= new Uint8Array(tileToCell.length));
     const sources = this.supplySources;
@@ -471,6 +474,7 @@ export class FlowCombat {
     sources.push(source);
     let tail = 1;
     queue[0] = src;
+    path[0] = source;
     visited[src] = 1;
     // Keep the previous FIFO order and stop after the same number of
     // discoveries. Allow four extra slots for the last neighbour scan.
@@ -478,25 +482,26 @@ export class FlowCombat {
     let available = source.troops;
     for (let head = 0; head < tail && tail <= searchLimit; head++) {
       const tile = queue[head];
+      // Adjacent friendly pixels in one macro cell are in the same exact
+      // component, even when a different part of that cell is cut off.
+      // Only look up a new pool when the path crosses a cell boundary.
+      const pool = path[head] ?? pools.get(keyFor(tile, source.ownerID))!;
+      if (pool.search !== search) {
+        pool.search = search;
+        sources.push(pool);
+        available += pool.troops;
+        if (available >= cost) break;
+      }
       const n = map.neighbors4(tile, this.nbuf);
       for (let j = 0; j < n; j++) {
         const other = this.nbuf[j];
-        if (
-          visited[other] ||
-          tileToCell[other] < 0 ||
-          map.ownerID(other) !== source.ownerID
-        )
-          continue;
+        if (visited[other]) continue;
+        const cell = tileToCell[other];
+        if (cell < 0 || map.ownerID(other) !== source.ownerID) continue;
         visited[other] = 1;
+        path[tail] = cell === pool.cell ? pool : undefined;
         queue[tail++] = other;
       }
-      // keyFor can use nbuf to index a mixed component.
-      const pool = pools.get(keyFor(tile, source.ownerID));
-      if (!pool || pool.search === search) continue;
-      pool.search = search;
-      sources.push(pool);
-      available += pool.troops;
-      if (available >= cost) break;
     }
     for (let i = 0; i < tail; i++) visited[queue[i]] = 0;
     if (available >= cost) {
