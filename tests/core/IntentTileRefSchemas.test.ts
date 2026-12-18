@@ -63,7 +63,7 @@ it("preserves the old attack bytes and round-trips focus tile zero", () => {
   for (const focusStrength of [0, 20, 100]) {
     const order = { ...focused, focusStrength };
     expect(codec.parseBytes(codec.serialize(order))).toStrictEqual(order);
-    for (const paint of ["start", "move", "resume"] as const) {
+    for (const paint of ["start", "move", "resume", "quick"] as const) {
       const gesture = { ...order, paint };
       expect(codec.parseBytes(codec.serialize(gesture))).toStrictEqual(gesture);
     }

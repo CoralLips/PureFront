@@ -25,8 +25,8 @@ export type ReportAnchor = (
   remainingTicks: number,
 ) => void;
 
-// Paint replaces rallies on its connected land only. The two orders may
-// coexist on different shores but must never redistribute the same reserve.
+// Separate points on the same shore share one field. Independent shores
+// may use different orders but must never redistribute the same reserve.
 export class QuickDefenseOrders {
   private readonly waves: QuickRallies;
   private readonly guards = new Map<Player, GuardField>();
@@ -115,6 +115,7 @@ export class QuickDefenseOrders {
     troops: number,
     strength: number,
     phase: GuardPaint | "pulse",
+    carry?: Rally,
   ) {
     if (
       !player.isAlive() ||
@@ -122,7 +123,7 @@ export class QuickDefenseOrders {
       !(troops > 0) ||
       this.map.ownerID(tile) !== player.smallID()
     ) {
-      if (phase === "start") this.interruptStroke(player);
+      if (phase === "start" || phase === "quick") this.interruptStroke(player);
       return;
     }
     this.field.sync(player);
@@ -143,7 +144,9 @@ export class QuickDefenseOrders {
         for (let i = 0; i < count; i++) visit(this.land.order[i]);
       },
       this.land.links.islandLabels(player),
+      phase === "quick" ? this.waves.distantRally(player, tile) : carry,
     );
+    field.enforceLimits(player, this.land.links);
     const { rallied } = this.reconcile(player, field);
     field.distribute(player, this.field.mass, this.land.links, rallied);
     this.changed();
@@ -158,7 +161,8 @@ export class QuickDefenseOrders {
         return;
       }
     }
-    this.waves.rally(player, tile, troops, strength);
+    const carry = this.waves.rally(player, tile, troops, strength);
+    if (carry) this.paint(player, tile, troops, strength, "pulse", carry);
   }
 
   prepare() {
@@ -172,6 +176,7 @@ export class QuickDefenseOrders {
       const field = this.guards.get(p);
       if (field) {
         const dirty = field.tick();
+        const trimmed = field.enforceLimits(p, this.land.links);
         // Losing a whole guarded island also leaves one connected mainland.
         // Without surviving ink it is no longer a guard/rally conflict.
         if (field.empty && !this.land.links.hasIslands(p)) {
@@ -188,7 +193,12 @@ export class QuickDefenseOrders {
           continue;
         }
         const { rallied, replaced } = this.reconcile(p, field);
-        if (dirty || replaced || p.troops() !== this.field.stationed.get(p)) {
+        if (
+          dirty ||
+          trimmed ||
+          replaced ||
+          p.troops() !== this.field.stationed.get(p)
+        ) {
           this.field.sync(p);
           field.distribute(p, this.field.mass, this.land.links, rallied);
           this.changed();

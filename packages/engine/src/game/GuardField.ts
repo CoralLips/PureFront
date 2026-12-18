@@ -8,11 +8,22 @@ import { z } from "zod";
 import type { Player } from "./Game";
 import type { ReportAnchor } from "./QuickDefenseOrders";
 import type { QuickLandLinks } from "./QuickLandLinks";
+import {
+  concentration,
+  HOLD_TICKS,
+  RALLY_ADJUST_DISTANCE,
+  RELEASE_TICKS,
+  type Rally,
+} from "./QuickRallies";
 
 // A stroke is a request to apportion the existing reserve, not another army.
-// Its strength grows in pointer time, then holds and recedes in game time.
+// Manual points charge with input. Quick points and released lines can
+// finish charging in game time, drawing from that same reserve.
 const HOLD = 200;
 const FADE = 100;
+const QUICK_SAMPLES = 10;
+const GUARD_LIMIT = 6;
+const PULSE_LIMIT = 4;
 const strokeState = z.object({
   tile: zTile(),
   samples: z.number(),
@@ -26,6 +37,7 @@ const strokeState = z.object({
   // A capture after this tick's redistribution must wake the next tick.
   // Older snapshots and unmodified strokes have no pending work.
   eroded: z.literal(true).optional(),
+  autoCharge: z.literal(true).optional(),
   closed: z.literal(true).optional(),
   tiles: zTiles(),
   weights: z.custom<Float64Array>((a) => a instanceof Float64Array),
@@ -43,10 +55,10 @@ type Visit = (
   visit: (t: TileRef) => void,
 ) => void;
 function hold(s: Stroke) {
-  return s.pulse ? 40 : HOLD;
+  return s.pulse ? HOLD_TICKS : HOLD;
 }
 function fade(s: Stroke) {
-  return s.pulse ? 60 : FADE;
+  return s.pulse ? RELEASE_TICKS : FADE;
 }
 function charge(s: Stroke) {
   const t = Math.min(1, Math.max(0, 1 - (s.age - hold(s)) / fade(s)));
@@ -56,6 +68,44 @@ function available(s: Stroke) {
   // If the line is overrun its survivors rejoin the reserve. Never compress
   // the same army into the very last surviving pixel of a long stroke.
   return s.area ? s.area / (s.area + s.lost) : 0;
+}
+function point(
+  tile: TileRef,
+  radius: number,
+  share: number,
+  phase: GuardPaint | "pulse",
+  age = 0,
+): Stroke {
+  const pulse = phase === "pulse";
+  const quick = phase === "quick";
+  return {
+    tile,
+    samples: pulse ? GUARD_FULL_SAMPLES : quick ? QUICK_SAMPLES : 1,
+    share,
+    age,
+    radius,
+    pulse,
+    path: false,
+    area: 0,
+    lost: 0,
+    ...(quick && { autoCharge: true as const }),
+    ink: new Map(),
+  };
+}
+
+// An overrun endpoint can leave ink elsewhere. Use a surviving peak for
+// display and shore limits without changing where the gesture ended.
+function anchor(s: Stroke) {
+  if (s.ink.has(s.tile)) return s.tile;
+  let tile: TileRef | undefined;
+  let best = 0;
+  for (const [t, weight] of s.ink) {
+    if (weight <= best) continue;
+    tile = t;
+    best = weight;
+    if (best === 1) break;
+  }
+  return tile;
 }
 
 export class GuardField {
@@ -97,6 +147,51 @@ export class GuardField {
     for (const s of this.strokes) s.closed = true;
   }
 
+  // A double-click upgrades its most recent local tap, which need not
+  // be the closest. Otherwise redirect only the nearest matching pulse.
+  private replaceLocalPulse(
+    tile: TileRef,
+    quick: boolean,
+    sameShore: (s: Stroke) => boolean,
+  ) {
+    let nearest = Infinity;
+    let replace = -1;
+    for (let i = this.strokes.length - 1; i >= 0; i--) {
+      const s = this.strokes[i];
+      if (!s.pulse || !sameShore(s)) continue;
+      const d2 = this.map.euclideanDistSquared(s.tile, tile);
+      const limit = quick ? RALLY_ADJUST_DISTANCE : s.radius * 0.75;
+      if (d2 > limit ** 2 || d2 >= nearest) continue;
+      replace = i;
+      if (quick || d2 === 0) break;
+      nearest = d2;
+    }
+    if (replace >= 0) this.strokes.splice(replace, 1);
+  }
+
+  // New and renewed orders are at the end. Recheck the two quotas when
+  // shores rejoin, not just when a new point is added.
+  enforceLimits(player: Player, links: QuickLandLinks) {
+    if (this.strokes.length <= PULSE_LIMIT) return false;
+    const labels = links.islandLabels(player);
+    const counts = new Map<number, number>();
+    let removed = false;
+    for (let i = this.strokes.length - 1; i >= 0; i--) {
+      const s = this.strokes[i];
+      const tile = anchor(s);
+      if (tile === undefined) continue;
+      const shore = labels?.[tile] ?? 0;
+      const key = shore * 2 + Number(s.pulse);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (count > (s.pulse ? PULSE_LIMIT : GUARD_LIMIT)) {
+        this.strokes.splice(i, 1);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
   paint(
     p: Player,
     tile: TileRef,
@@ -105,10 +200,12 @@ export class GuardField {
     phase: GuardPaint | "pulse",
     visit: Visit,
     labels?: Readonly<Uint32Array>,
+    carry?: Rally,
   ) {
     const map = this.map;
     const old = this.strokes[this.strokes.length - 1];
     const pulse = phase === "pulse";
+    const quick = phase === "quick";
     // A cached component label is meaningful only on the owner's land.
     // A captured endpoint can now carry the same number for another player.
     const sameShore = (s: Stroke) =>
@@ -116,6 +213,7 @@ export class GuardField {
       (map.ownerID(s.tile) === p.smallID() && labels[s.tile] === labels[tile]);
     const start =
       phase === "start" ||
+      quick ||
       pulse ||
       !old ||
       old.closed === true ||
@@ -123,11 +221,24 @@ export class GuardField {
       !sameShore(old);
     let stroke: Stroke;
     if (start) {
-      const radius = Math.max(
-        3,
-        Math.sqrt(p.numTilesOwned()) * (0.32 - 0.18 * focus),
-      );
-      this.strokes = this.strokes.filter((s) => !s.pulse || !sameShore(s));
+      const radiusFor = (f: number) =>
+        Math.max(3, Math.sqrt(p.numTilesOwned()) * (0.32 - 0.18 * f));
+      const radius = radiusFor(focus);
+      this.replaceLocalPulse(tile, quick, sameShore);
+      // A land detour can separate two taps that look adjacent. The wave
+      // was already classified by route, so don't apply proximity again.
+      if (carry) {
+        const f = carry.strength / 100;
+        const wave = point(
+          carry.tile,
+          radiusFor(f),
+          concentration(carry.share, f),
+          "pulse",
+          carry.age,
+        );
+        this.stamp(wave, wave.tile, p.smallID(), visit);
+        this.strokes.push(wave);
+      }
       // Renew an unchanged point, never an entire old path just because
       // the new press happens to begin at its endpoint.
       const previous =
@@ -135,32 +246,27 @@ export class GuardField {
         this.strokes.find(
           (s) =>
             s.tile === tile &&
-            s.radius === radius &&
+            !s.pulse &&
             s.ink.has(tile) &&
             !s.path &&
-            s.age <= hold(s),
+            (quick || (s.radius === radius && s.age <= hold(s))),
         );
       if (previous) {
         this.strokes.splice(this.strokes.indexOf(previous), 1);
         delete previous.closed;
         previous.age = 0;
-        previous.samples = Math.min(GUARD_FULL_SAMPLES, previous.samples + 1);
+        if (quick) {
+          previous.autoCharge = true;
+          previous.samples = Math.max(previous.samples, QUICK_SAMPLES);
+        } else {
+          delete previous.autoCharge;
+          previous.samples = Math.min(GUARD_FULL_SAMPLES, previous.samples + 1);
+        }
         previous.share = share;
         this.strokes.push(previous);
         return;
       }
-      stroke = {
-        tile,
-        samples: pulse ? GUARD_FULL_SAMPLES : 1,
-        share,
-        age: 0,
-        radius,
-        pulse,
-        path: false,
-        area: 0,
-        lost: 0,
-        ink: new Map(),
-      };
+      stroke = point(tile, radius, share, phase);
       this.strokes.push(stroke);
     } else {
       stroke = old;
@@ -210,6 +316,17 @@ export class GuardField {
         delete s.eroded;
       }
       s.age++;
+      if (
+        s.samples < GUARD_FULL_SAMPLES &&
+        s.age <= hold(s) &&
+        (s.autoCharge || (s.path && !s.pulse && s.age >= 3))
+      ) {
+        s.samples = Math.min(
+          GUARD_FULL_SAMPLES,
+          s.samples + (s.autoCharge ? 2 : 1),
+        );
+        changed = true;
+      }
       if (s.age > hold(s) || !s.ink.size) changed = true;
     }
     if (changed)
@@ -231,24 +348,15 @@ export class GuardField {
 
   forEachAnchor(report: ReportAnchor) {
     for (const s of this.strokes) {
-      if (!s.ink.size) continue;
-      let tile = s.tile;
-      // A lost endpoint does not erase the rest of the line. Use a surviving
-      // peak for display only, leaving the gesture's real endpoint intact.
-      if (!s.ink.has(tile)) {
-        let best = 0;
-        for (const [t, weight] of s.ink) {
-          if (weight <= best) continue;
-          tile = t;
-          best = weight;
-          if (best === 1) break;
-        }
-      }
+      const tile = anchor(s);
+      if (tile === undefined) continue;
       const gathering =
-        s === this.strokes[this.strokes.length - 1] &&
-        !s.closed &&
-        s.age === 0 &&
-        s.samples < GUARD_FULL_SAMPLES;
+        s.samples < GUARD_FULL_SAMPLES &&
+        (s.autoCharge === true ||
+          s.path ||
+          (s === this.strokes[this.strokes.length - 1] &&
+            !s.closed &&
+            s.age === 0));
       report(
         tile,
         s.pulse ? "rally" : "guard",
@@ -343,8 +451,9 @@ export class GuardField {
   }
 
   snapshot(): State {
-    return this.strokes.map(({ ink, closed, ...s }) => ({
+    return this.strokes.map(({ ink, autoCharge, closed, ...s }) => ({
       ...s,
+      ...(autoCharge && { autoCharge }),
       ...(closed && { closed }),
       tiles: Uint32Array.from(ink.keys()),
       weights: Float64Array.from(ink.values()),

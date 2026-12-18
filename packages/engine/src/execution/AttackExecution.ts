@@ -94,9 +94,9 @@ export class AttackExecution implements Execution {
 
   // Keep a rejected start in input order, including across a save taken
   // before init. It has no target tile and must never dispatch troops.
-  static rejectedStrokeStart(owner: Player) {
+  static rejectedStrokeStart(owner: Player, paint: "start" | "quick") {
     const order = new AttackExecution(0, owner, owner.id());
-    order.paint = "start";
+    order.paint = paint;
     return order;
   }
 
@@ -110,6 +110,8 @@ export class AttackExecution implements Execution {
 
   private reject(reason: QuickAttackReason, availableTroops?: number) {
     this.active = false;
+    if (this.paint === "start" || this.paint === "quick")
+      this.mg.troopFlow?.interruptStroke(this._owner);
     const tile = focusedQueue(this.toConquer)?.focusTile;
     if (tile !== undefined && !this.paint)
       this.mg.troopFlow?.feedback.reject(
@@ -166,8 +168,7 @@ export class AttackExecution implements Execution {
             focus.focusStrength,
           )
         : undefined;
-    if ((!focus && this.paint === "start") || (stale && !reinforcement)) {
-      if (this.paint === "start") mg.troopFlow?.interruptStroke(this._owner);
+    if ((!focus && this.paint) || (stale && !reinforcement)) {
       return this.reject("target_lost");
     }
 

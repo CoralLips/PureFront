@@ -86,8 +86,8 @@ export class Executor {
           !map.isValidRef(tile) ||
           (intent.paint && (!map.isLand(tile) || map.isImpassable(tile)))
         ) {
-          return intent.paint === "start"
-            ? AttackExecution.rejectedStrokeStart(player)
+          return intent.paint === "start" || intent.paint === "quick"
+            ? AttackExecution.rejectedStrokeStart(player, intent.paint)
             : new NoOpExecution();
         }
         return new AttackExecution(

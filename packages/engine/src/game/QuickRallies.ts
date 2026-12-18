@@ -10,7 +10,8 @@ import type { QuickMassField } from "./QuickMassField";
 // Normal speed is ten ticks/second. Gathering starts immediately, the
 // initial concentration lasts a few seconds, then relaxes without input.
 export const HOLD_TICKS = 40;
-const RELEASE_TICKS = 60;
+export const RELEASE_TICKS = 60;
+export const RALLY_ADJUST_DISTANCE = 12;
 
 function remainingWave(ticks: number) {
   const t = ticks / RELEASE_TICKS;
@@ -29,7 +30,7 @@ export const rallySchema = z.object({
 });
 export type Rally = z.infer<typeof rallySchema>;
 
-function concentration(share: number, focus: number) {
+export function concentration(share: number, focus: number) {
   return share * focus * (2 - focus);
 }
 
@@ -57,7 +58,14 @@ export class QuickRallies {
     this.map = land.map;
   }
 
-  rally(player: Player, tile: TileRef, troops: number, strength: number) {
+  // A second, separate point needs a shared reserve. Leave the old wave
+  // intact until the caller has stamped both points in the guard field.
+  rally(
+    player: Player,
+    tile: TileRef,
+    troops: number,
+    strength: number,
+  ): Rally | undefined {
     if (
       this.map.ownerID(tile) !== player.smallID() ||
       !player.troops() ||
@@ -94,9 +102,15 @@ export class QuickRallies {
     };
     for (const [old, owner] of this.rallies) {
       if (owner === player && this.land.marks[old.tile] === this.land.stamp) {
+        const step = this.land.distance[old.tile];
+        if (
+          old.age <= HOLD_TICKS &&
+          old.strength > 0 &&
+          step > Math.max(RALLY_ADJUST_DISTANCE, old.speed * 2)
+        )
+          return old;
         // A move within one tick's march redirects the existing wave.
         // Repeated clicks must not stack small peaks inside a mature rally.
-        const step = this.land.distance[old.tile];
         if (step <= rally.speed) {
           // The previous wave already moved this tick. Refresh the order,
           // not its travel allowance, even when several inputs arrive together.
@@ -117,6 +131,22 @@ export class QuickRallies {
     });
     this.rallies.set(rally, player);
     this.advance(player, rally);
+  }
+
+  // A double-click can arrive without a separate first tap. Preserve a
+  // different live wave on this shore when upgrading the clicked point.
+  distantRally(player: Player, tile: TileRef) {
+    for (const [old, owner] of this.rallies) {
+      if (
+        owner === player &&
+        old.age <= HOLD_TICKS &&
+        old.strength > 0 &&
+        this.map.euclideanDistSquared(old.tile, tile) >
+          RALLY_ADJUST_DISTANCE ** 2 &&
+        this.land.links.connected(player, old.tile, tile)
+      )
+        return old;
+    }
   }
 
   hasOrder(player: Player) {

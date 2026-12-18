@@ -349,7 +349,7 @@ describe("quick-play troop flow", () => {
     ).toBe(true);
   });
 
-  it("moves progressively, accepts new rally points immediately and disperses without creating troops", async () => {
+  it("moves progressively, shares the reserve across distant taps and disperses without creating troops", async () => {
     const { game, west, ref, order, advance, garrison } = await arena();
     const density = (y: number) => game.troopFlow!.density(west, ref(97, y));
     order(west, 97, north);
@@ -358,22 +358,36 @@ describe("quick-play troop flow", () => {
     expect(density(south)).toBe(20);
     advance(20);
     expect(density(south)).toBeLessThan(20);
+    const anchors = () => game.troopFlow!.defenseAnchors(west);
     for (const y of [south, north, south]) {
       const before = density(y);
+      const other = y === north ? south : north;
+      const previous = anchors().find((a) => a.tile === ref(97, other))!;
       order(west, 97, y);
       advance();
-      expect(density(y)).toBeGreaterThan(before);
+      // An existing point is renewed, not reinforced at the expense of
+      // the other equal order. Only the first tap here adds a new peak.
+      if (before < 20) expect(density(y)).toBeGreaterThan(before);
+      else expect(density(y)).toBeCloseTo(before, 8);
+      expect(density(y)).toBeGreaterThan(20);
+      expect(density(other)).toBeGreaterThan(20);
+      expect(anchors()).toMatchObject([
+        { tile: ref(97, other), remainingTicks: previous.remainingTicks - 1 },
+        { tile: ref(97, y), remainingTicks: 100 },
+      ]);
       advance(10);
       expect(garrison(west)).toBeCloseTo(army, 4);
       expect(west.troops()).toBe(army);
       expect(west.outgoingAttacks()).toHaveLength(0);
     }
     const peak = density(south);
-    expect(peak).toBeGreaterThan(density(north));
+    expect(peak).toBeCloseTo(density(north), 8);
     advance(55);
     expect(density(south)).toBeGreaterThan(20);
+    expect(density(south)).toBeGreaterThan(density(north));
     expect(density(south)).toBeLessThan(peak);
-    advance(34);
+    advance(35);
+    expect(anchors()).toEqual([]);
     let deviation = 0;
     for (const t of west.tiles()) {
       deviation = Math.max(
