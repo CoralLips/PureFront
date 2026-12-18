@@ -1,36 +1,11 @@
-import { renderTroops } from "@openfront/engine-lib/Format";
-import { html, nothing, render } from "lit";
+import { html, render } from "lit";
+import { keyed } from "lit/directives/keyed.js";
 import type { Controller } from "../Controller";
 import type { TransformHandler } from "../TransformHandler";
 import type { UIState } from "../UIState";
-import { formatPercentage, translateText } from "../Utils";
+import { translateText } from "../Utils";
 import type { GameView, PlayerView } from "../view";
-
-const WIDTH = 216;
-const GAP = 16;
-const MARGIN = 8;
-const MAX_ROWS = 3;
-
-type Destination = number | "return" | "other";
-
-function deployments(player: PlayerView, myID: number | undefined) {
-  const groups = new Map<Destination, number>();
-  let total = 0;
-  for (const attack of player.outgoingAttacks()) {
-    if (attack.troops <= 0) continue;
-    const key = attack.retreating ? "return" : attack.targetID;
-    groups.set(key, (groups.get(key) ?? 0) + attack.troops);
-    total += attack.troops;
-  }
-  const rows = [...groups].sort(([a, x], [b, y]) =>
-    a === myID ? -1 : b === myID ? 1 : y - x,
-  );
-  if (rows.length > MAX_ROWS) {
-    const rest = rows.splice(MAX_ROWS - 1);
-    rows.push(["other", rest.reduce((sum, [, troops]) => sum + troops, 0)]);
-  }
-  return { rows, total };
-}
+import { readTroopBar, renderTroopBar } from "./TroopBar";
 
 /** Read-only, pointer-transparent opponent summary for quick matches. */
 export class QuickOpponentHover implements Controller {
@@ -38,6 +13,7 @@ export class QuickOpponentHover implements Controller {
   private readonly listeners = new AbortController();
   private pointer?: { x: number; y: number };
   private shown?: PlayerView;
+  private previousRate?: number;
 
   constructor(
     private readonly input: HTMLElement,
@@ -48,10 +24,11 @@ export class QuickOpponentHover implements Controller {
 
   init() {
     this.panel.setAttribute("role", "tooltip");
+    // Match the bottom HUD's width and insets. Stay below the corner
+    // controls on narrower screens, without tracking the mouse position.
     this.panel.className =
-      "fixed top-0 left-0 select-none rounded-[2px] border border-[#4b7da1] bg-[#0d1b28]/95 px-2.5 py-2 text-xs text-white tabular-nums shadow-[2px_2px_0_rgba(4,11,18,0.8)]";
+      "fixed left-1/2 -translate-x-1/2 top-12 min-[1100px]:top-1 w-full sm:w-[500px] px-2 select-none text-white";
     this.panel.style.pointerEvents = "none";
-    this.panel.style.width = `min(${WIDTH}px, calc(100vw - ${2 * MARGIN}px))`;
     this.panel.hidden = true;
     this.input.appendChild(this.panel);
 
@@ -83,12 +60,13 @@ export class QuickOpponentHover implements Controller {
 
   private readonly hide = () => {
     this.pointer = undefined;
-    this.clearCard();
+    this.clearBar();
   };
 
-  private clearCard() {
+  private clearBar() {
     if (!this.shown) return;
     this.shown = undefined;
+    this.previousRate = undefined;
     this.panel.hidden = true;
   }
 
@@ -100,90 +78,55 @@ export class QuickOpponentHover implements Controller {
       cursor.x,
       cursor.y,
     );
-    if (!this.game.isValidCoord(x, y)) return this.clearCard();
+    if (!this.game.isValidCoord(x, y)) return this.clearBar();
     const tile = this.game.ref(x, y);
-    if (!this.game.isLand(tile)) return this.clearCard();
+    if (!this.game.isLand(tile)) return this.clearBar();
     const player = this.game.owner(tile);
     const myID = this.game.myPlayer()?.smallID();
-    if (!player.isPlayer() || player.smallID() === myID)
-      return this.clearCard();
+    if (!player.isPlayer() || player.smallID() === myID || !player.isAlive())
+      return this.clearBar();
 
-    if (refresh || this.shown !== player) {
-      if (this.ui.quickDialogOpen?.()) return this.hide();
-      render(this.card(player, myID), this.panel);
-      this.shown = player;
-      this.panel.hidden = false;
-    }
-    // Flip without forcing layout on the pointer path.
-    const left =
-      cursor.x + GAP + WIDTH + MARGIN <= window.innerWidth
-        ? cursor.x + GAP
-        : Math.max(MARGIN, cursor.x - GAP - WIDTH);
-    // Reserve room for all three details so new orders don't flip the card.
-    const above =
-      window.innerHeight - cursor.y < 150 && cursor.y > window.innerHeight / 2;
-    const top = cursor.y + (above ? -GAP : GAP);
-    this.panel.style.transform = `translate(${left}px, ${top}px)${above ? " translateY(-100%)" : ""}`;
-  }
+    if (this.ui.quickDialogOpen?.()) return this.hide();
+    if (!refresh && this.shown === player) return;
 
-  private destination(key: Destination, myID: number | undefined) {
-    if (key === "return") return translateText("events_display.retreating");
-    if (key === "other") return translateText("quick_play.hover_other");
-    if (key === 0) return translateText("help_modal.ui_wilderness");
-    if (key === myID) return translateText("quick_play.hover_you");
-    const target = this.game.playerBySmallID(key);
-    return target.isPlayer()
-      ? `→ ${target.displayName()}`
-      : translateText("quick_play.hover_other");
-  }
-
-  private card(player: PlayerView, myID: number | undefined) {
-    const { rows, total } = deployments(player, myID);
-    const land = this.game.numLandTiles() - this.game.numTilesWithFallout();
-    const share = formatPercentage(
-      land > 0 ? player.numTilesOwned() / land : 0,
+    const stats = readTroopBar(
+      player,
+      this.game.config(),
+      this.shown === player ? this.previousRate : undefined,
     );
-    return html`
-      <div class="flex items-center gap-1.5">
-        <span
-          class="size-2 shrink-0"
-          style="background-color:${player.territoryColor().toHex()}"
-        ></span>
-        <b class="truncate text-sm" dir="auto" translate="no"
-          >${player.displayName()}</b
-        >
-        <span class="ml-auto shrink-0 text-slate-300"
-          >${translateText("leaderboard.owned")} ${share}</span
-        >
-      </div>
-      <div class="mt-1 flex justify-between gap-2">
-        <span class="text-slate-300"
-          >${translateText("quick_play.hover_home")}
-          <b class="text-white">${renderTroops(player.troops())}</b></span
-        >
-        <span class="text-slate-300"
-          >${translateText("quick_play.hover_away")}
-          <b class="text-white">${renderTroops(total)}</b></span
-        >
-      </div>
-      ${
-        rows.length
-          ? html` <div
-              class="mt-1.5 space-y-0.5 border-t border-white/15 pt-1.5"
-            >
-              ${rows.map(
-                ([key, troops]) => html`
-                  <div
-                    class="flex justify-between gap-2 ${key === myID ? "text-rose-300" : "text-slate-300"}"
-                  >
-                    <span class="truncate">${this.destination(key, myID)}</span>
-                    <span>${renderTroops(troops)}</span>
-                  </div>
-                `,
-              )}
-            </div>`
-          : nothing
-      }
-    `;
+    const total = stats.home + stats.deployed;
+    const share = total > 0 ? Math.round((100 * stats.deployed) / total) : 0;
+    // Interpolate changing counts for one opponent only. Changing country
+    // must never animate from another player's last known strength.
+    render(
+      keyed(
+        player,
+        html`
+          <div
+            class="bg-[#0d1b28]/95 border-2 border-[#4b7da1] rounded-[2px] shadow-[4px_4px_0_rgba(4,11,18,0.9)] px-2.5 py-1.5"
+          >
+            <div class="mb-1 flex items-center gap-1.5 text-xs font-bold">
+              <span
+                class="size-2.5 shrink-0"
+                aria-hidden="true"
+                style="background-color:${player.territoryColor().toHex()}"
+              ></span>
+              <span class="truncate" dir="auto" translate="no"
+                >${player.displayName()}</span
+              >
+              <span class="ml-auto shrink-0 text-slate-200 tabular-nums"
+                >${translateText("quick_play.hover_away")}
+                <span translate="no">${share}%</span></span
+              >
+            </div>
+            ${renderTroopBar(stats)}
+          </div>
+        `,
+      ),
+      this.panel,
+    );
+    this.previousRate = stats.perSecond;
+    this.shown = player;
+    this.panel.hidden = false;
   }
 }

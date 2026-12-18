@@ -24,11 +24,24 @@ import { GameView } from "../../view";
 import { PlayerView } from "../../view/PlayerView";
 import { goldCoinIcon, soldierIcon } from "../HotbarIcons";
 import { QuickPlayHudModel } from "../QuickPlayHudModel";
+import {
+  readTroopBar,
+  renderTroopBar,
+  troopBarWidths,
+  type TroopBarState,
+} from "../TroopBar";
 import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
 const swordIcon = assetUrl("images/SwordIcon.svg");
 const FOCUS_STRENGTH_KEY = "territory.focusStrength";
 const FOCUS_STEP = 5;
 const FOCUS_WHEEL_STEP = 20;
+const EMPTY_ARMY: TroopBarState = {
+  home: 0,
+  deployed: 0,
+  capacity: 0,
+  perSecond: 0,
+  increasing: true,
+};
 
 @customElement("control-panel")
 export class ControlPanel extends LitElement implements Controller {
@@ -41,13 +54,7 @@ export class ControlPanel extends LitElement implements Controller {
   private attackRatio: number = 0.2;
 
   @state()
-  private _maxTroops: number;
-
-  @state()
-  private troopRate: number;
-
-  @state()
-  private _troops: number;
+  private army = EMPTY_ARMY;
 
   @state()
   private _isVisible = false;
@@ -60,9 +67,6 @@ export class ControlPanel extends LitElement implements Controller {
   private _gold: Gold;
 
   @state()
-  private _attackingTroops: number = 0;
-
-  @state()
   private _goldGain: bigint | null = null;
   @state()
   private _goldGainPulseId: number = 0;
@@ -71,10 +75,7 @@ export class ControlPanel extends LitElement implements Controller {
   @state()
   private _tutorialHighlight: TutorialHighlight | null = null;
 
-  private _troopRateIsIncreasing: boolean = true;
   private quickHud = new QuickPlayHudModel();
-
-  private _lastTroopIncreaseRate: number;
 
   // Border detection cache
   private _nearbyPlayerIDs: Set<number> = new Set();
@@ -126,6 +127,7 @@ export class ControlPanel extends LitElement implements Controller {
 
   init() {
     this.quickHud = new QuickPlayHudModel();
+    this.army = EMPTY_ARMY;
     this.eventBus.off(FocusStrengthEvent, this.onFocusStep);
     if (this.mode.focusSlider) {
       this._isVisible = false;
@@ -177,16 +179,8 @@ export class ControlPanel extends LitElement implements Controller {
       return;
     }
 
-    this.updateTroopIncrease();
-
     const config = this.game.config();
-    this._maxTroops = config.maxTroops(player);
-    this._troops = player.troops();
-    this._attackingTroops = player
-      .outgoingAttacks()
-      .map((a) => a.troops)
-      .reduce((a, b) => a + b, 0);
-    this.troopRate = config.troopIncreaseRate(player) * 10;
+    this.army = readTroopBar(player, config, this.army.perSecond);
 
     const helpEnabled =
       this.mode.helpMessages &&
@@ -208,7 +202,7 @@ export class ControlPanel extends LitElement implements Controller {
       this.quickHud.update(
         this.game.updatesSinceLastTick(),
         player,
-        this._attackingTroops,
+        this.army.deployed,
         () => this.game.ticks(),
       );
     } else this.updateGold(player);
@@ -318,7 +312,7 @@ export class ControlPanel extends LitElement implements Controller {
       gameMode === GameMode.Team && gameType === GameType.Public;
     const canDonateTroops = config.donateTroops();
     if (isPublicTeamGame && canDonateTroops) {
-      const ratio = this._troops / Math.max(this._maxTroops, 1);
+      const ratio = this.army.home / Math.max(this.army.capacity, 1);
       if (ratio >= config.armyLimitWarningThreshold()) {
         return {
           type: "warning",
@@ -328,7 +322,7 @@ export class ControlPanel extends LitElement implements Controller {
     }
 
     // Low troops (Less than 1k) warning
-    if (this._troops < 10000 && this._troops > 0) {
+    if (this.army.home < 10000 && this.army.home > 0) {
       return { type: "warning", message: "control_panel.low_troops_warning" };
     }
 
@@ -382,15 +376,6 @@ export class ControlPanel extends LitElement implements Controller {
       clearTimeout(this._goldGainTimeoutId);
       this._goldGainTimeoutId = null;
     }
-  }
-
-  private updateTroopIncrease() {
-    const player = this.game?.myPlayer();
-    if (player === null) return;
-    const troopIncreaseRate = this.game.config().troopIncreaseRate(player);
-    this._troopRateIsIncreasing =
-      troopIncreaseRate >= this._lastTroopIncreaseRate;
-    this._lastTroopIncreaseRate = troopIncreaseRate;
   }
 
   onAttackRatioChange(newRatio: number) {
@@ -464,82 +449,8 @@ export class ControlPanel extends LitElement implements Controller {
     }
   }
 
-  private calculateTroopBar(): { greenPercent: number; orangePercent: number } {
-    const base = Math.max(this._maxTroops, 1);
-    const greenPercentRaw = (this._troops / base) * 100;
-    const orangePercentRaw = (this._attackingTroops / base) * 100;
-
-    const greenPercent = Math.max(0, Math.min(100, greenPercentRaw));
-    const orangePercent = Math.max(
-      0,
-      Math.min(100 - greenPercent, orangePercentRaw),
-    );
-
-    return { greenPercent, orangePercent };
-  }
-
-  private renderMobileTroopBar() {
-    const { greenPercent, orangePercent } = this.calculateTroopBar();
-    return html`
-      <div
-        class="w-full h-6 border border-gray-600 rounded-md bg-gray-900/60 overflow-hidden relative"
-      >
-        <div class="relative h-full">
-          <div
-            class="absolute inset-y-0 left-0 w-full origin-left bg-malibu-blue transition-transform duration-200 ease-out"
-            style="transform: scaleX(${greenPercent / 100});"
-          ></div>
-          <div
-            class="absolute inset-y-0 left-0 w-full origin-left bg-aquarius transition-transform duration-200 ease-out"
-            style="transform: translateX(${greenPercent}%) scaleX(${
-              orangePercent / 100
-            });"
-          ></div>
-        </div>
-        <div
-          class="absolute inset-0 flex items-center justify-between px-1.5 text-xs font-bold leading-none pointer-events-none"
-          translate="no"
-        >
-          <span class="text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-            >${renderTroops(this._troops)}</span
-          >
-          <span class="text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-            >${renderTroops(this._maxTroops)}</span
-          >
-        </div>
-        <div
-          class="absolute inset-0 flex items-center justify-center pointer-events-none"
-          translate="no"
-        >
-          <div
-            class="flex items-center gap-0.5 px-1 ${this.tutorialHighlightClass(
-              "troop_rate",
-            )}"
-          >
-            <img
-              src=${soldierIcon}
-              alt=""
-              aria-hidden="true"
-              width="12"
-              height="12"
-              class="brightness-0 invert drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-            />
-            <span
-              class="text-[10px] font-bold drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)] ${
-                this._troopRateIsIncreasing
-                  ? "text-green-400"
-                  : "text-orange-400"
-              }"
-              >+${renderTroops(this.troopRate)}/s</span
-            >
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
   private renderDesktopTroopBar() {
-    const { greenPercent, orangePercent } = this.calculateTroopBar();
+    const { homePercent, deployedPercent } = troopBarWidths(this.army);
     return html`
       <div
         class="w-full h-6 border border-gray-600 rounded-md bg-gray-900/60 overflow-hidden relative"
@@ -547,12 +458,12 @@ export class ControlPanel extends LitElement implements Controller {
         <div class="relative h-full">
           <div
             class="absolute inset-y-0 left-0 w-full origin-left bg-malibu-blue transition-transform duration-200 ease-out"
-            style="transform: scaleX(${greenPercent / 100});"
+            style="transform: scaleX(${homePercent / 100});"
           ></div>
           <div
             class="absolute inset-y-0 left-0 w-full origin-left bg-aquarius transition-transform duration-200 ease-out"
-            style="transform: translateX(${greenPercent}%) scaleX(${
-              orangePercent / 100
+            style="transform: translateX(${homePercent}%) scaleX(${
+              deployedPercent / 100
             });"
           ></div>
         </div>
@@ -562,7 +473,7 @@ export class ControlPanel extends LitElement implements Controller {
         >
           <span class="flex-1 flex justify-end h-full items-center pr-0.5">
             <span class="text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-              >${renderTroops(this._troops)}</span
+              >${renderTroops(this.army.home)}</span
             >
           </span>
           <span
@@ -574,7 +485,7 @@ export class ControlPanel extends LitElement implements Controller {
           >
             <span
               class="text-white tabular-nums w-[3.5rem] drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-              >${renderTroops(this._maxTroops)}</span
+              >${renderTroops(this.army.capacity)}</span
             >
             <img
               src=${soldierIcon}
@@ -655,11 +566,7 @@ export class ControlPanel extends LitElement implements Controller {
         <div
           class="flex items-center gap-1 shrink-0 border rounded-md font-bold text-sm py-0.5 px-1 w-[5.5rem] ${this.tutorialHighlightClass(
             "troop_rate",
-          )} ${
-            this._troopRateIsIncreasing
-              ? "border-green-400"
-              : "border-orange-400"
-          }"
+          )} ${this.army.increasing ? "border-green-400" : "border-orange-400"}"
           translate="no"
         >
           <img
@@ -670,16 +577,16 @@ export class ControlPanel extends LitElement implements Controller {
             height="13"
             class="shrink-0"
             style="filter: ${
-              this._troopRateIsIncreasing
+              this.army.increasing
                 ? "brightness(0) saturate(100%) invert(74%) sepia(44%) saturate(500%) hue-rotate(83deg) brightness(103%)"
                 : "brightness(0) saturate(100%) invert(65%) sepia(60%) saturate(600%) hue-rotate(330deg) brightness(105%)"
             }"
           />
           <span
             class="text-sm font-bold tabular-nums ${
-              this._troopRateIsIncreasing ? "text-green-400" : "text-orange-400"
+              this.army.increasing ? "text-green-400" : "text-orange-400"
             }"
-            >+${renderTroops(this.troopRate)}/s</span
+            >+${renderTroops(this.army.perSecond)}/s</span
           >
         </div>
         <!-- Troop bar -->
@@ -758,7 +665,7 @@ export class ControlPanel extends LitElement implements Controller {
             "troops",
           )}"
         >
-          ${this.renderMobileTroopBar()}
+          ${renderTroopBar(this.army, this.tutorialHighlightClass("troop_rate"))}
         </div>
         <!-- Sword + % and troop count label -->
         <div class="flex flex-col items-center justify-center shrink-0">
@@ -895,8 +802,7 @@ export class ControlPanel extends LitElement implements Controller {
       <div
         class="bg-[#0d1b28]/95 border-2 border-[#4b7da1] rounded-[2px] shadow-[4px_4px_0_rgba(4,11,18,0.9)] px-2.5 py-2 space-y-1.5"
       >
-        <div class="lg:hidden">${this.renderMobileTroopBar()}</div>
-        <div class="hidden lg:block">${this.renderDesktopTroops()}</div>
+        ${renderTroopBar(this.army)}
         <div
           class="grid grid-cols-[9.5rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)] items-center gap-x-2 text-xs lg:text-sm font-semibold tabular-nums text-white"
         >

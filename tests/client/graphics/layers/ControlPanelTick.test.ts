@@ -353,7 +353,11 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
       sliders[0].dispatchEvent(new Event("input"));
       expect(uiState.attackRatio).toBeCloseTo(0.35);
       await panel.updateComplete;
-      for (const layout of [".lg\\:hidden", ".lg\\:block"]) {
+      // Quick play shares a single responsive troop bar with opponent hover.
+      const layouts = quickPlay
+        ? ["[data-troop-bar]"]
+        : [".lg\\:hidden", ".lg\\:block"];
+      for (const layout of layouts) {
         const contents = panel.querySelector(layout)?.textContent;
         expect(contents).toContain("10.0K");
         expect(contents).toContain("25.0K");
