@@ -46,7 +46,12 @@ import {
 } from "./NationEmojiBehavior";
 import { findJuiciestTarget, findRunawayLeader } from "./NationUtils";
 import type { NationWarshipBehavior } from "./NationWarshipBehavior";
-import { planQuickDefense } from "./QuickDefense";
+import {
+  planQuickDefense,
+  planQuickFollowUp,
+  planQuickPush,
+  quickTactic,
+} from "./QuickDefense";
 
 // Reusable neighbor buffer for hot loops; the simulation is single-threaded.
 const NEIGHBOR_SCRATCH: TileRef[] = [0, 0, 0, 0];
@@ -123,21 +128,64 @@ export class NationAttackBehavior extends AiAttackBehavior {
     this.clearBlockedLane(routes, landFront);
   }
 
+  get quickTactic() {
+    return quickTactic(
+      this.player.id(),
+      this.triggerRatio,
+      this.reserveRatio,
+      this.expandRatio,
+    );
+  }
+
+  protected override sendLandAttack(
+    target: Player | TerraNullius,
+    sendTroops = (reserve: number) => this.player.troops() - reserve,
+    opponent?: Player,
+    directed?: { tile: TileRef; strength: number },
+  ): boolean {
+    if (
+      !this.game.troopFlow ||
+      !target.isPlayer() ||
+      (!directed && this.quickTactic !== "Breaker")
+    )
+      return super.sendLandAttack(target, sendTroops, opponent);
+    const troops = this.calculateAttackTroops(target, sendTroops, opponent);
+    if (troops === null) return false;
+    const focus = directed
+      ? { map: this.game.map(), ...directed }
+      : planQuickPush(this.game, this.player, target, "Breaker");
+    this.game.addExecution(
+      new AttackExecution(troops, this.player, target.id(), null, true, focus),
+    );
+    return true;
+  }
+
   private defendQuickFront(): boolean {
     const flow = this.game.troopFlow;
     if (!flow) return false;
-    const plan = planQuickDefense(this.game, this.player, flow);
-    if (!plan) return false;
+    const tactic = this.quickTactic;
+    const plan = planQuickDefense(this.game, this.player, flow, tactic);
+    if (!plan) {
+      const follow = planQuickFollowUp(this.game, this.player, flow, tactic);
+      if (!follow) return false;
+      const { enemy, tile, strength } = follow;
+      return this.sendLandAttack(enemy, undefined, enemy, { tile, strength });
+    }
     const { attack, strength, rally, flank, incoming } = plan;
     const map = this.game.map();
     const army = this.player.troops();
     const enemy = attack.attacker();
-    const order = (target: Player, tile: TileRef, troops: number) =>
+    const order = (
+      target: Player,
+      tile: TileRef,
+      troops: number,
+      focus = strength,
+    ) =>
       this.game.addExecution(
         new AttackExecution(troops, this.player, target.id(), null, true, {
           map,
           tile,
-          strength,
+          strength: focus,
         }),
       );
     // A self-order moves existing reserves under the same rules as a click.
@@ -155,7 +203,8 @@ export class NationAttackBehavior extends AiAttackBehavior {
       },
       enemy,
     );
-    if (troops !== null) order(enemy, flank, troops);
+    if (troops !== null)
+      order(enemy, flank, troops, tactic === "Breaker" ? 100 : 50);
     return true;
   }
 

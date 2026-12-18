@@ -6,6 +6,8 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import { AttackExecution } from "@openfront/engine/execution/AttackExecution";
 import { NationExecution } from "@openfront/engine/execution/NationExecution";
+import type { GameImpl, GameState } from "@openfront/engine/game/GameImpl";
+import { snapshotGameData } from "@openfront/engine/snapshot/GameSnapshot";
 import { describe, expect, it } from "vitest";
 import { playerInfo, setup } from "./util/Setup";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
@@ -18,7 +20,12 @@ const south = 88;
 // reason to defend would take that land instead of answering a human.
 async function board(
   difficulty: Difficulty,
-  { quick = true, active = true } = {},
+  {
+    quick = true,
+    active = true,
+    gameID = "quick-defense",
+    nationID = "East",
+  } = {},
 ) {
   const game = await setup(
     "plains",
@@ -33,7 +40,7 @@ async function board(
   );
   game.config().quickPlay = quick;
   const human = game.addPlayer(playerInfo("West", PlayerType.Human));
-  const info = playerInfo("East", PlayerType.Nation);
+  const info = playerInfo(nationID, PlayerType.Nation);
   const nation = game.addPlayer(info);
   game.forEachTile((t) => {
     if (game.x(t) < 50) human.conquer(t);
@@ -42,7 +49,7 @@ async function board(
   // No recruitment or opening expansion while we approach a scheduled turn.
   human.setTroops(400_000);
   nation.setTroops(0);
-  const ai = new NationExecution("quick-defense", new Nation(undefined, info));
+  const ai = new NationExecution(gameID, new Nation(undefined, info));
   if (active) game.addExecution(ai);
   else ai.init(game); // Identical decision schedule, but an idle control army.
   function tick(n = 1) {
@@ -304,5 +311,147 @@ describe("quick nation defense", () => {
     const y = game.y(flow.visibleFront(counter)!);
     expect(y).toBeGreaterThan(45);
     expect(y).toBeLessThan(85);
+  });
+});
+
+type Battlefield = Awaited<ReturnType<typeof board>>;
+
+function latestOrder({ game }: Battlefield) {
+  const state = snapshotGameData(game).game.d as GameState;
+  const fronts = state.troopFlow!.fronts;
+  const [, { aim, strength }] = fronts[fronts.length - 1];
+  return { y: aim === undefined ? undefined : game.y(aim), strength };
+}
+
+const personalities = [
+  ["quick-defense", "Expander"],
+  ["quick-one", "Breaker"],
+  ["tactics-0", "Counter"],
+] as const;
+
+describe("quick nation tactics", () => {
+  it("assigns by match and player independently of difficulty, turns and shared RNG use", async () => {
+    for (const [gameID, tactic] of personalities) {
+      for (const level of [Difficulty.Easy, Difficulty.Impossible]) {
+        const { ai } = await board(level, { gameID });
+        const random = ai["random"];
+        const before = random.getState();
+        expect(ai["attackBehavior"].quickTactic).toBe(tactic);
+        expect(random.getState()).toEqual(before);
+        random.next();
+        expect(ai["attackBehavior"].quickTactic).toBe(tactic);
+      }
+    }
+    const other = await board(Difficulty.Hard, { nationID: "South" });
+    expect(other.ai["attackBehavior"].quickTactic).toBe("Breaker");
+  });
+
+  it.each(personalities)(
+    "takes a distinct decision on the same invaded board and replays it (%s, %s)",
+    async (gameID, tactic) => {
+      const b = await board(Difficulty.Hard, { gameID });
+      const { game, nation, human, tick, invade, peak } = b;
+      tick(23);
+      nation.setTroops(300_000);
+      invade();
+      tick();
+      expect(nation.outgoingAttacks()).toHaveLength(0);
+      const restored = await expectSnapshotRoundTrip(game, "plains", 1);
+      const savedAI = (restored as GameImpl)
+        .executions()
+        .find((e): e is NationExecution => e instanceof NationExecution);
+      expect(savedAI!["attackBehavior"].quickTactic).toBe(tactic);
+      expect(peak(north)).toBeGreaterThan(peak(south));
+      if (tactic === "Counter") {
+        expect(nation.outgoingAttacks()).toHaveLength(0);
+      } else {
+        expect(nation.outgoingAttacks()).toHaveLength(1);
+        expect(nation.outgoingAttacks()[0].target()).toBe(human);
+        const flank = latestOrder(b);
+        expect(flank.y).toBeGreaterThan(60);
+        expect(flank.strength).toBe(tactic === "Breaker" ? 100 : 50);
+      }
+    },
+  );
+
+  it.each(["withdrawn", "spent"])(
+    "rallies against a small incursion, then retakes that edge when it is %s",
+    async (outcome) => {
+      const b = await board(Difficulty.Hard, { gameID: "tactics-0" });
+      const { game, nation, human, tick, invade, peak, rate } = b;
+      tick(23);
+      nation.setTroops(300_000);
+      invade(18_000);
+      tick(2);
+      expect(peak(north)).toBeGreaterThan(peak(south));
+      expect(nation.outgoingAttacks()).toHaveLength(0);
+      if (outcome === "withdrawn") {
+        human.outgoingAttacks()[0].orderRetreat();
+        await expectSnapshotRoundTrip(game, "plains", rate);
+      } else {
+        tick(rate - 1);
+        expect(human.outgoingAttacks()).toHaveLength(0);
+        await expectSnapshotRoundTrip(game, "plains", 1);
+      }
+      expect(nation.outgoingAttacks()).toHaveLength(1);
+      expect(nation.outgoingAttacks()[0].target()).toBe(human);
+      expect(latestOrder(b).y).toBeLessThan(40);
+    },
+  );
+
+  it("opens on the thin flank and keeps pressure on the live breach", async () => {
+    const b = await board(Difficulty.Hard, { gameID: "quick-one" });
+    const { game, nation, human, tick, ai } = b;
+    const flow = game.troopFlow!;
+    flow.rally(human, game.ref(47, north), human.troops() * 0.8, 100);
+    tick(20);
+    nation.setTroops(1_000_000);
+    expect(ai["attackBehavior"].sendAttack(human, true)).toBe(true);
+    tick();
+    const first = latestOrder(b);
+    expect(first.y).toBeGreaterThan(50);
+    expect(first.strength).toBeGreaterThanOrEqual(75);
+    // New reserves are available at the next decision. The east still
+    // offers free land, but a Breaker keeps pushing the southern breach.
+    nation.setTroops(1_000_000);
+    await expectSnapshotRoundTrip(game, "plains", 4);
+    expect(nation.outgoingAttacks().length).toBeGreaterThan(0);
+    for (const order of nation.outgoingAttacks())
+      expect(order.target()).toBe(human);
+    expect(nation.troops()).toBeLessThan(1_000_000);
+    const continued = latestOrder(b);
+    expect(continued.y).toBeGreaterThan(50);
+    expect(continued.strength).toBeGreaterThanOrEqual(75);
+  });
+
+  it("does not keep a Breaker on a withdrawn attack", async () => {
+    const b = await board(Difficulty.Hard, { gameID: "quick-one" });
+    const { nation, human, tick, ai } = b;
+    tick(23);
+    nation.setTroops(1_000_000);
+    expect(ai["attackBehavior"].sendAttack(human, true)).toBe(true);
+    tick();
+    expect(latestOrder(b).strength).toBeGreaterThanOrEqual(75);
+    // Retreat takes two steps. Pending withdrawal stays in the attack list,
+    // but must not attract reinforcements while the execution winds down.
+    const [withdrawn] = nation.outgoingAttacks();
+    const committed = withdrawn.troops();
+    withdrawn.orderRetreat();
+    nation.setTroops(1_000_000);
+    tick();
+    expect(withdrawn.troops()).toBe(committed);
+    const active = nation.outgoingAttacks().filter((a) => a !== withdrawn);
+    expect(active).toHaveLength(1);
+    expect(active[0].target().isPlayer()).toBe(false);
+  });
+
+  it("keeps expanding across open land in response to a minor probe", async () => {
+    const { nation, tick, invade } = await board(Difficulty.Hard);
+    tick(23);
+    nation.setTroops(300_000);
+    invade(18_000);
+    tick(2);
+    expect(nation.outgoingAttacks()).toHaveLength(1);
+    expect(nation.outgoingAttacks()[0].target().isPlayer()).toBe(false);
   });
 });
