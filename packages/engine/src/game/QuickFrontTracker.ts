@@ -49,14 +49,29 @@ export class QuickFrontTracker {
 
   lose(tile: TileRef, oldID: number) {
     for (const [a, front] of this.fronts) {
-      if (front.origin !== tile || a.attacker().smallID() !== oldID) continue;
-      const n = this.map.neighbors4(tile, this.land.sides);
-      for (let i = 0; i < n; i++) {
-        if (this.map.ownerID(this.land.sides[i]) === oldID) {
-          front.origin = this.land.sides[i];
-          break;
-        }
-      }
+      const origin = front.origin;
+      if (a.attacker().smallID() !== oldID) continue;
+      // The last paid step can be a one-cell shoulder of a point attack.
+      // If its only link falls first, keep the column on the surviving
+      // side of this contact. Never search beyond the falling tile.
+      if (
+        origin !== tile &&
+        (front.strength !== 100 ||
+          !a.target().isPlayer() ||
+          this.map.manhattanDist(origin, tile) !== 1 ||
+          this.map.ownerID(origin) !== oldID ||
+          this.support(origin, oldID, tile) !== undefined)
+      )
+        continue;
+      front.origin = this.support(tile, oldID, origin) ?? origin;
+    }
+  }
+
+  private support(tile: TileRef, owner: number, except: TileRef) {
+    const n = this.map.neighbors4(tile, this.land.sides);
+    for (let i = 0; i < n; i++) {
+      const side = this.land.sides[i];
+      if (side !== except && this.map.ownerID(side) === owner) return side;
     }
   }
 
