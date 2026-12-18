@@ -821,16 +821,6 @@ export class FlowTransport {
 
         if (push.aimTile === undefined || push.focus <= 0.01) {
           for (let i = 0; i < touching.length; i++) seedCell(touching[i], 0);
-        } else if (push.focus >= 0.99 && !push.arrived) {
-          for (let i = 0; i < touching.length; i++) {
-            const c = touching[i];
-            const dx = topo.cellCx[c] - push.aimX;
-            const dy = topo.cellCy[c] - push.aimY;
-            const d = Math.sqrt(dx * dx + dy * dy) / topo.blockSize;
-            const rel = d - minDist;
-            if (rel <= 2.5) seedCell(c, 0);
-            else if (rel <= 5.5) seedCell(c, 2);
-          }
         } else {
           const slope = push.arrived ? 0.5 : push.focus * 0.9;
           for (let i = 0; i < touching.length; i++) {

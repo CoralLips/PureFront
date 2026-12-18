@@ -4,15 +4,15 @@ import { landOccupationCost } from "../configuration/EngineConfig";
 import type { Game, Player } from "../game/Game";
 import type { PushDirective } from "./FlowDirectives";
 import { FlowField, MIXED_OWNER } from "./FlowField";
+import { wildernessTilesPerTick } from "./FlowWilderness";
 
-const MAX_PROGRESS_STEPS_PER_TICK = 2;
-const WILDERNESS_MAX_SPEED = 1.6;
-const COMBAT_MAX_SPEED = 2.0;
-const COMBAT_CLASH_RATE = 0.16;
-// Effective frontline backing depth (pixels behind each border pixel) when
-// comparing local troop density against per-tile occupation cost & wilderness speed.
-// Cancels out cleanly in (A - D) / (A + D) for player-vs-player combat.
 const FRONT_BACKING_DEPTH = 4;
+const MAX_MARCH_CARRY = terrainResistance(TerrainType.Mountain);
+const MIN_COST = landOccupationCost(TerrainType.Plains);
+// Only the stationary part of a defending force benefits from cover.
+const CLASH_RATE = 0.5;
+const ASSAULT_RATE = 0.35;
+const HOLDING_ADVANTAGE = 1.2;
 
 interface FrontContact {
   srcTile: TileRef;
@@ -20,34 +20,45 @@ interface FrontContact {
   srcCompKey: number;
   dstCompKey: number;
   attackerID: number;
-  defenderID: number; // 0 for wilderness
+  defenderID: number;
   directive: PushDirective;
   weight: number;
+  force: number;
 }
 
 interface TileComponentPool {
   troops: number;
   cell: number;
   ownerID: number;
-  /** Non-null only for mixed cells: the exact pixels belonging to this 4-connected sub-component. */
   tiles: TileRef[] | null;
 }
 
-/**
- * Simultaneous pixel-border local combat and land occupation resolver.
- *
- * Design invariants:
- * 1. Every soldier participates at most once per tick (pool troops are divided
- *    across all active combat contacts touching that component).
- * 2. Both sides evaluate losses and capture progress from the tick-start
- *    snapshot simultaneously (zero first-mover bias).
- * 3. Local advantage `(A - D) / (A + D)` directly drives speed & exchange ratio
- *    with NO artificial speedFloor/lossFloor choke on 3:1 / 5:1 superiority.
- * 4. Every captured tile pays real `landOccupationCost(terrain)`.
- * 5. Per-lane max capture speed is capped (~1.8 px/tick), while wide fronts
- *    advance in full parallel.
- */
+interface Capture {
+  primary: FrontContact;
+  cost: number;
+  priority: number;
+  marchTime: number;
+  carry: number;
+}
+
+function terrainResistance(terrain: TerrainType) {
+  return terrain === TerrainType.Plains
+    ? 1
+    : terrain === TerrainType.Highland
+      ? 1.2
+      : 1.45;
+}
+
+// Time to dislodge a defender is based on local pressure. A live opponent
+// always gets a collision step before another tile can change hands.
+function advanceSpeed(advantage: number) {
+  if (advantage < 0) return 0.18 * Math.max(0, 1 + advantage / 0.45) ** 2;
+  return Math.min(1, 0.18 + 2.1 * advantage ** 2 * advantage);
+}
+
+/** Sample the front, balance losses, then pay for captures before changing any owners. */
 export class FlowCombat {
+  private readonly marchCredit = new WeakMap<PushDirective, number>();
   /** Accumulated fractional capture progress on contested tiles, keyed by dstTile. */
   private readonly progress = new Map<
     TileRef,
@@ -111,453 +122,331 @@ export class FlowCombat {
       return mixedTileComp.get(tile) ?? -1;
     };
 
-    // 1. Collect all active attack contacts from every PushDirective.
-    const contacts: FrontContact[] = [];
-    const compTotalWeight = new Map<number, number>();
-    // Count how many active attack contacts leave each attacker pixel `srcTile`
-    // and how many hostile contacts hit each defender pixel `dstTile` (grid-invariant single-counting!).
-    const srcPixelWeightSum = new Map<TileRef, number>();
-    const dstPixelAttackCount = new Map<TileRef, number>();
+    const byTarget = new Map<TileRef, FrontContact[]>();
+    const sourceWeight = new Map<TileRef, number>();
+    const allocations = new Map<PushDirective, number>();
 
     for (const [ownerID, directives] of pushesByPlayer) {
       const attacker = playerByID.get(ownerID);
-      if (!attacker || !attacker.isAlive()) continue;
-
+      if (!attacker) continue;
       for (const dir of directives) {
-        if (dir.budgetRemaining <= 0) continue;
-
-        // Check arrival for 100% orders.
-        if (
-          !dir.arrived &&
-          dir.aimTile !== undefined &&
-          map.ownerID(dir.aimTile) === ownerID
-        ) {
+        if (dir.budgetRemaining < MIN_COST) continue;
+        if (dir.aimTile !== undefined && map.ownerID(dir.aimTile) === ownerID)
           dir.arrived = true;
-        }
-
-        const dirContacts = this.collectDirectiveContacts(
+        const line = this.collectDirectiveContacts(
           attacker,
           dir,
           map,
           getComponentKey,
         );
-
-        if (dirContacts.length === 0) {
+        if (
+          !line.length ||
+          !line.some(
+            (ct) =>
+              dir.budgetRemaining >=
+              landOccupationCost(map.terrainType(ct.dstTile)),
+          )
+        ) {
           dir.idleTicks++;
           continue;
         }
         dir.idleTicks = 0;
-
-        for (let i = 0; i < dirContacts.length; i++) {
-          const ct = dirContacts[i];
-          contacts.push(ct);
-          compTotalWeight.set(
-            ct.srcCompKey,
-            (compTotalWeight.get(ct.srcCompKey) ?? 0) + ct.weight,
+        if (!dir.targetID) {
+          const width = new Set(line.map((ct) => ct.dstTile)).size;
+          const pace = wildernessTilesPerTick(
+            dir.budgetRemaining,
+            width,
+            dir.focus,
+            dir.budgetInitial,
           );
-          srcPixelWeightSum.set(
+          // Carry at most one mountain step. A starved tip cannot
+          // store up a burst of distance while waiting for supply.
+          this.marchCredit.set(
+            dir,
+            Math.min(MAX_MARCH_CARRY, this.marchCredit.get(dir) ?? 0) + pace,
+          );
+        }
+        for (const ct of line) {
+          const list = byTarget.get(ct.dstTile);
+          if (list) list.push(ct);
+          else byTarget.set(ct.dstTile, [ct]);
+          sourceWeight.set(
             ct.srcTile,
-            (srcPixelWeightSum.get(ct.srcTile) ?? 0) + ct.weight,
-          );
-          dstPixelAttackCount.set(
-            ct.dstTile,
-            (dstPixelAttackCount.get(ct.dstTile) ?? 0) + 1,
+            (sourceWeight.get(ct.srcTile) ?? 0) + ct.weight,
           );
         }
       }
     }
 
-    if (contacts.length === 0) return;
-
-    // 2. Group incoming contacts by contested target pixel `dstTile`, so multiple
-    //    adjacent attacker pixels pushing the same enemy tile combine naturally.
-    const byTarget = new Map<TileRef, FrontContact[]>();
-    for (let i = 0; i < contacts.length; i++) {
-      const ct = contacts[i];
-      let list = byTarget.get(ct.dstTile);
-      if (!list) {
-        list = [];
-        byTarget.set(ct.dstTile, list);
+    const density = (pool: TileComponentPool) =>
+      pool.troops /
+      (pool.tiles?.length ?? this.field.topo.cellTileCount(pool.cell));
+    // One source pixel splits its pressure across outgoing edges and
+    // overlapping orders. A small order cannot spend its whole budget on
+    // every edge of a wide front.
+    for (const list of byTarget.values()) {
+      for (const ct of list) {
+        ct.force =
+          (density(compPools.get(ct.srcCompKey)!) * ct.weight) /
+          Math.max(1 - ct.directive.focus ** 2, sourceWeight.get(ct.srcTile)!);
+        if (ct.defenderID) {
+          allocations.set(
+            ct.directive,
+            (allocations.get(ct.directive) ?? 0) +
+              ct.force * FRONT_BACKING_DEPTH,
+          );
+        }
       }
-      list.push(ct);
+    }
+    for (const list of byTarget.values()) {
+      for (const ct of list) {
+        const allocation = allocations.get(ct.directive) ?? 0;
+        if (allocation > ct.directive.budgetRemaining)
+          ct.force *= ct.directive.budgetRemaining / allocation;
+      }
     }
 
-    const compLoss = new Map<number, number>();
-    const pendingCaptures: {
-      dstTile: TileRef;
-      srcTile: TileRef;
-      attackerID: number;
-      defenderID: number;
-      srcCompKey: number;
-      contacts: FrontContact[];
-      occCost: number;
-      carryProgress: number;
-    }[] = [];
-
-    // Helper: grid-invariant local troop density at a tile (troops per pixel),
-    // computed from its connected component pool so 8x8 block boundaries never
-    // distort 1-pixel beachhead vs 64-pixel homogeneous cell comparisons.
-    const poolDensity = (pool: TileComponentPool): number => {
-      const tiles =
-        pool.tiles !== null
-          ? pool.tiles.length
-          : this.field.topo.cellTileCount(pool.cell);
-      return tiles > 0 ? pool.troops / tiles : 0;
+    const pending: Capture[] = [];
+    const losses = new Map<number, number>();
+    const charges = new Map<FrontContact, number>();
+    const lose = (key: number, amount: number) => {
+      losses.set(key, (losses.get(key) ?? 0) + amount);
     };
-
-    // 3. Simultaneous combat evaluation from tick-start snapshot.
-    for (const [dstTile, list] of byTarget) {
-      const defenderID = map.ownerID(dstTile);
-      const terrain = map.terrainType(dstTile);
-      const occCost = landOccupationCost(terrain);
-
-      // Deduplicate by (attackerID, srcTile) so multiple stacked directives on the
-      // same pixel pool their budgets without double-counting the pixel's soldiers!
-      const forceByAttacker = new Map<
-        number,
-        {
-          force: number;
-          budgetAvail: number;
-          primary: FrontContact;
-          contacts: FrontContact[];
-          seenSrc: Map<TileRef, { weight: number; srcPool: TileComponentPool }>;
+    for (const [dst, list] of byTarget) {
+      // Most tiles have a single contender. Sum adjacent sources before
+      // comparing different nations, with a stable tie-break on contested land.
+      let primary = list[0];
+      let force = primary.force;
+      if (list.length > 1) {
+        const sides = new Map<number, number>();
+        for (const ct of list)
+          sides.set(ct.attackerID, (sides.get(ct.attackerID) ?? 0) + ct.force);
+        for (const ct of list) {
+          const f = sides.get(ct.attackerID)!;
+          if (
+            f > force ||
+            (f === force &&
+              (ct.attackerID < primary.attackerID ||
+                (ct.attackerID === primary.attackerID &&
+                  ct.force > primary.force)))
+          ) {
+            primary = ct;
+            force = f;
+          }
         }
-      >();
+      }
+      if (force <= 0) continue;
+      const terrain = map.terrainType(dst);
+      const cost = landOccupationCost(terrain);
+      const resistance = terrainResistance(terrain);
+      if (!primary.defenderID) {
+        // Fill concavities before isolated spikes. A stable tile hash spreads
+        // the round-off across the line instead of favoring scan order.
+        const noise =
+          (Math.imul(dst ^ (dst >>> 9), 0x9e3779b1) >>> 0) / 0x100000000;
+        const priority =
+          primary.weight * (1 + 0.35 * (list.length - 1)) + noise * 0.08;
+        pending.push({
+          primary,
+          cost,
+          priority,
+          marchTime: resistance,
+          carry: 0,
+        });
+        continue;
+      }
 
+      const defender = compPools.get(primary.dstCompKey);
+      if (!defender) continue;
+      const home = density(defender);
+      // Match opposite orders on the same physical edge. Each side pays
+      // only its own share of a meeting engagement, never two duels.
+      let reverse = 0;
       for (let i = 0; i < list.length; i++) {
         const ct = list[i];
-        const srcPool = compPools.get(ct.srcCompKey);
-        if (!srcPool || srcPool.troops <= 0) continue;
-        if (ct.directive.budgetRemaining <= 0) continue;
-
-        let entry = forceByAttacker.get(ct.attackerID);
-        if (!entry) {
-          entry = {
-            force: 0,
-            budgetAvail: 0,
-            primary: ct,
-            contacts: [ct],
-            seenSrc: new Map(),
-          };
-          forceByAttacker.set(ct.attackerID, entry);
-        } else {
-          entry.contacts.push(ct);
-          if (ct.weight > entry.primary.weight) entry.primary = ct;
-        }
-        entry.budgetAvail += ct.directive.budgetRemaining;
-
-        const prevSrc = entry.seenSrc.get(ct.srcTile);
-        if (prevSrc) {
-          prevSrc.weight += ct.weight;
-        } else {
-          entry.seenSrc.set(ct.srcTile, { weight: ct.weight, srcPool });
-        }
-      }
-
-      // Compute single-counted local density force for each attacker on `dstTile`.
-      for (const entry of forceByAttacker.values()) {
-        let localForce = 0;
-        for (const [srcTile, info] of entry.seenSrc) {
-          const totalW = srcPixelWeightSum.get(srcTile) ?? info.weight;
-          const share = totalW > 0 ? info.weight / totalW : 0;
-          // Each border pixel contributes its local density scaled by its share of
-          // active fronts (single-counting: a pixel fighting on 2 sides gives 1/2 each).
-          localForce += poolDensity(info.srcPool) * share;
-        }
-        entry.force = Math.min(localForce, entry.budgetAvail);
-      }
-
-      if (forceByAttacker.size === 0) continue;
-
-      // Pick strongest attacker pushing this tile this tick.
-      let bestAttackerID = -1;
-      let bestEntry:
-        | {
-            force: number;
-            budgetAvail: number;
-            primary: FrontContact;
-            contacts: FrontContact[];
-          }
-        | undefined;
-      for (const [aid, entry] of forceByAttacker) {
-        if (entry.force > 0 && (!bestEntry || entry.force > bestEntry.force)) {
-          bestAttackerID = aid;
-          bestEntry = entry;
-        }
-      }
-      if (!bestEntry) continue;
-
-      const A = bestEntry.force;
-      const primary = bestEntry.primary;
-
-      if (defenderID === 0) {
-        // Wilderness capture: bounded march speed, real occupation cost.
-        const wildForce = A * FRONT_BACKING_DEPTH;
-        if (wildForce < occCost * 0.25 || bestEntry.budgetAvail < occCost) {
+        if (ct.attackerID !== primary.attackerID) continue;
+        if (list.findIndex((other) => other.srcTile === ct.srcTile) !== i)
           continue;
-        }
-        const terrainSpeedMod =
-          terrain === TerrainType.Plains
-            ? 1.0
-            : terrain === TerrainType.Highland
-              ? 0.8
-              : 0.65;
-        const speed =
-          Math.min(
-            WILDERNESS_MAX_SPEED,
-            0.55 + (wildForce / (occCost * 2.0)) * 0.95,
-          ) * terrainSpeedMod;
-
-        const prev = this.progress.get(dstTile);
-        const nextVal =
-          (prev && prev.attackerID === bestAttackerID ? prev.value : 0) + speed;
-
-        if (nextVal >= 1.0) {
-          this.progress.delete(dstTile);
-          pendingCaptures.push({
-            dstTile,
-            srcTile: primary.srcTile,
-            attackerID: bestAttackerID,
-            defenderID: 0,
-            srcCompKey: primary.srcCompKey,
-            contacts: bestEntry.contacts,
-            occCost,
-            carryProgress: nextVal - 1.0,
-          });
-        } else {
-          this.progress.set(dstTile, {
-            attackerID: bestAttackerID,
-            value: nextVal,
-          });
-        }
-      } else {
-        // Player-vs-Player local combat (grid-invariant density comparison).
-        const defCompKey = primary.dstCompKey;
-        const defPool = compPools.get(defCompKey);
-        const defDensity = defPool ? poolDensity(defPool) : 0;
-        // Count how many distinct hostile sides touch `dstTile` (encirclement/pinch!).
-        // Even if attacked by 1 attacker from 3 sides, A already sums 3*rho_A while D is 1*rho_D!
-        const rawDef = defDensity;
-
-        const terrainDefMod =
-          terrain === TerrainType.Plains
-            ? 1.0
-            : terrain === TerrainType.Highland
-              ? 1.2
-              : 1.45;
-        const D = rawDef * terrainDefMod;
-
-        const denom = A + D;
-        const adv = denom > 1e-9 ? (A - D) / denom : 0;
-
-        // Simultaneous combat losses based on local clash & bounded advantage.
-        const clash = Math.min(A, D) * COMBAT_CLASH_RATE;
-        if (clash > 0) {
-          const attLoss = Math.min(A, clash * (1 - 0.58 * adv));
-          const defLoss = Math.min(rawDef, clash * (1 + 0.58 * adv));
-
-          // Distribute attacker loss across participating contacts on this tile.
-          const perContactLoss = attLoss / bestEntry.contacts.length;
-          for (let i = 0; i < bestEntry.contacts.length; i++) {
-            const ct = bestEntry.contacts[i];
-            compLoss.set(
-              ct.srcCompKey,
-              (compLoss.get(ct.srcCompKey) ?? 0) + perContactLoss,
-            );
-            ct.directive.budgetRemaining = Math.max(
-              0,
-              ct.directive.budgetRemaining - perContactLoss,
-            );
-          }
-
-          if (defCompKey >= 0) {
-            compLoss.set(defCompKey, (compLoss.get(defCompKey) ?? 0) + defLoss);
-          }
-        }
-
-        // Capture speed from local advantage (smooth, deterministic, zero floor choke!).
-        // 1:1 (adv=0) -> 0.22 px/tick; 2:1 (0.33) -> 0.72; 3:1 (0.50) -> 1.14;
-        // 5:1 (0.67) -> 1.56; 10:1 (0.82) -> 1.98 (capped at 2.0 px/tick).
-        let speed: number;
-        if (adv <= -0.45) {
-          speed = 0;
-        } else if (adv < 0) {
-          const u = 1 + adv / 0.45;
-          speed = 0.22 * u * u;
-        } else {
-          speed = Math.min(
-            COMBAT_MAX_SPEED,
-            0.22 + 1.45 * adv + 0.85 * adv * adv,
-          );
-        }
-
-        // Starving force below occupation cost (considering backing depth) slows proportionally.
-        const backingForce = A * FRONT_BACKING_DEPTH;
-        if (backingForce < occCost) {
-          speed *= backingForce / occCost;
-        }
-
-        if (speed <= 0) continue;
-
-        const prev = this.progress.get(dstTile);
-        const nextVal =
-          (prev && prev.attackerID === bestAttackerID ? prev.value : 0) + speed;
-
-        if (nextVal >= 1.0 && bestEntry.budgetAvail >= occCost) {
-          this.progress.delete(dstTile);
-          pendingCaptures.push({
-            dstTile,
-            srcTile: primary.srcTile,
-            attackerID: bestAttackerID,
-            defenderID,
-            srcCompKey: primary.srcCompKey,
-            contacts: bestEntry.contacts,
-            occCost,
-            carryProgress: nextVal - 1.0,
-          });
-        } else {
-          this.progress.set(dstTile, {
-            attackerID: bestAttackerID,
-            value: Math.min(0.999, nextVal),
-          });
+        const incoming = byTarget.get(ct.srcTile);
+        if (!incoming) continue;
+        for (const other of incoming) {
+          if (other.srcTile === dst) reverse += other.force;
         }
       }
-    }
-
-    // 4. Apply all simultaneous combat losses first.
-    for (const [compKey, loss] of compLoss) {
-      if (loss <= 0) continue;
-      const pool = compPools.get(compKey);
-      if (!pool) continue;
-      this.deductFromPool(pool, loss);
-    }
-
-    // 5. Apply captures (paying occupation cost + flowing spearhead mass into new tile).
-    const secondWaveCandidates: {
-      fromTile: TileRef;
-      attackerID: number;
-      defenderID: number;
-      directive: PushDirective;
-      carry: number;
-    }[] = [];
-
-    for (let i = 0; i < pendingCaptures.length; i++) {
-      const cap = pendingCaptures[i];
-      if (map.ownerID(cap.dstTile) !== cap.defenderID) continue;
-      const attacker = playerByID.get(cap.attackerID);
-      if (!attacker || !attacker.isAlive()) continue;
-
-      // Pick a directive with remaining budget to charge occupation cost.
-      let payerDir: PushDirective | undefined;
-      for (let j = 0; j < cap.contacts.length; j++) {
-        if (cap.contacts[j].directive.budgetRemaining >= cap.occCost) {
-          payerDir = cap.contacts[j].directive;
-          break;
+      // A tiny counter-order must not disable the rest of the garrison.
+      const holding =
+        Math.max(0, home - reverse) * resistance * HOLDING_ADVANTAGE;
+      const opposition = reverse + holding;
+      const counterShare = opposition > 0 ? reverse / opposition : 0;
+      const advantage = (force - opposition) / (force + opposition);
+      // Both lines are exposed in a head-on collision. Only troops
+      // actually holding the position benefit from cover, once.
+      const clash =
+        FRONT_BACKING_DEPTH *
+        Math.min(force, opposition) *
+        (ASSAULT_RATE + (CLASH_RATE - ASSAULT_RATE) * counterShare);
+      const attackLoss = Math.min(
+        force * FRONT_BACKING_DEPTH,
+        clash * (1 - 0.58 * advantage),
+      );
+      if (attackLoss > 0) {
+        for (const ct of list) {
+          if (ct.attackerID !== primary.attackerID || ct.force <= 0) continue;
+          const loss = (attackLoss * ct.force) / force;
+          lose(ct.srcCompKey, loss);
+          charges.set(ct, loss);
+        }
+        if (holding > 0) {
+          const loss =
+            (clash * (1 - counterShare) * (1 + 0.58 * advantage)) /
+            (resistance * HOLDING_ADVANTAGE);
+          lose(primary.dstCompKey, Math.min(home * FRONT_BACKING_DEPTH, loss));
         }
       }
-      if (!payerDir) continue;
 
-      const srcPool = compPools.get(cap.srcCompKey);
-      if (!srcPool) continue;
-      const paid = this.deductFromPool(srcPool, cap.occCost);
-      if (paid < cap.occCost * 0.5) continue;
-
-      payerDir.budgetRemaining = Math.max(0, payerDir.budgetRemaining - paid);
-
-      // Flip tile ownership via GameImpl.conquer (automatically calls FlowField hooks).
-      attacker.conquer(cap.dstTile);
-
-      // Move a real forward share of the pushing tile/cell's remaining troops into
-      // the newly conquered tile so the advancing wave stays physically hydrated.
-      this.hydrateCapturedTile(cap.srcTile, cap.dstTile, cap.attackerID);
-
-      if (cap.carryProgress >= 0.3 && MAX_PROGRESS_STEPS_PER_TICK >= 2) {
-        secondWaveCandidates.push({
-          fromTile: cap.dstTile,
-          attackerID: cap.attackerID,
-          defenderID: cap.defenderID,
-          directive: payerDir,
-          carry: Math.min(1.0, cap.carryProgress),
+      const speed =
+        (counterShare * Math.min(1, Math.max(0, advantage) * 3) +
+          (1 - counterShare) * advanceSpeed(advantage)) *
+        Math.min(1, (force * FRONT_BACKING_DEPTH) / cost);
+      const prev = this.progress.get(dst);
+      const next =
+        (prev?.attackerID === primary.attackerID ? prev.value : 0) + speed;
+      if (next >= 1)
+        pending.push({
+          primary,
+          cost,
+          priority: primary.weight,
+          marchTime: 0,
+          carry: next - 1,
         });
-      }
+      else if (speed > 0)
+        this.progress.set(dst, { attackerID: primary.attackerID, value: next });
     }
 
-    // 6. Optional second penetration step on >3:1 steamrolls (bounded to 2 px/tick max).
-    for (let i = 0; i < secondWaveCandidates.length; i++) {
-      const sw = secondWaveCandidates[i];
-      const attacker = playerByID.get(sw.attackerID);
-      if (!attacker || !attacker.isAlive()) continue;
-      if (map.ownerID(sw.fromTile) !== sw.attackerID) continue;
+    // Thin and serrated components can have less than four ranks behind
+    // the front. Clamp once and charge every order its actual pro-rata loss.
+    for (const [key, requested] of losses) {
+      const pool = compPools.get(key)!;
+      const paid = this.deductFromPool(pool, requested);
+      pool.troops = Math.max(0, pool.troops - paid);
+      losses.set(key, paid / requested);
+    }
+    for (const [ct, loss] of charges) {
+      ct.directive.budgetRemaining = Math.max(
+        0,
+        ct.directive.budgetRemaining - loss * losses.get(ct.srcCompKey)!,
+      );
+    }
 
-      const n = map.neighbors4(sw.fromTile, this.nbuf);
-      // Pick best exposed neighbor matching targetID (prefer closest to aim if focused).
-      let nextTile: TileRef = -1;
-      let bestDist = Infinity;
-      for (let j = 0; j < n; j++) {
-        const nb = this.nbuf[j];
-        if (
-          !map.isLand(nb) ||
-          map.isImpassable(nb) ||
-          map.ownerID(nb) !== sw.defenderID
-        ) {
-          continue;
-        }
-        const d =
-          sw.directive.aimTile !== undefined
-            ? (map.x(nb) - sw.directive.aimX) ** 2 +
-              (map.y(nb) - sw.directive.aimY) ** 2
-            : j;
-        if (d < bestDist) {
-          bestDist = d;
-          nextTile = nb;
-        }
-      }
-      if (nextTile < 0) continue;
-
-      const prev = this.progress.get(nextTile);
-      const val =
-        (prev && prev.attackerID === sw.attackerID ? prev.value : 0) + sw.carry;
-      const occCost = landOccupationCost(map.terrainType(nextTile));
-      const srcDensity = this.field.tileDensity(sw.fromTile);
+    // Reserve the full occupation price before a flip. A failed payment
+    // neither burns partial troops nor claims discounted territory.
+    pending.sort(
+      (a, b) =>
+        b.priority - a.priority || a.primary.dstTile - b.primary.dstTile,
+    );
+    const paid: Capture[] = [];
+    for (const cap of pending) {
+      const ct = cap.primary;
+      const dir = ct.directive;
+      const credit = this.marchCredit.get(dir) ?? 0;
+      if (!ct.defenderID && credit < cap.marchTime) continue;
+      if (dir.budgetRemaining < cap.cost) continue;
+      const pool = compPools.get(ct.srcCompKey)!;
       if (
-        val >= 1.0 &&
-        sw.directive.budgetRemaining >= occCost &&
-        srcDensity * FRONT_BACKING_DEPTH >= occCost * 0.5
-      ) {
-        this.progress.delete(nextTile);
-        const srcCell = this.field.topo.tileToCell[sw.fromTile];
-        const actualPaid =
-          srcCell >= 0
-            ? -this.field.addCellMass(srcCell, sw.attackerID, -occCost)
-            : 0;
-        if (actualPaid >= occCost * 0.4) {
-          sw.directive.budgetRemaining = Math.max(
-            0,
-            sw.directive.budgetRemaining - actualPaid,
-          );
-          attacker.conquer(nextTile);
-          this.hydrateCapturedTile(sw.fromTile, nextTile, sw.attackerID);
+        !this.payOccupation(
+          pool,
+          ct.srcTile,
+          cap.cost,
+          map,
+          getComponentKey,
+          compPools,
+        )
+      )
+        continue;
+      dir.budgetRemaining -= cap.cost;
+      if (!ct.defenderID) this.marchCredit.set(dir, credit - cap.marchTime);
+      paid.push(cap);
+    }
+    for (const { primary: ct, carry } of paid) {
+      this.progress.delete(ct.dstTile);
+      playerByID.get(ct.attackerID)!.conquer(ct.dstTile);
+      if (map.ownerID(ct.srcTile) === ct.attackerID)
+        this.hydrateCapturedTile(ct.srcTile, ct.dstTile, ct.attackerID);
+      if (ct.defenderID && carry > 0) {
+        // Carry fractional time along the lane, never take a second enemy
+        // pixel without first resolving its defenders.
+        const next = ct.dstTile + (ct.dstTile - ct.srcTile);
+        if (
+          map.isValidRef(next) &&
+          map.ownerID(next) === ct.defenderID &&
+          Math.abs(map.x(next) - map.x(ct.dstTile)) <= 1 &&
+          !byTarget.has(next)
+        ) {
+          this.progress.set(next, { attackerID: ct.attackerID, value: carry });
         }
-      } else {
-        this.progress.set(nextTile, {
-          attackerID: sw.attackerID,
-          value: Math.min(0.999, val),
-        });
       }
     }
-
-    // 7. Prune expired directives.
     for (const [ownerID, directives] of pushesByPlayer) {
       for (let i = directives.length - 1; i >= 0; i--) {
         const d = directives[i];
-        if (d.budgetRemaining < 1 || d.idleTicks >= 6) {
+        if (d.budgetRemaining < MIN_COST || d.idleTicks >= 6)
           directives.splice(i, 1);
-        }
       }
-      if (directives.length === 0) pushesByPlayer.delete(ownerID);
+      if (!directives.length) pushesByPlayer.delete(ownerID);
     }
   }
-
+  private payOccupation(
+    source: TileComponentPool,
+    src: TileRef,
+    cost: number,
+    map: GameMap,
+    keyFor: (tile: TileRef, owner: number) => number,
+    pools: Map<number, TileComponentPool>,
+  ): boolean {
+    if (source.troops >= cost) {
+      this.deductFromPool(source, cost);
+      source.troops -= cost;
+      return true;
+    }
+    // A one-pixel beachhead can be poorer than one tile's price. Walk
+    // only through friendly pixels to find nearby backing, never across
+    // a river, an enemy cut, or a newly captured tile from this tick.
+    const visited = new Set<TileRef>([src]);
+    const sources = new Set([source]);
+    // Keep the fallback bounded to a few adjacent blocks.
+    const block = this.field.topo.blockSize;
+    const searchLimit = block * block * block;
+    let available = source.troops;
+    for (const tile of visited) {
+      if (visited.size > searchLimit) break;
+      const n = map.neighbors4(tile, this.nbuf);
+      for (let j = 0; j < n; j++) {
+        const other = this.nbuf[j];
+        if (
+          visited.has(other) ||
+          this.field.topo.tileToCell[other] < 0 ||
+          map.ownerID(other) !== source.ownerID
+        )
+          continue;
+        visited.add(other);
+      }
+      // keyFor can use nbuf to index a mixed component.
+      const pool = pools.get(keyFor(tile, source.ownerID));
+      if (!pool || sources.has(pool)) continue;
+      sources.add(pool);
+      available += pool.troops;
+      if (available >= cost) {
+        const fraction = cost / available;
+        for (const from of sources) {
+          const share = from.troops * fraction;
+          this.deductFromPool(from, share);
+          from.troops = Math.max(0, from.troops - share);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
   private collectDirectiveContacts(
     attacker: Player,
     dir: PushDirective,
@@ -568,7 +457,6 @@ export class FlowCombat {
     const targetID = dir.targetID;
     const raw: { src: TileRef; dst: TileRef; dist: number }[] = [];
     let minDist = Infinity;
-    let maxDist = 0;
 
     attacker.borderTiles().forEach((src) => {
       if (map.ownerID(src) !== ownerID) return;
@@ -587,7 +475,6 @@ export class FlowCombat {
         const dist =
           dir.aimTile !== undefined ? Math.sqrt(dx * dx + dy * dy) : 0;
         if (dist < minDist) minDist = dist;
-        if (dist > maxDist) maxDist = dist;
         raw.push({ src, dst, dist });
       }
     });
@@ -595,59 +482,50 @@ export class FlowCombat {
     if (raw.length === 0) return [];
 
     const result: FrontContact[] = [];
-    const span = Math.max(12, maxDist - minDist);
-
-    // For 100% focus before arrival, restrict combat to a tight spearhead around
-    // the closest contact(s) to aim so the push punches cleanly instead of smearing.
-    const fullFocus = dir.focus >= 0.99 && dir.aimTile !== undefined;
-    const spearheadWidth = Math.max(
-      4,
-      Math.min(12, Math.sqrt(Math.max(100, dir.budgetInitial) / 400)),
-    );
-
-    // Find anchor pixel for 100% spearhead.
     let anchorX = dir.aimX;
     let anchorY = dir.aimY;
-    if (fullFocus && !dir.arrived) {
-      let bestIdx = 0;
-      for (let i = 1; i < raw.length; i++) {
-        if (raw[i].dist < raw[bestIdx].dist) bestIdx = i;
-      }
-      anchorX = map.x(raw[bestIdx].dst);
-      anchorY = map.y(raw[bestIdx].dst);
+    const focus = dir.aimTile === undefined ? 0 : dir.focus;
+    if (focus && !dir.arrived) {
+      const nearest = raw.find((c) => c.dist === minDist)!;
+      anchorX = map.x(nearest.dst);
+      anchorY = map.y(nearest.dst);
       dir.breachX = anchorX;
       dir.breachY = anchorY;
       dir.hasBreach = true;
     }
 
-    for (let i = 0; i < raw.length; i++) {
-      const { src, dst, dist } = raw[i];
-      let weight = 1;
-
-      if (fullFocus) {
-        if (!dir.arrived) {
-          const adx = map.x(dst) - anchorX;
-          const ady = map.y(dst) - anchorY;
-          const dAnchor = Math.sqrt(adx * adx + ady * ady);
-          if (dAnchor > spearheadWidth) continue;
-          weight = 1 / (1 + (dAnchor / Math.max(2, spearheadWidth * 0.5)) ** 2);
-        } else {
-          // Arrived at aimTile: radiate outward cleanly around aim!
-          const rel = Math.max(0, dist - minDist);
-          if (rel > Math.max(16, spearheadWidth * 2)) continue;
-          weight = 1 / (1 + (rel / 8) ** 2);
-        }
-      } else if (dir.focus > 0.01 && dir.aimTile !== undefined) {
-        const rel = Math.max(0, dist - minDist);
-        const halfWidth = Math.max(8, span * (0.45 - 0.3 * dir.focus));
-        weight =
-          (1 - dir.focus) * 0.5 + dir.focus / (1 + (rel / halfWidth) ** 2);
-      }
-
+    // Concentration selects a continuous band of the real frontier. The
+    // relative breadth shrinks as mass flows to the tip, with no 99% switch.
+    const radius = Math.max(
+      8,
+      Math.min(24, Math.sqrt(dir.budgetInitial / 600)),
+    );
+    const reach = dir.arrived ? 2 * radius : radius;
+    // Compute the distance once, using only deterministic arithmetic.
+    let span = reach;
+    for (const c of raw) {
+      c.dist = !focus
+        ? 0
+        : dir.arrived
+          ? c.dist - minDist
+          : Math.sqrt(
+              (map.x(c.dst) - anchorX) ** 2 + (map.y(c.dst) - anchorY) ** 2,
+            );
+      span = Math.max(span, c.dist);
+    }
+    const spread = 1 - focus;
+    const width = targetID
+      ? reach + (span - reach) * spread * spread * spread
+      : reach +
+        Math.sqrt(map.width() ** 2 + map.height() ** 2) *
+          (spread * spread) ** 2;
+    for (const { src, dst, dist: separation } of raw) {
+      if (focus && separation > width) continue;
+      const weight =
+        1 - focus + focus / (1 + (separation / (reach * 0.6)) ** 2);
       const srcCompKey = getComponentKey(src, ownerID);
       if (srcCompKey < 0) continue;
-      const dstCompKey = targetID > 0 ? getComponentKey(dst, targetID) : -1;
-
+      const dstCompKey = targetID ? getComponentKey(dst, targetID) : -1;
       result.push({
         srcTile: src,
         dstTile: dst,
@@ -657,9 +535,9 @@ export class FlowCombat {
         defenderID: targetID,
         directive: dir,
         weight,
+        force: 0,
       });
     }
-
     return result;
   }
 
@@ -787,7 +665,7 @@ export class FlowCombat {
 
     // Conservative transfer: draw from pushing cell/tile into newly conquered pixel
     // so spearhead stays hydrated near its true cell density.
-    const taken = -this.field.addCellMass(srcCell, ownerID, -transfer);
+    const taken = -this.field.addTileMass(srcTile, ownerID, -transfer);
     if (taken > 0) {
       this.field.addTileMass(dstTile, ownerID, taken);
     }
