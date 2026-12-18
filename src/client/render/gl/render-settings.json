@@ -82,7 +82,7 @@
     "territoryAlpha": 0.588,
     "quickTroopDarken": 0.4,
     "quickTroopLighten": 0.48,
-    "quickTroopBlendMs": 90,
+    "quickTroopBlendMs": 190,
     "coordinateGridOpacity": 0.5,
     "staleNukeBase": 0,
     "staleNukeVariation": 0.05,

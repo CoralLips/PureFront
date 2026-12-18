@@ -108,7 +108,8 @@ describe("FlowV2 push progress HUD & cancellation", () => {
     const row = display.querySelector('[data-flow-push-order="flow:7"]');
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("Sardinia");
-    expect(row?.textContent).toContain("100%");
+    expect(row?.textContent).toContain("6.40K");
+    expect(row?.textContent).not.toContain("100%");
 
     const cancelBtn = row?.querySelector("button");
     expect(cancelBtn).not.toBeNull();

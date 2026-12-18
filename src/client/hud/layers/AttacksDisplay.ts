@@ -470,45 +470,29 @@ export class AttacksDisplay extends LitElement implements Controller {
                 | PlayerView
                 | undefined
             )?.displayName() ?? "");
-      const ratio =
-        order.initial > 0
-          ? Math.max(0, Math.min(1, order.remaining / order.initial))
-          : 0;
       return html`
         <div
           data-flow-push-order=${order.id}
-          class="flex items-center gap-1.5 w-full bg-[#0d1b28]/92 border border-[#4b7da1]/70 rounded-[2px] px-2 py-1 overflow-hidden"
+          class="flex items-center gap-0.5 w-full bg-gray-800/92 backdrop-blur-sm sm:rounded-lg px-1.5 py-0.5 overflow-hidden"
         >
-          <span class="inline-flex items-center shrink-0 text-cyan-200 text-xs">
-            <img
-              src="${soldierIcon}"
-              class="h-3.5 w-3.5 mr-0.5"
-              style="filter: brightness(0) saturate(100%) invert(62%) sepia(80%) saturate(500%) hue-rotate(175deg) brightness(100%)"
-            />
-            ${order.focus}%
-          </span>
-          <span class="truncate text-xs text-white min-w-0 max-w-[6rem]"
-            >${targetName}</span
-          >
-          <div
-            class="flex-1 min-w-[2.5rem] h-2 bg-gray-900/80 border border-gray-600/70 rounded-sm overflow-hidden"
-          >
-            <div
-              class="h-full bg-aquarius transition-transform duration-150 ease-out origin-left"
-              style="transform: scaleX(${ratio});"
-            ></div>
-          </div>
           <span
-            translate="no"
-            class="text-[11px] tabular-nums text-cyan-100 shrink-0"
-            >${renderTroops(order.remaining)} /
-            ${renderTroops(order.initial)}</span
+            class="text-left text-aquarius inline-flex items-center gap-0.5 lg:gap-1 min-w-0"
           >
+            <span class="inline-flex items-center shrink-0"
+              ><img
+                src="${soldierIcon}"
+                class="h-4 w-4"
+                style="filter: brightness(0) saturate(100%) invert(62%) sepia(80%) saturate(500%) hue-rotate(175deg) brightness(100%)"
+              />↑</span
+            ><span translate="no" class="ml-1 shrink-0"
+              >${renderTroops(order.remaining)}</span
+            >
+            <span class="truncate ml-1">${targetName}</span>
+          </span>
           ${this.renderButton({
-            content: "×",
+            content: "❌",
             onClick: () => this.emitCancelAttackIntent(order.id),
-            className:
-              "ml-0.5 px-1 text-slate-300 hover:text-rose-300 font-bold shrink-0",
+            className: "ml-auto text-left shrink-0",
             translate: false,
           })}
         </div>
@@ -535,9 +519,7 @@ export class AttacksDisplay extends LitElement implements Controller {
 
     return html`
       <div
-        class="w-full mb-1 mt-1 sm:mt-0 pointer-events-auto grid ${
-          this.flowPushOrders.length > 0 ? "grid-cols-1" : "grid-cols-2"
-        } gap-1 text-white text-sm lg:text-base max-h-[7rem] overflow-y-auto"
+        class="w-full mb-1 mt-1 sm:mt-0 pointer-events-auto grid grid-cols-2 gap-1 text-white text-sm lg:text-base max-h-[7rem] overflow-y-auto"
       >
         ${this.renderFlowPushOrders()} ${this.renderOutgoingAttacks()}
         ${this.renderOutgoingLandAttacks()} ${this.renderBoats()}

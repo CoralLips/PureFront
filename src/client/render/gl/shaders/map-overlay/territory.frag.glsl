@@ -173,16 +173,17 @@ void main() {
         if (tapOwner == owner && midOwner == owner) {
           float cur = texelFetch(uTroops, tap, 0).r;
           if (cur > 0.0) {
-            float prev = doBlend ? texelFetch(uPreviousTroops, tap, 0).r : 0.0;
-            float val = (doBlend && prev > 0.0) ? mix(prev, cur, uTroopShade.x) : cur;
-            dSum += val * w;
+            dSum += cur * w;
             wSum += w;
           }
         }
       }
     }
 
-    float density = wSum > 0.001 ? (dSum / wSum) : selfDensity;
+    float smoothCur = wSum > 0.001 ? (dSum / wSum) : selfCur;
+    // Apply the spatial smoothing offset to the temporally blended value without
+    // sampling uPreviousTroops 4 extra times per pixel.
+    float density = clamp(selfDensity + (smoothCur - selfCur), 0.0, 1.0);
 
     // Clean, unified water-depth shading:
     // 1.0x (128) keeps exact original palette color; dense regions deepen cleanly
