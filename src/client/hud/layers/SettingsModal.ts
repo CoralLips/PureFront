@@ -2,7 +2,7 @@ import { GameType } from "@openfront/engine-api/game/GameTypes";
 import { GameConfig } from "@openfront/engine-api/Schemas";
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import { EventBus } from "@openfront/shared/EventBus";
-import { html, LitElement } from "lit";
+import { html, LitElement, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import { gamePortal } from "src/client/GamePortal";
 import { PauseGameIntentEvent } from "src/client/Transport";
@@ -16,6 +16,7 @@ import {
 import { type SavedGameError, uploadSavedGame } from "../../SavedGamesApi";
 import { lastUserMeResponse } from "../../UserMeBroadcast";
 import type { UserSettingModal } from "../../UserSettingModal";
+import { UserSettings } from "../../UserSettings";
 import {
   disabledUnitsBox,
   hostCheatsBox,
@@ -81,6 +82,11 @@ export class SettingsModal extends LitElement implements Controller {
   @state()
   private saveStatus: "saving" | "saved" | SavedGameError | null = null;
 
+  @state()
+  private lastNonZeroVolume = 0.6;
+
+  private readonly userSettings = new UserSettings();
+
   init() {
     this.eventBus.on(ShowSettingsModalEvent, (event) => {
       this.isVisible = event.isVisible;
@@ -88,6 +94,8 @@ export class SettingsModal extends LitElement implements Controller {
       this.wasPausedWhenOpened = event.isPaused;
       // A save's outcome is news once; the next opening starts clean.
       if (this.saveStatus !== "saving") this.saveStatus = null;
+      const masterVolume = this.userSettings.audioVolume("master");
+      if (masterVolume > 0) this.lastNonZeroVolume = masterVolume;
       this.pauseGame(true);
     });
   }
@@ -334,9 +342,243 @@ export class SettingsModal extends LitElement implements Controller {
     `;
   }
 
+  private handleMasterVolumeInput(e: Event) {
+    const value = Number((e.target as HTMLInputElement).value);
+    if (!Number.isFinite(value)) return;
+    const normalized = Math.max(0, Math.min(1, value / 100));
+    if (normalized > 0) this.lastNonZeroVolume = normalized;
+    this.userSettings.setAudioVolume("master", normalized);
+    this.requestUpdate();
+  }
+
+  private handleMuteToggle() {
+    const current = this.userSettings.audioVolume("master");
+    if (current > 0) {
+      this.lastNonZeroVolume = current;
+      this.userSettings.setAudioVolume("master", 0);
+    } else {
+      this.userSettings.setAudioVolume("master", this.lastNonZeroVolume || 0.6);
+    }
+    this.requestUpdate();
+  }
+
+  private handleTroopsOverlayToggle() {
+    this.userSettings.toggleAttackingTroopsOverlay();
+    this.requestUpdate();
+  }
+
+  private handlePerformanceOverlayToggle() {
+    this.userSettings.togglePerformanceOverlay();
+    this.requestUpdate();
+  }
+
+  private renderQuickPlayMenu() {
+    const volumePercent = Math.round(
+      this.userSettings.audioVolume("master") * 100,
+    );
+    const isMuted = volumePercent === 0;
+    const onText = translateText("user_setting.on");
+    const offText = translateText("user_setting.off");
+    const toggleRows = [
+      {
+        attr: "terrain",
+        label: translateText("user_setting.toggle_terrain"),
+        active: this.alternateView,
+        onClick: () => this.onTerrainButtonClick(),
+      },
+      {
+        attr: "troops",
+        label: translateText("user_setting.attacking_troops_overlay_label"),
+        active: this.userSettings.attackingTroopsOverlay(),
+        onClick: () => this.handleTroopsOverlayToggle(),
+      },
+      {
+        attr: "fps",
+        label: translateText("user_setting.performance_overlay_label"),
+        active: this.userSettings.performanceOverlay(),
+        onClick: () => this.handlePerformanceOverlayToggle(),
+      },
+    ] as const;
+    const controls = [
+      ["quick_play.ctrl_attack_key", "quick_play.ctrl_attack_desc"],
+      ["quick_play.ctrl_guard_key", "quick_play.ctrl_guard_desc"],
+      ["quick_play.ctrl_zoom_key", "quick_play.ctrl_zoom_desc"],
+      ["quick_play.ctrl_pan_key", "quick_play.ctrl_pan_desc"],
+      ["quick_play.ctrl_focus_key", "quick_play.ctrl_focus_desc"],
+      ["quick_play.ctrl_ratio_key", "quick_play.ctrl_ratio_desc"],
+      ["quick_play.ctrl_pace_key", "quick_play.ctrl_pace_desc"],
+    ] as const;
+
+    return html`
+      <div
+        class="modal-overlay fixed inset-0 bg-black/65 z-2000 flex items-center justify-center p-4"
+        @contextmenu=${(e: Event) => e.preventDefault()}
+      >
+        <div
+          data-quick-settings
+          class="bg-[#0d1b28] border-2 border-[#4b7da1] rounded-[2px] shadow-[4px_4px_0_rgba(4,11,18,0.95)] max-w-md w-full max-h-[85vh] overflow-y-auto text-slate-100"
+        >
+          <div
+            class="flex items-center justify-between px-4 py-3 border-b-2 border-[#2b4c65] bg-[#102334]"
+          >
+            <div class="flex items-center gap-2">
+              <img
+                src=${settingsIcon}
+                alt=""
+                width="20"
+                height="20"
+                class="align-middle"
+              />
+              <h2 class="text-base font-bold tracking-wide text-white">
+                ${translateText("main.settings")}
+              </h2>
+            </div>
+            <button
+              type="button"
+              class="px-2 py-0.5 text-slate-300 hover:text-white border border-transparent hover:border-[#4b7da1] rounded-[2px] text-xl font-bold leading-none cursor-pointer"
+              @click=${() => this.closeModal()}
+            >
+              ×
+            </button>
+          </div>
+
+          <div class="p-4 flex flex-col gap-4 text-xs sm:text-sm">
+            <section class="space-y-2">
+              <div
+                class="text-[11px] font-bold uppercase tracking-wider text-cyan-300"
+              >
+                ${translateText("quick_play.settings_audio")}
+              </div>
+              <div
+                class="flex items-center gap-2.5 bg-[#122638] border border-[#2b4c65] rounded-[2px] px-3 py-2"
+              >
+                <label
+                  for="quick-master-volume"
+                  class="shrink-0 font-medium text-slate-200"
+                >
+                  ${translateText("quick_play.settings_volume")}
+                </label>
+                <input
+                  id="quick-master-volume"
+                  data-quick-volume
+                  type="range"
+                  min="0"
+                  max="100"
+                  .value=${String(volumePercent)}
+                  @input=${this.handleMasterVolumeInput}
+                  @change=${this.handleMasterVolumeInput}
+                  class="w-full min-w-0 h-5 accent-cyan-300 cursor-pointer"
+                />
+                <span class="w-9 text-right tabular-nums text-cyan-200 shrink-0"
+                  >${volumePercent}%</span
+                >
+                <button
+                  type="button"
+                  data-quick-mute
+                  aria-pressed=${isMuted ? "true" : "false"}
+                  @click=${() => this.handleMuteToggle()}
+                  class="shrink-0 px-2 py-1 text-xs font-semibold rounded-[2px] border cursor-pointer transition-colors ${
+                    isMuted
+                      ? "bg-amber-300 text-slate-950 border-amber-200"
+                      : "bg-[#0d1b28] text-slate-200 border-[#385e7c] hover:border-cyan-300"
+                  }"
+                >
+                  ${translateText(
+                    isMuted
+                      ? "quick_play.settings_unmute"
+                      : "quick_play.settings_mute",
+                  )}
+                </button>
+              </div>
+            </section>
+
+            <section class="space-y-1.5">
+              <div
+                class="text-[11px] font-bold uppercase tracking-wider text-cyan-300"
+              >
+                ${translateText("quick_play.settings_display")}
+              </div>
+              <div class="flex flex-col gap-1.5">
+                ${toggleRows.map(
+                  (row) => html`
+                    <button
+                      type="button"
+                      data-quick-terrain=${row.attr === "terrain" ? "" : nothing}
+                      data-quick-troops-overlay=${row.attr === "troops" ? "" : nothing}
+                      data-quick-fps=${row.attr === "fps" ? "" : nothing}
+                      aria-pressed=${row.active ? "true" : "false"}
+                      @click=${row.onClick}
+                      class="flex items-center justify-between w-full px-3 py-2 bg-[#122638] hover:bg-[#173148] border border-[#2b4c65] rounded-[2px] text-left cursor-pointer transition-colors"
+                    >
+                      <span class="font-medium text-slate-100"
+                        >${row.label}</span
+                      >
+                      <span
+                        class="px-2 py-0.5 text-[11px] font-bold rounded-[2px] border ${
+                          row.active
+                            ? "bg-cyan-400/20 text-cyan-200 border-cyan-400/70"
+                            : "bg-[#0d1b28] text-slate-400 border-[#324f68]"
+                        }"
+                      >
+                        ${row.active ? onText : offText}
+                      </span>
+                    </button>
+                  `,
+                )}
+              </div>
+            </section>
+
+            <section class="space-y-1.5" data-quick-controls>
+              <div
+                class="text-[11px] font-bold uppercase tracking-wider text-cyan-300"
+              >
+                ${translateText("quick_play.settings_controls")}
+              </div>
+              <div
+                class="bg-[#122638] border border-[#2b4c65] rounded-[2px] divide-y divide-[#223d54]"
+              >
+                ${controls.map(
+                  ([keyId, descId]) => html`
+                    <div
+                      class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 px-3 py-1.5 text-xs"
+                    >
+                      <kbd
+                        class="px-1.5 py-0.5 font-mono text-[11px] font-semibold bg-[#0d1b28] text-amber-300 border border-[#385e7c] rounded-[2px] whitespace-nowrap"
+                      >
+                        ${translateText(keyId)}
+                      </kbd>
+                      <span class="text-slate-200"
+                        >${translateText(descId)}</span
+                      >
+                    </div>
+                  `,
+                )}
+              </div>
+            </section>
+
+            <div class="pt-2 border-t-2 border-[#2b4c65]">
+              <button
+                type="button"
+                data-quick-exit
+                @click=${() => this.onExitButtonClick()}
+                class="flex items-center justify-center gap-2 w-full px-3 py-2 bg-red-950/60 hover:bg-red-900/70 border border-red-500/60 rounded-[2px] text-red-300 font-semibold cursor-pointer transition-colors"
+              >
+                <img src=${exitIcon} alt="" width="16" height="16" />
+                <span>${translateText("user_setting.exit_game_label")}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   render() {
     if (!this.isVisible) {
       return null;
+    }
+    if (this.game?.quickPlay) {
+      return this.renderQuickPlayMenu();
     }
 
     return html`

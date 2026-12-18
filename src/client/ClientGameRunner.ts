@@ -1078,6 +1078,7 @@ export class ClientGameRunner {
         this.eventBus.emit(new SendHashEvent(hu.tick, hu.hash));
       });
       this.gameView.update(gu);
+      this.renderer?.quickTacticalOverlay?.ingestViewData(gu);
       this.webglBuilder?.update(this.gameView);
       this.renderer.tick();
       if (gu.tickExecutionDuration !== undefined) {
@@ -1256,6 +1257,7 @@ export class ClientGameRunner {
     // page reload stacked a second live handler on top. Idempotent, like the
     // disposals around it.
     this.input.destroy();
+    this.renderer?.quickTacticalOverlay?.destroy();
     this.disposeRenderer?.();
     if (!this.isActive) return;
 

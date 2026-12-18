@@ -175,17 +175,31 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
     },
   );
 
-  it("shares wheel and slider focus immediately, clamps and saves it across matches", async () => {
+  it("shares wheel and slider focus immediately, steps wheel by 20, clamps and saves it across matches", async () => {
     await startGame(true);
     panel.init();
     panel.setVisibile(true);
     const focus = quickSlider("focusStrength");
     const step = (direction: 1 | -1) =>
       panel.eventBus.emit(new FocusStrengthEvent(direction));
+
+    // Starts at default 20; wheel up moves by 20 to 40.
     step(1);
-    expect(uiState.focusStrength).toBe(25);
+    expect(uiState.focusStrength).toBe(40);
     await panel.updateComplete;
-    expect(focus.value).toBe("25");
+    expect(focus.value).toBe("40");
+
+    // Snaps cleanly from 50% preset: up -> 60, then down -> 40.
+    focus.value = "50";
+    focus.dispatchEvent(new Event("input"));
+    step(1);
+    expect(uiState.focusStrength).toBe(60);
+    focus.value = "50";
+    focus.dispatchEvent(new Event("input"));
+    step(-1);
+    expect(uiState.focusStrength).toBe(40);
+
+    // Clamps cleanly at 100 from unaligned slider value 95.
     focus.value = "95";
     focus.dispatchEvent(new Event("input"));
     step(1);
@@ -194,12 +208,15 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
     await panel.updateComplete;
     expect(focus.value).toBe("100");
     expect(localStorage.getItem("territory.focusStrength")).toBe("100");
-    for (let i = 0; i < 21; i++) step(-1);
+
+    // Five wheel steps down reach 0 cleanly (80 -> 60 -> 40 -> 20 -> 0); extra clamps at 0.
+    for (let i = 0; i < 6; i++) step(-1);
     expect(uiState.focusStrength).toBe(0);
     expect(uiState.attackRatio).toBe(0.2);
     await panel.updateComplete;
     expect(focus.value).toBe("0");
     expect(localStorage.getItem("territory.focusStrength")).toBe("0");
+
     await startGame(false);
     step(1);
     expect(uiState.focusStrength).toBeUndefined();
