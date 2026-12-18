@@ -1257,7 +1257,7 @@ export class ClientGameRunner {
     // page reload stacked a second live handler on top. Idempotent, like the
     // disposals around it.
     this.input.destroy();
-    this.renderer?.quickTacticalOverlay?.destroy();
+    this.renderer?.destroy?.();
     this.disposeRenderer?.();
     if (!this.isActive) return;
 

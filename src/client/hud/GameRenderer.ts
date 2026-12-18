@@ -47,6 +47,7 @@ import { SpawnTimer } from "./layers/SpawnTimer";
 import { TutorialPanel } from "./layers/TutorialPanel";
 import { UnitDisplay } from "./layers/UnitDisplay";
 import { WinModal } from "./layers/WinModal";
+import { QuickOpponentHover } from "./QuickOpponentHover";
 import { QuickPlayTacticalOverlayController } from "./QuickTacticalVisuals";
 import { loadAllSprites } from "./SpriteLoader";
 
@@ -318,6 +319,9 @@ export function createRenderer(
   const quickTacticalOverlay = game.quickPlay
     ? new QuickPlayTacticalOverlayController(game, eventBus, transformHandler)
     : undefined;
+  const opponentHover = game.quickPlay
+    ? new QuickOpponentHover(inputEl, game, transformHandler, uiState)
+    : undefined;
 
   const layers: Controller[] = [
     ...(quickTacticalOverlay ? [quickTacticalOverlay] : []),
@@ -373,7 +377,7 @@ export function createRenderer(
     ...(game.quickPlay ? [] : [unitDisplay]),
     gameRightSidebar,
     controlPanel,
-    ...(game.quickPlay ? [] : [playerInfo]),
+    opponentHover ?? playerInfo,
     winModal,
     newLobbyPrompt,
     replayPanel,
@@ -392,6 +396,7 @@ export function createRenderer(
     layers,
     performanceOverlay,
     quickTacticalOverlay,
+    opponentHover,
   );
 }
 
@@ -404,10 +409,12 @@ export class GameRenderer {
     private layers: Controller[],
     private performanceOverlay: PerformanceOverlay,
     public readonly quickTacticalOverlay?: QuickPlayTacticalOverlayController,
+    private readonly opponentHover?: QuickOpponentHover,
   ) {}
 
   destroy() {
     this.quickTacticalOverlay?.destroy();
+    this.opponentHover?.destroy();
   }
 
   initialize() {
