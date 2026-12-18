@@ -393,6 +393,60 @@ describe("FlowV2 spatial troop flow engine", () => {
     assertConserved();
   });
 
+  it("shares overcommitted troops across multiple fronts without counting a loss", async () => {
+    const { west, east, flow, tile, tick, assertConserved } = await flowBoard();
+    const push = (y: number) =>
+      flow.issuePush(west, east.smallID(), 160000, tile(145, y), 100)!;
+    const north = push(30);
+    const south = push(165);
+    expect(north.id).not.toBe(south.id);
+    expect(west.troops()).toBe(200000);
+    tick(3);
+    expect(north.budgetInitial).toBeCloseTo(100000);
+    expect(south.budgetInitial).toBeCloseTo(100000);
+    const paid = [north, south].map((d) => d.budgetInitial - d.budgetRemaining);
+    expect(paid.every((x) => x > 0)).toBe(true);
+    expect(push(30).id).toBe(north.id);
+    for (const [i, d] of [north, south].entries())
+      expect(d.budgetInitial - d.budgetRemaining).toBeCloseTo(paid[i], 5);
+    tick();
+    expect(north.budgetRemaining + south.budgetRemaining).toBeCloseTo(
+      flow.field.totalMass(west.smallID()),
+      5,
+    );
+    expect(north.budgetRemaining).toBeGreaterThan(south.budgetRemaining);
+    expect(flow.activePushes(west.smallID())).toHaveLength(2);
+    assertConserved();
+  });
+
+  it("splits the surviving local reserve after a cut without borrowing from the rear", async () => {
+    const { west, east, flow, tile, tick, regionMass, assertConserved } =
+      await flowBoard({
+        empty: true,
+      });
+    flow.issuePush(west, 0, 90000, tile(130, 15), 100);
+    flow.issuePush(west, 0, 90000, tile(130, 85), 100);
+    for (let x = 0; x < 100; x++) east.conquer(tile(x, 100));
+    // Surviving defenders of the cut retreat to both banks before accounting.
+    const north = () => regionMass(west, (_x, y) => y < 100);
+    const south = () => regionMass(west, (_x, y) => y > 100);
+    const before = [north(), south()];
+    tick();
+    const pushes = flow.activePushes(west.smallID());
+    expect(pushes).toHaveLength(2);
+    expect(pushes.reduce((sum, p) => sum + p.budgetInitial, 0)).toBeCloseTo(
+      before[0],
+      5,
+    );
+    expect(pushes.reduce((sum, p) => sum + p.budgetRemaining, 0)).toBeCloseTo(
+      north(),
+      5,
+    );
+    expect(south()).toBeCloseTo(before[1], 5);
+    expect(pushes.every((p) => p.budgetRemaining > 0)).toBe(true);
+    assertConserved();
+  });
+
   it("cannot create phantom spending or speed up a point order by clicking at the cap", async () => {
     const run = async (repeat: boolean) => {
       const { west, flow, tile, tick, assertConserved } = await flowBoard({

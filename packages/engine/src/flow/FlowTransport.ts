@@ -164,7 +164,10 @@ export class FlowTransport {
 
     const totalMass = field.totalMass(id);
     const totalTiles = player.numTilesOwned();
-    if (totalMass <= 0 || totalTiles <= 0) return;
+    if (totalMass <= 0 || totalTiles <= 0) {
+      if (pushes?.length) field.supply.limitBudgets(pushes, 0);
+      return;
+    }
     const meanDensity = totalMass / totalTiles;
 
     // Pack owned cells into contiguous typed buffer + quick uniformity check.
@@ -253,25 +256,14 @@ export class FlowTransport {
     }
 
     const labels = hasDirectives ? field.supply.labels(player) : undefined;
+    const regions = labels ? field.supply.regions(player, labels) : undefined;
+    if (pushes?.length)
+      field.supply.limitBudgets(pushes, totalMass, labels, regions);
     const limits = this.pressureLimits(totalMass, totalTiles, pushes, holds);
     // Aggregate over actual connected land only. Mixed cells cut into
     // independent pieces exchange through exact pixel pairs below.
     const localLimits = labels ? new Map<number, typeof limits>() : undefined;
-    if (labels && localLimits) {
-      const regions = field.supply.regions(player, labels);
-      if (pushes)
-        for (const p of pushes) {
-          if (p.sourceTile === undefined) continue;
-          const mass =
-            map.ownerID(p.sourceTile) === id
-              ? (regions.get(labels[p.sourceTile])?.mass ?? 0)
-              : 0;
-          // A newly severed front loses access to the rear, not to spent progress.
-          if (mass < p.budgetRemaining) {
-            p.budgetInitial -= p.budgetRemaining - mass;
-            p.budgetRemaining = mass;
-          }
-        }
+    if (labels && localLimits && regions) {
       for (const [label, region] of regions) {
         const localPushes = pushes?.filter(
           (p) => p.sourceTile === undefined || labels[p.sourceTile] === label,

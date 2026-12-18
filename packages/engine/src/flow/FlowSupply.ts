@@ -9,6 +9,20 @@ interface Region {
   tiles: number;
 }
 
+// Reserve each soldier at most once. Resolve the whole input batch together
+// so swapping the order of three simultaneous clicks cannot favour the last.
+function shareReserve(pushes: readonly PushDirective[], mass: number) {
+  let sum = 0;
+  for (const push of pushes) sum += push.budgetRemaining;
+  if (sum <= mass || sum <= 0) return;
+  const fraction = Math.max(0, mass) / sum;
+  for (const push of pushes) {
+    const spent = push.budgetInitial - push.budgetRemaining;
+    push.budgetRemaining *= fraction;
+    push.budgetInitial = spent + push.budgetRemaining;
+  }
+}
+
 /** Reuse the incremental four-neighbour ownership index, never a second troop ledger. */
 export class FlowSupply {
   private links?: QuickLandLinks;
@@ -61,6 +75,31 @@ export class FlowSupply {
         }
     }
     return result;
+  }
+
+  limitBudgets(
+    pushes: readonly PushDirective[],
+    total: number,
+    labels?: Readonly<Uint32Array>,
+    regions?: ReadonlyMap<number, Region>,
+  ) {
+    if (labels && regions) {
+      const byBank = new Map<number, PushDirective[]>();
+      for (const push of pushes) {
+        const src = push.sourceTile;
+        if (src === undefined) continue;
+        const bank =
+          this.field.map.ownerID(src) === push.ownerID ? labels[src] : 0;
+        const group = byBank.get(bank);
+        if (group) group.push(push);
+        else byBank.set(bank, [push]);
+      }
+      for (const [bank, group] of byBank) {
+        shareReserve(group, regions.get(bank)?.mass ?? 0);
+      }
+    }
+    // Includes aimless orders which can draw on more than one bank.
+    shareReserve(pushes, total);
   }
 
   /** A world-space aim locks to a real departure shore, even at zero focus. */
