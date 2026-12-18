@@ -143,24 +143,28 @@ describe("quick-play order merging", () => {
     },
   );
 
-  it("reinforces a local push and returns an unsupported third order", async () => {
+  it("reinforces a local push and keeps an independent third order", async () => {
     const { west, order, advance, active } = await arena();
     order(200_000, north);
     order(1, north + 1);
     order(10_000, south);
     order(500, 100);
     advance();
-    expect(active()).toEqual([200_001, 10_000]);
-    expect(west.troops()).toBe(189_999);
+    expect(active()).toEqual([200_001, 10_000, 500]);
+    expect(west.troops()).toBe(189_499);
   });
 
-  it("keeps the main attack's aim when a token reinforcement is sent at zero focus", async () => {
+  it("does not divert a point attack when a separate wide order is too small to march", async () => {
     const { game, west, order, advance } = await arena({ vacant: true });
     order(200_000, north);
     advance(4);
     game.config().quickFocusStrength = 0;
     order(10, south, 0);
     advance();
+    expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+      expect.any(Number),
+      10,
+    ]);
     const before = new Set(west.tiles());
     game.config().quickFocusStrength = 100;
     advance(5);
@@ -196,14 +200,14 @@ describe("quick-play order merging", () => {
     expect(bottom[0]).toBeGreaterThan(130);
   });
 
-  it("meets an opposing attack with the entire redirected force", async () => {
+  it("meets a counterattack only with the troops on that front", async () => {
     const { east, order, advance, active } = await arena();
     order(1_000, north);
     order(1_500, south, 100, east);
     order(1_000, south);
     advance();
-    expect(east.outgoingAttacks()).toHaveLength(0);
-    expect(active()).toEqual([500]);
+    expect(east.outgoingAttacks().map((a) => a.troops())).toEqual([500]);
+    expect(active()).toEqual([1_000]);
   });
 
   it("charges the same losses when adding one soldier to a rallied column", async () => {

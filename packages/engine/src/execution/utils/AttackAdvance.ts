@@ -1,5 +1,4 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
-import { PlayerType } from "@openfront/engine-api/game/GameTypes";
 import type { PseudoRandom } from "@openfront/engine-lib/PseudoRandom";
 import type { Attack, Game, Player } from "../../game/Game";
 import type { QuickTroopFlow } from "../../game/QuickTroopFlow";
@@ -79,16 +78,8 @@ export class AttackAdvance {
   private syncQueue() {
     const { focus, flow } = this;
     if (!focus) return;
-    const { game, owner, attack, targetID, targetPlayer, refresh } = this.ctx;
-    const strength =
-      owner.type() === PlayerType.Human
-        ? game.quickRuntime.focusStrength
-        : undefined;
-    if (
-      (strength !== undefined && focus.changeStrength(strength, targetID)) ||
-      focus.needsReseed
-    )
-      refresh();
+    const { attack, targetID, targetPlayer, refresh } = this.ctx;
+    if (focus.needsReseed) refresh();
     if (
       flow &&
       targetPlayer &&

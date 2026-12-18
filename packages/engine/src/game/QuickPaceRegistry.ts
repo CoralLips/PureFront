@@ -60,8 +60,7 @@ export class QuickPaceRegistry {
   // independent heads and still share the same travel-distance limit.
   wildernessForce(attack: Attack) {
     const front = this.tracker.fronts.get(attack);
-    if (!front || this.tracker.focus(attack, front) === 1)
-      return attack.troops();
+    if (!front || front.strength === 100) return attack.troops();
     return this.attackingForce(attack);
   }
 
@@ -115,6 +114,7 @@ export class QuickPaceRegistry {
       if (
         order.target() === attack.target() &&
         front &&
+        (order.target().isPlayer() || front.strength !== 100) &&
         !order.retreating() &&
         !order.retreated() &&
         this.tracker.supplies(attack, front.origin)

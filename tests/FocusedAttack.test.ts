@@ -393,61 +393,35 @@ describe("quick-play attack direction", () => {
   );
 
   it.each([false, true])(
-    "updates a live attack without resending troops, even past the click (enemy: %s)",
+    "ignores slider changes during approach and after arrival (enemy: %s)",
     async (enemy) => {
-      const { attack, player, rival, game, executor } = await arena(enemy);
-      const runner = new GameRunner(game, executor, vi.fn());
-      let i = 0;
-      const tick = (strength: number) => {
-        runner.addTurn({ turnNumber: i++, intents: [] }, strength);
-        expect(runner.executeNextTick()).toBe(true);
-      };
-      const target = game.ref(56, 50);
-      player.setTroops(600_000);
-      rival.setTroops(100_000);
-      attack(target, 0, 180_000);
-      tick(0);
-      const order = player.outgoingAttacks()[0];
-      for (let n = 0; n < 8 && !player.tiles().has(target); n++) tick(0);
-      expect(player.tiles().has(target)).toBe(true);
-      const reserve = player.troops();
-      const share = (strength: number) => {
-        const start = player.numTilesOwned();
-        for (let n = 0; n < 50 && player.numTilesOwned() - start < 650; n++)
-          tick(strength);
-        const gained = [...player.tiles()].slice(start, start + 650);
-        expect(gained).toHaveLength(650);
-        expect(player.outgoingAttacks()).toHaveLength(1);
-        expect(player.outgoingAttacks()[0]).toBe(order);
-        expect(player.troops()).toBe(reserve);
-        return gained.filter((t) => game.x(t) >= 50).length / gained.length;
-      };
-      const focused = share(100);
-      const spread = share(0);
-      expect(focused).toBeGreaterThan(0.65);
-      expect(focused).toBeGreaterThan(spread + 0.1);
-    },
-  );
-
-  it.each([false, true])(
-    "immediately discards off-axis candidates when sliding to 100 (enemy: %s)",
-    async (enemy) => {
-      const { game, player, rival, attack, right, advance } =
-        await arena(enemy);
-      player.setTroops(600_000);
-      rival.setTroops(100_000);
-      attack(right, 40, 180_000);
-      advance(3);
-      const previous = player.outgoingAttacks()[0];
-      const before = player.troops();
-      for (const strength of [100, 0, 100, 30, 100]) {
-        game.config().quickFocusStrength = strength;
-        const result = advance(1);
-        expect(player.outgoingAttacks()[0]).toBe(previous);
-        expect(player.troops()).toBe(before);
-        expect(result.total).toBeGreaterThan(0);
-        if (strength === 100) expect(result.right).toBe(result.total);
-        else expect(result.left).toBeGreaterThan(0);
+      async function run(initial: number, moveSlider: boolean) {
+        const { attack, player, rival, game, executor } = await arena(enemy);
+        const runner = new GameRunner(game, executor, vi.fn());
+        const target = game.ref(56, 50);
+        player.setTroops(600_000);
+        rival.setTroops(100_000);
+        attack(target, initial, 180_000);
+        const trace = [];
+        const levels = [0, 100, 30, 100, 0];
+        for (let i = 0; i < 18; i++) {
+          const before = player.numTilesOwned();
+          const strength = moveSlider ? levels[i % levels.length] : initial;
+          runner.addTurn({ turnNumber: i, intents: [] }, strength);
+          expect(runner.executeNextTick()).toBe(true);
+          expect(player.outgoingAttacks()).toHaveLength(1);
+          trace.push({
+            tiles: [...player.tiles()].slice(before),
+            sent: player.outgoingAttacks()[0].troops(),
+            reserve: player.troops(),
+            defender: rival.troops(),
+          });
+        }
+        expect(player.tiles().has(target)).toBe(true);
+        return trace;
+      }
+      for (const initial of [0, 40, 100]) {
+        expect(await run(initial, true)).toEqual(await run(initial, false));
       }
     },
   );
@@ -696,23 +670,23 @@ describe("quick-play attack direction", () => {
   );
 
   it.each([false, true])(
-    "merges repeated orders and follows a change of direction (enemy: %s)",
+    "keeps the original push moving when another launches on the opposite side (enemy: %s)",
     async (enemy) => {
       const { attack, advance, left, right, player, game } = await arena(enemy);
       attack(left, 100);
       const first = advance();
       attack(right, 100);
       game.executeNextTick();
-      expect(player.outgoingAttacks()).toHaveLength(1);
-      expect(player.outgoingAttacks()[0].troops()).toBeGreaterThan(4_000);
+      expect(player.outgoingAttacks()).toHaveLength(2);
+      expect(player.outgoingAttacks()[1].troops()).toBe(4_000);
       const second = advance();
       expect(first.left).toBeGreaterThan(first.right);
-      expect(second.right).toBe(second.total);
-      expect(second.total).toBeGreaterThan(0);
+      expect(second.left).toBeGreaterThan(0);
+      expect(second.right).toBeGreaterThan(0);
     },
   );
 
-  it("can turn around at a shared launch point even with a smaller second order", async () => {
+  it("launches opposite attacks from a single tile without turning the first around", async () => {
     const { game, player, attack, left, right, advance } = await arena();
     const launch = game.ref(50, 50);
     for (const tile of [...player.tiles()])
@@ -720,8 +694,9 @@ describe("quick-play attack direction", () => {
     attack(left, 100);
     attack(right, 100, 2_000);
     const { gained } = advance(2);
-    expect(player.outgoingAttacks()).toHaveLength(1);
-    expect(gained[0]).toBe(game.ref(51, 50));
+    expect(player.outgoingAttacks()).toHaveLength(2);
+    expect(gained).toContain(game.ref(49, 50));
+    expect(gained).toContain(game.ref(51, 50));
   });
 
   it.each([
@@ -867,7 +842,7 @@ describe("quick-play attack direction", () => {
     },
   );
 
-  it("resumes a partially widened detour from a saved front", async () => {
+  it("preserves a point detour through slider changes and save/restore", async () => {
     const { game, attack, advance, right, player } = await arena();
     game.setWater(game.ref(65, 50));
     player.setTroops(100_000);

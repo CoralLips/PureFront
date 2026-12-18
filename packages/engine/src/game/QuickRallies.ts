@@ -1,8 +1,7 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
-import { PlayerType } from "@openfront/engine-api/game/GameTypes";
 import { zTile } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
-import type { Game, Player } from "./Game";
+import type { Player } from "./Game";
 import type { GuardField } from "./GuardField";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
 import type { QuickMassField } from "./QuickMassField";
@@ -11,7 +10,6 @@ import type { QuickMassField } from "./QuickMassField";
 // initial concentration lasts a few seconds, then relaxes without input.
 export const HOLD_TICKS = 40;
 const RELEASE_TICKS = 60;
-const FOCUS_RETURN_PER_TICK = 5;
 
 function remainingWave(ticks: number) {
   const t = ticks / RELEASE_TICKS;
@@ -47,7 +45,6 @@ export class QuickRallies {
   private readonly map: GameMap;
 
   constructor(
-    private readonly game: Game,
     private readonly land: QuickLandTraversal,
     private readonly field: QuickMassField,
     private readonly changed: () => void,
@@ -208,18 +205,13 @@ export class QuickRallies {
     }
     const { map } = this;
     const { mass } = this.field;
-    const target =
-      player.type() === PlayerType.Human
-        ? (this.game.quickRuntime.focusStrength ?? rally.strength)
-        : rally.strength;
     rally.age++;
     if (rally.age > HOLD_TICKS) {
       this.relax(player, rally, guard);
       return;
     }
-    const strength = Math.max(target, rally.strength - FOCUS_RETURN_PER_TICK);
-    if (strength === rally.strength && rally.gathered) return;
-    rally.strength = strength;
+    if (rally.gathered) return;
+    const strength = rally.strength;
     this.field.sync(player);
     rally.reach += rally.speed;
     const reach = rally.reach;

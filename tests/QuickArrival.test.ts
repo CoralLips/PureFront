@@ -197,12 +197,14 @@ describe("quick-play enemy point orders after arrival", () => {
     expect(gained.every((tile) => distance(tile) <= 15 ** 2)).toBe(true);
   });
 
-  it("resumes the same radial front after restoring and widening the attack", async () => {
+  it("keeps a restored radial front local even after the slider widens", async () => {
     const { game, west, order, distance, reach, advance } = await field();
     reach();
     await expectSnapshotRoundTrip(game, "plains", 3);
     game.config().quickFocusStrength = 0;
-    expect(advance().some((t) => distance(t) >= 35 ** 2)).toBe(true);
+    const first = advance();
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.every((t) => distance(t) <= 25 ** 2)).toBe(true);
     await expectSnapshotRoundTrip(game, "plains", 2, (g) => {
       g.config().quickFocusStrength = 100;
     });

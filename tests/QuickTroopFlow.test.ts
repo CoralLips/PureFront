@@ -377,7 +377,7 @@ describe("quick-play troop flow", () => {
     expect(deviation).toBeCloseTo(0, 5);
   });
 
-  it("widens and tightens a live rally without drafting new troops on each slider change", async () => {
+  it("holds rally focus until a new order, then relaxes on schedule", async () => {
     const { game, west, ref, order, advance, garrison } = await arena();
     const at = (y: number) => game.troopFlow!.density(west, ref(97, y));
     game.config().quickFocusStrength = 100;
@@ -385,21 +385,22 @@ describe("quick-play troop flow", () => {
     advance(22);
     const peak = at(north);
     const far = at(south);
-    game.config().quickFocusStrength = 0;
-    advance();
-    const broad = at(north);
-    const recovering = at(south);
-    expect(broad).toBeGreaterThan(20);
-    expect(peak).toBeGreaterThan(broad);
-    expect(recovering).toBeLessThan(20);
-    expect(far).toBeLessThan(recovering);
-    for (const strength of [100, 0, 100, 0]) {
+    expect(peak).toBeGreaterThan(20);
+    expect(far).toBeLessThan(20);
+    for (const strength of [0, 100, 40, 0]) {
       game.config().quickFocusStrength = strength;
       advance();
-      expect(at(north)).toBeCloseTo(strength ? peak : broad, 5);
-      expect(at(south)).toBeCloseTo(strength ? far : recovering, 5);
+      expect(at(north)).toBeCloseTo(peak, 5);
+      expect(at(south)).toBeCloseTo(far, 5);
       expect(garrison(west)).toBeCloseTo(army, 4);
     }
+    order(west, 97, north, orderSize, 0);
+    advance(22);
+    expect(at(north)).toBeCloseTo(20, 5);
+    expect(at(south)).toBeCloseTo(20, 5);
+    order(west, 97, north);
+    advance(22);
+    expect(at(north)).toBeCloseTo(peak, 5);
     advance(80);
     expect(at(north)).toBeCloseTo(20, 5);
     expect(at(south)).toBeCloseTo(20, 5);

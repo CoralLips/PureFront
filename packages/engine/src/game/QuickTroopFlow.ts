@@ -147,7 +147,7 @@ export class QuickTroopFlow {
     return this.tracker.preparedShare(attack, tile);
   }
 
-  merge(attack: Attack): Attack | null {
+  merge(attack: Attack): Attack {
     return this.tracker.merge(attack);
   }
 

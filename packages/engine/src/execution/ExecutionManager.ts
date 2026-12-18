@@ -97,7 +97,14 @@ export class Executor {
           intent.targetID,
           null,
           true,
-          { map, tile, strength: intent.focusStrength, paint: intent.paint },
+          {
+            map,
+            tile,
+            // Sample once. A later slider change belongs to the next command.
+            strength:
+              intent.focusStrength ?? this.mg.quickRuntime.focusStrength,
+            paint: intent.paint,
+          },
         );
       }
       case "cancel_attack":

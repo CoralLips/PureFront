@@ -38,7 +38,7 @@ describe("quick-play turn input", () => {
     expect(g.quickRuntime.focusStrength).toBe(0);
   });
 
-  it("preserves the baseline runner checkpoint and subsequent turns during a guarded breakout", async () => {
+  it("restores the locked front and subsequent turns during a guarded breakout", async () => {
     const { g, west, draw, order, tick } = await quickBoard();
     draw(west, 97, 25, 65);
     order(west, 150, 45, 100_000, 100);
@@ -53,10 +53,10 @@ describe("quick-play turn input", () => {
     const live = runner(g);
     live.addTurn({ turnNumber: 0, intents: [] }, 0);
     expect(live.executeNextTick()).toBe(true);
-    // Recorded with the pre-refactor runner. Keep the snapshot header fixed.
+    // Slider input remains serialized, independently of the active point order.
     const bytes = live.snapshot("4288fb3");
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-      "fcdc33615d0ea560ad8b449cf94f98b1788b218335a8ef46e8ce30fe1f216d30",
+      "3f81eb94e0bc769a7fccd40f6bfe15d5d7e674f00d1fef05748022f538bc89d9",
     );
     const game = await restoreTestGame(bytes, "big_plains", UseRealAttackLogic);
     const loaded = runner(game);
@@ -75,7 +75,7 @@ describe("quick-play turn input", () => {
       trace.update(saved);
     }
     expect(trace.digest("hex")).toBe(
-      "9cc2344a9473eb9c08de7056de1b92fdf99c2d0c002dbd1ec12d7fc8b62b5652",
+      "81e7daadd9686912a2addb36e26ae36095b800716b28d7c16faf882497903d01",
     );
   });
 

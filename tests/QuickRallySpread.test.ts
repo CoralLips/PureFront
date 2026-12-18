@@ -86,7 +86,7 @@ describe("quick-play rally spread", () => {
     checkTotal();
   });
 
-  it("varies focus continuously and never stacks repeated orders", async () => {
+  it("samples each new rally independently and never stacks repeated orders", async () => {
     const { game, rally, tick, at, checkTotal } = await board();
     rally(50, 0.5, 0);
     tick(18);
@@ -95,6 +95,8 @@ describe("quick-play rally spread", () => {
     for (let strength = 5; strength <= 100; strength += 5) {
       const before = at(50);
       game.config().quickFocusStrength = strength;
+      expect(at(50)).toBe(before);
+      rally(50, 0.5, strength);
       tick();
       expect(at(50)).toBeGreaterThan(before);
       expect(at(50)).toBeLessThan(before * 1.25);

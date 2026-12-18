@@ -189,7 +189,7 @@ describe("quick-play area per tick", () => {
     },
   );
 
-  it("does not move a newly focused attack to an unrelated pocket after a rival takes its aim", async () => {
+  it("keeps a point order out of unrelated pockets after a lost aim and a slider change", async () => {
     const { game, west, east, order } = await arena("plains");
     game.forEachTile((t) => {
       const x = game.x(t),
@@ -200,11 +200,11 @@ describe("quick-play area per tick", () => {
     west.setTroops(600_000);
     east.setTroops(600_000);
     const aim = game.ref(21, 25);
-    order(555_000, aim, 0);
+    order(555_000, aim, 100);
     game.executeNextTick();
     east.conquer(game.ref(20, 25));
     east.conquer(aim);
-    game.config().quickFocusStrength = 100;
+    game.config().quickFocusStrength = 0;
     game.executeNextTick();
     expect(west.numTilesOwned()).toBe(2000);
     expect(west.troops()).toBe(600_000);
@@ -236,7 +236,7 @@ describe("quick-play area per tick", () => {
       else for (let t = 0; t < 10; t++) game.executeNextTick();
       const gained = west.numTilesOwned() - start;
       expect(west.outgoingAttacks()[0].troops()).toBe(remaining - gained * 16);
-      if (focus === 100) {
+      if (focus === 100 || focus === "switch") {
         expect(gained).toBeGreaterThan(0);
         expect(gained).toBeLessThanOrEqual(70);
         expect(game.hasOwner(game.ref(24, 50))).toBe(false);
@@ -276,7 +276,7 @@ describe("quick-play area per tick", () => {
       for (let t = 0; t < 8; t++) game.executeNextTick();
       const gained = west.numTilesOwned() - start;
       expect(west.outgoingAttacks()[0].troops()).toBe(remaining - gained * 16);
-      if (focus === 100) expect(far()).toBe(0);
+      if (focus === 100 || focus === "switch") expect(far()).toBe(0);
       else expect(far()).toBeGreaterThan(200);
     },
   );
@@ -412,7 +412,7 @@ describe("quick-play area per tick", () => {
   });
 
   it.each([0, 95])(
-    "keeps the shoulders of a live wave when alternating %i and full focus",
+    "preserves each launch trajectory while alternating %i and full focus",
     async (lower) => {
       async function run(first: number, second: number) {
         const { game, west, advance } = await expansion(25_000, first, {
@@ -434,19 +434,8 @@ describe("quick-play area per tick", () => {
         expect(gains).toHaveLength(312);
         return { ticks, tip, width };
       }
-      const steady = await run(100, 100);
-      for (const changing of [await run(100, lower), await run(lower, 100)]) {
-        expect(changing.ticks[changing.ticks.length - 1]).toBe(
-          steady.ticks[steady.ticks.length - 1],
-        );
-        expect(changing.ticks.length).toBeGreaterThan(
-          steady.ticks.length * 0.85,
-        );
-        expect(changing.ticks.length).toBeLessThan(steady.ticks.length * 1.25);
-        expect(changing.tip).toBeGreaterThanOrEqual(steady.tip * 0.7);
-        expect(changing.tip).toBeLessThanOrEqual(steady.tip + 1);
-        expect(changing.width).toBeGreaterThanOrEqual(8);
-      }
+      expect(await run(100, lower)).toEqual(await run(100, 100));
+      expect(await run(lower, 100)).toEqual(await run(lower, lower));
     },
   );
 
@@ -542,7 +531,7 @@ describe("quick-play area per tick", () => {
         game.executeNextTick();
         const active = west.outgoingAttacks();
         if (tick === 0 || (extra && tick === 4)) {
-          expect(active).toHaveLength(1);
+          expect(active).toHaveLength(tick === 4 && focus === "live" ? 2 : 1);
           expect(west.troops()).toBe(tick === 0 ? extra : 0);
         }
         const field = active.reduce((sum, a) => sum + a.troops(), 0);

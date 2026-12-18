@@ -28,7 +28,7 @@ export class QuickDefenseOrders {
     private readonly changed: () => void,
   ) {
     this.map = land.map;
-    this.waves = new QuickRallies(game, land, field, changed);
+    this.waves = new QuickRallies(land, field, changed);
   }
 
   get hasRallies() {

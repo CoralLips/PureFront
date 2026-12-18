@@ -16,21 +16,19 @@ export class FocusedAttackQueue {
   private radius = 1;
   private dx = 0;
   private dy = 0;
-  // Enemy point orders keep their original bearing for slider changes, but
-  // after arrival every pending step radiates from the click.
+  // After arrival every pending step radiates from the click.
   private arrived = false;
   // Empty for a straight shot. Only a detour needs explicit waypoints.
   private route?: Uint32Array;
   private corridor?: Map<TileRef, number>;
   private sideStep = 0;
-  // A wider order can take cells on the directed front while it is paused.
-  // Keep only that front's pending cells, never a second combat budget.
+  // Kept for older saves that paused a point order by widening its focus.
   private paused?: Map<TileRef, number>;
 
   constructor(
     private readonly map: GameMap,
     readonly focusTile: TileRef,
-    private strength = DEFAULT_FOCUS_STRENGTH,
+    private readonly strength = DEFAULT_FOCUS_STRENGTH,
     private readonly normal = new FlatBinaryHeap(),
   ) {}
 
@@ -57,31 +55,6 @@ export class FocusedAttackQueue {
       tile,
       this.arrived && this.strength === 100 ? this.radialScore(tile) : priority,
     );
-  }
-
-  // Return true if the caller needs to rebuild from the whole contact line.
-  changeStrength(value: number, target: number): boolean {
-    if (this.strength === value) return false;
-    if (this.strength === 100 && this.route) {
-      this.paused = new Map();
-      const { tiles, pri } = this.normal.getState();
-      for (let i = 0; i < tiles.length; i++) {
-        if (this.map.ownerID(tiles[i]) === target)
-          this.remember(tiles[i], pri[i]);
-      }
-    }
-    this.strength = value;
-    if (value !== 100) return true;
-    if (this.paused) {
-      this.normal.clear();
-      for (const [tile, score] of this.paused)
-        if (this.map.ownerID(tile) === target) this.requeue(tile, score);
-      this.paused = undefined;
-      if (this.normal.size()) return false;
-    }
-    // First use or a lost front. Only then select a new launch point.
-    this.resetRoute();
-    return true;
   }
 
   syncArrival(
@@ -264,12 +237,11 @@ export class FocusedAttackQueue {
     target: number,
     supplied?: (tile: TileRef) => boolean,
   ): void {
-    // Changing the slider must not turn an ongoing attack around after the
-    // original click has been overtaken. Keep the initial bearing even at 0.
+    // A frontier refresh must preserve the original bearing.
     if (this.anchor !== null && !this.needsReseed) return;
     // An existing wave may have passed the click on its own supplied land.
-    // If a rival took it or a cut left it stranded, switching to point focus
-    // must not redirect this wilderness order to the nearest other pocket.
+    // If a rival took it or a cut left it stranded, do not redirect the
+    // wilderness order to the nearest other pocket.
     if (
       target === 0 &&
       this.strength === 100 &&

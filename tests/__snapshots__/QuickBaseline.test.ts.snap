@@ -99,9 +99,9 @@ exports[`quick-play behavior at the refactor boundary > live-slider 1`] = `
     831,
   ],
   "defender": 19169,
-  "lastSnapshot": "534eff1ecc0631c1cadfdf27be87d50c99b7eb3378d8e2f023d25e2c74f3b370",
+  "lastSnapshot": "bea19b3d16f9bc21cc147687d007f2477380c484573dcb24ece4e48ea9f1375f",
   "spent": 6667.383589521654,
-  "trace": "6a5ad828f646c8e626c3293c6124f7d2e30daf86f583de2e5d625f1ec0994167",
+  "trace": "7733c789b7b3156be7fa9b07051652ff1d08ada7ca99775e79d1fe395cb8fe37",
 }
 `;
 

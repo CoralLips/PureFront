@@ -1,5 +1,5 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
-import { PlayerType, TerrainType } from "@openfront/engine-api/game/GameTypes";
+import { TerrainType } from "@openfront/engine-api/game/GameTypes";
 import { landOccupationCost } from "../configuration/EngineConfig";
 import type { Attack, Game, Player } from "./Game";
 import { wildernessPath } from "./QuickLandLinks";
@@ -26,9 +26,6 @@ export class QuickFrontTracker {
         if (attack.target().isPlayer()) this.changed();
       } else {
         front.age++;
-        if (attack.attacker().type() === PlayerType.Human)
-          front.strength =
-            this.game.quickRuntime.focusStrength ?? front.strength;
       }
     }
   }
@@ -38,7 +35,7 @@ export class QuickFrontTracker {
       if (!attack.isActive()) {
         this.fronts.delete(attack);
         if (attack.target().isPlayer()) this.changed();
-      } else if (this.focus(attack, front) === 1 && attack.target().isPlayer())
+      } else if (front.strength === 100 && attack.target().isPlayer())
         this.track(attack);
     }
   }
@@ -88,23 +85,19 @@ export class QuickFrontTracker {
     added.delete();
   }
 
-  // An order can reinforce its own line or turn a comparable force around.
-  // A token order far away must fight with its own troops. Allow at most two
-  // separate pushes against the same target on each connected land mass.
-  merge(attack: Attack): Attack | null {
+  // A new order can reinforce one local wave. Troop count never gives it
+  // permission to redirect a different front or disband a third one.
+  merge(attack: Attack): Attack {
     const front = this.fronts.get(attack);
     const owner = attack.attacker();
     if (!front || owner.outgoingAttacks().length === 1) return attack;
-    const focus = this.focus(attack, front);
     const target = attack.target();
-    const reach = Math.max(4, front.width * (1.5 - focus));
-    if (focus > 0) {
+    if (front.strength > 0) {
       // The last paid cell may be on either shoulder of the same wave.
       this.land.flood(owner.smallID(), front.origin, 2 * front.width);
     }
-    let redirectable = attack.troops();
-    let separate = 0;
-    let merged = false;
+    let closest: Attack | undefined;
+    let best = Infinity;
     for (const other of owner.outgoingAttacks()) {
       if (
         other === attack ||
@@ -114,84 +107,62 @@ export class QuickFrontTracker {
       )
         continue;
       const old = this.fronts.get(other);
-      if (!old || !this.land.links.connected(owner, old.origin, front.origin))
+      if (
+        !old ||
+        old.strength !== front.strength ||
+        !this.land.links.connected(owner, old.origin, front.origin)
+      )
         continue;
-      const carry = other.troops();
-      const sameAim = front.aim !== undefined && front.aim === old.aim;
-      // Collinear clicks can land in different pockets. A changed aim
-      // needs a local supply path and the same defending land mass.
-      const sameLine =
-        !focus ||
-        sameAim ||
-        (this.land.marks[old.origin] === this.land.stamp &&
-          (front.aim === undefined ||
-            old.aim === undefined ||
-            !target.isPlayer() ||
-            this.land.links.connected(target, old.aim, front.aim)));
-      // Keep the wave already in motion. Reseeding at its tip on every
-      // click turns even one extra soldier into a fresh, narrow spearhead.
-      let reinforce = !focus && carry > redirectable;
-      if (
-        focus > 0 &&
-        sameLine &&
-        front.aim !== undefined &&
-        old.aim !== undefined &&
-        focus === this.focus(other, old)
-      ) {
-        if (sameAim) reinforce = true;
-        else {
-          // Subtract changes in range along the same bearing. A full
-          // wave spreads about one tile sideways for three forward.
-          const a = Math.sqrt(
-            this.map.euclideanDistSquared(front.origin, old.aim),
-          );
-          const b = Math.sqrt(
-            this.map.euclideanDistSquared(front.origin, front.aim),
-          );
-          const offsetSquared =
-            this.map.euclideanDistSquared(front.aim, old.aim) - (a - b) ** 2;
-          const width = Math.min(a, b) / 3;
-          // A funded click well beyond the current objective is a new
-          // destination. Don't silently take the troops and stop at the
-          // earlier click. Tiny corrections still keep the existing wave.
-          const extendsRoute = b > a + front.width && attack.troops() >= carry;
-          reinforce = !extendsRoute && width > 0 && offsetSquared <= width ** 2;
+      if (front.strength === 0) {
+        // Full-line orders share the same supplied border.
+        if (other.troops() > attack.troops()) {
+          this.combine(other, attack);
+          return other;
         }
+        this.combine(attack, other);
+        return attack;
       }
-      // A point order grows only from its own head. Two almost parallel
-      // clicks may be separated by water with no path from one to the
-      // other. Keep both funded orders moving. A token smaller than one
-      // tile can still reinforce the main column, as before.
+      if (front.aim === undefined || old.aim === undefined) continue;
+      if (front.aim === old.aim) {
+        closest = other;
+        break;
+      }
+      // Nearby corrections should keep the paid wave and its progress.
+      // Collinear clicks across a cut can still be separate objectives.
       if (
-        reinforce &&
-        !sameAim &&
-        focus === 1 &&
+        this.land.marks[old.origin] !== this.land.stamp ||
+        (target.isPlayer() &&
+          !this.land.links.connected(target, old.aim, front.aim))
+      )
+        continue;
+      const a = Math.sqrt(this.map.euclideanDistSquared(front.origin, old.aim));
+      const b = Math.sqrt(
+        this.map.euclideanDistSquared(front.origin, front.aim),
+      );
+      const distance = this.map.euclideanDistSquared(front.aim, old.aim);
+      const offsetSquared = distance - (a - b) ** 2;
+      const width = Math.min(a, b) / 3;
+      if (
+        width === 0 ||
+        offsetSquared > width ** 2 ||
+        distance >= best ||
+        (b > a + front.width && attack.troops() >= other.troops())
+      )
+        continue;
+      if (
+        front.strength === 100 &&
         !target.isPlayer() &&
-        front.aim !== undefined &&
-        old.aim !== undefined &&
         attack.troops() >= landOccupationCost(TerrainType.Plains) &&
         this.map.ownerID(old.aim) === 0 &&
         !wildernessPath(this.game, front.aim, old.aim)
-      ) {
-        separate++;
+      )
         continue;
-      }
-      if (reinforce) {
-        this.combine(other, attack);
-        return other;
-      }
-      const nearby =
-        sameLine &&
-        (!focus || sameAim || this.land.distance[old.origin] <= reach);
-      if (!nearby && carry > redirectable) {
-        separate++;
-        continue;
-      }
-      if (!nearby) redirectable -= carry;
-      this.combine(attack, other);
-      merged = true;
+      closest = other;
+      best = distance;
     }
-    return merged || separate < 2 ? attack : null;
+    if (!closest) return attack;
+    this.combine(closest, attack);
+    return closest;
   }
 
   supplies(attack: Attack, tile: TileRef) {
@@ -205,7 +176,7 @@ export class QuickFrontTracker {
   // touch the enemy on both flanks after the head has moved far beyond it.
   advanced(attack: Attack, tile: TileRef) {
     const front = this.fronts.get(attack);
-    if (!front || this.focus(attack, front) !== 1) return;
+    if (!front || front.strength !== 100) return;
     // Before arrival, follow the head. Once the wave opens into a disk,
     // the last tile popped may be on either side of the circle. Keep a
     // continuous contact instead, adjusted to the live edge in finishTick.
@@ -252,13 +223,13 @@ export class QuickFrontTracker {
 
   focusedPosition(attack: Attack): TileRef | undefined {
     const front = this.fronts.get(attack);
-    return front && this.focus(attack, front) === 1 ? front.origin : undefined;
+    return front?.strength === 100 ? front.origin : undefined;
   }
 
   // This is the contact shown on the map, never the attacker's intended goal.
   visibleFront(attack: Attack): TileRef | undefined {
     const front = this.fronts.get(attack);
-    return front && attack.isActive() && this.focus(attack, front) > 0
+    return front && attack.isActive() && front.strength > 0
       ? front.origin
       : undefined;
   }
@@ -273,8 +244,8 @@ export class QuickFrontTracker {
     this.track(other);
     // A full-line force meets a push anywhere on the same supplied line.
     // Its display origin is not the only defended point on that line.
-    const fullA = !this.focus(attack, a);
-    if (fullA || !this.focus(other, b)) {
+    const fullA = a.strength === 0;
+    if (fullA || b.strength === 0) {
       const defender = fullA ? attack.attacker() : other.attacker();
       const wide = fullA ? a : b;
       const point = fullA ? b : a;
@@ -292,7 +263,7 @@ export class QuickFrontTracker {
     );
     const width =
       (a.width + b.width) *
-      (1.18 - 0.22 * (this.focus(attack, a) + this.focus(other, b)));
+      (1.18 - 0.22 * (a.strength / 100 + b.strength / 100));
     if (distance >= 1.65 * width || !this.meet(attack, a, other, b, width))
       return 0;
     return Math.max(0, Math.min(1, 1.65 - distance / width));
@@ -344,11 +315,5 @@ export class QuickFrontTracker {
         return true;
     }
     return false;
-  }
-
-  focus(attack: Attack, front: Front) {
-    if (attack.attacker().type() === PlayerType.Human)
-      return (this.game.quickRuntime.focusStrength ?? front.strength) / 100;
-    return front.strength / 100;
   }
 }
