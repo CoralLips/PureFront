@@ -69,7 +69,8 @@
     "fb_target_lost": "目标格已易主",
     "fb_no_path": "此处无法直接进攻",
     "fb_breakthrough": "突破薄弱防线！",
-    "fb_returned_troops": "{reason} · 退回 {troops} 兵"
+    "fb_returned_troops": "{reason} · 退回 {troops} 兵",
+    "preview_interact_hint": "点击或拖动地图试划一笔"
   },
   "room_list": {
     "waiting": "等待房主开始",

@@ -2168,7 +2168,8 @@
     "fb_target_lost": "Target changed hands",
     "fb_no_path": "Cannot attack here",
     "fb_breakthrough": "Breakthrough!",
-    "fb_returned_troops": "{reason} · {troops} returned"
+    "fb_returned_troops": "{reason} · {troops} returned",
+    "preview_interact_hint": "Click or drag map to spark a push"
   },
   "radial_menu": {
     "delete_unit_description": "Click to delete the nearest unit",
