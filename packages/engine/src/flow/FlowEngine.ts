@@ -275,14 +275,39 @@ export class FlowEngine {
       }
     }
 
-    this.stampHoldDisk(
-      hold,
-      tile,
-      ownerID,
-      radius,
-      this.field.supply.track(owner),
-    );
+    const labels = this.field.supply.track(owner);
+    if (!isGuard && owner.type() === PlayerType.Human) {
+      this.recallNearest(ownerID, tile, labels);
+    }
+    this.stampHoldDisk(hold, tile, ownerID, radius, labels);
     return hold;
+  }
+
+  // A home tap reverses one local current. Use the moving contact, not a
+  // distant aim. The troops never left the field, so nothing is refunded.
+  private recallNearest(
+    ownerID: number,
+    tile: TileRef,
+    labels?: Readonly<Uint32Array>,
+  ) {
+    const pushes = this.pushesByPlayer.get(ownerID);
+    if (!pushes?.length) return;
+    const map = this.game.map();
+    let best = -1;
+    let nearest = Infinity;
+    for (let i = 0; i < pushes.length; i++) {
+      const src = pushes[i].sourceTile;
+      if (src === undefined || map.ownerID(src) !== ownerID) continue;
+      if (labels && labels[src] !== labels[tile]) continue;
+      const distance = map.euclideanDistSquared(tile, src);
+      if (distance < nearest) {
+        best = i;
+        nearest = distance;
+      }
+    }
+    if (best < 0) return;
+    pushes.splice(best, 1);
+    if (!pushes.length) this.pushesByPlayer.delete(ownerID);
   }
 
   interruptHoldStroke(owner: Player): void {

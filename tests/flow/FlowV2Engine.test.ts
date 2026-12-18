@@ -194,6 +194,72 @@ describe("FlowV2 spatial troop flow engine", () => {
     assertConserved();
   });
 
+  it.each([0, 100])(
+    "a home tap ends the ongoing push at focus %i before another charge",
+    async (focus) => {
+      const { west, east, flow, tile, order, tick, assertConserved } =
+        await flowBoard();
+      order(west, 143, 60, 80000, focus);
+      tick(3);
+      const previous = [west.troops(), east.troops(), west.numTilesOwned()];
+      expect(flow.pushOrders(west)).toHaveLength(1);
+      order(west, 80, 60, 40000, 0);
+      tick();
+      expect(flow.pushOrders(west)).toHaveLength(0);
+      expect(flow.activeHolds(west.smallID())[0]).toMatchObject({
+        kind: "rally",
+        anchorTile: tile(80, 60),
+      });
+      expect([west.troops(), east.troops(), west.numTilesOwned()]).toEqual(
+        previous,
+      );
+      assertConserved();
+    },
+  );
+
+  it("draws without cancelling and pulls back only the nearer of two active fronts", async () => {
+    const { west, flow, tile, order, tick, assertConserved } =
+      await flowBoard();
+    order(west, 140, 30, 40000);
+    order(west, 140, 165, 40000);
+    tick(2);
+    order(west, 90, 165, 40000, 100, "quick");
+    order(west, 90, 32, 40000, 100, "start");
+    order(west, 90, 48, 40000, 100, "move");
+    tick();
+    const pushes = flow.activePushes(west.smallID());
+    expect(pushes).toHaveLength(2);
+    const south = pushes.find((p) => p.aimTile === tile(140, 165))!;
+    const before = south.budgetRemaining;
+    order(west, 76, 38, 40000);
+    tick(2);
+    expect(flow.activePushes(west.smallID()).map((p) => p.id)).toEqual([
+      south.id,
+    ]);
+    expect(south.budgetRemaining).toBeLessThan(before);
+    assertConserved();
+  });
+
+  it("never recalls a geographically closer column across a cut", async () => {
+    const { west, flow, tile, order, tick, assertConserved } = await flowBoard({
+      river: true,
+    });
+    order(west, 145, 102, 40000);
+    tick();
+    order(west, 95, 99, 40000);
+    tick();
+    const [southern] = flow.activePushes(west.smallID());
+    expect(southern.aimTile).toBe(tile(145, 102));
+    order(west, 145, 20, 40000);
+    tick();
+    order(west, 95, 99, 40000);
+    tick();
+    expect(flow.activePushes(west.smallID()).map((p) => p.id)).toEqual([
+      southern.id,
+    ]);
+    assertConserved();
+  });
+
   it("pulls toward a newly issued guard immediately", async () => {
     const { west, flow, order, tick, assertConserved } = await flowBoard();
     order(west, 90, 100, 120000, 100, "quick");
