@@ -4,7 +4,7 @@ import { landOccupationCost } from "../configuration/EngineConfig";
 import type { Game, Player } from "../game/Game";
 import type { PushDirective } from "./FlowDirectives";
 import { FlowField, MIXED_OWNER } from "./FlowField";
-import { wildernessTilesPerTick } from "./FlowWilderness";
+import { WildernessWave, wildernessTilesPerTick } from "./FlowWilderness";
 
 const FRONT_BACKING_DEPTH = 4;
 const MAX_MARCH_CARRY = terrainResistance(TerrainType.Mountain);
@@ -61,6 +61,7 @@ function advanceSpeed(advantage: number) {
 /** Sample the front, balance losses, then pay for captures before changing any owners. */
 export class FlowCombat {
   private readonly marchCredit = new WeakMap<PushDirective, number>();
+  private readonly waves = new WeakMap<PushDirective, WildernessWave>();
   /** Accumulated fractional capture progress on contested tiles, keyed by dstTile. */
   private readonly progress = new Map<
     TileRef,
@@ -165,7 +166,15 @@ export class FlowCombat {
         }
         dir.idleTicks = 0;
         if (!dir.targetID) {
-          const width = new Set(line.map((ct) => ct.dstTile)).size;
+          let width = new Set(line.map((ct) => ct.dstTile)).size;
+          if (!dir.focus || dir.aimTile === undefined) {
+            let wave = this.waves.get(dir);
+            if (!wave) {
+              wave = new WildernessWave();
+              this.waves.set(dir, wave);
+            }
+            width = wave.beginTick(map, line, width);
+          }
           const pace = wildernessTilesPerTick(
             dir.budgetRemaining,
             width,
@@ -253,12 +262,27 @@ export class FlowCombat {
       const cost = landOccupationCost(terrain);
       const resistance = terrainResistance(terrain);
       if (!primary.defenderID) {
-        // Fill concavities before isolated spikes. A stable tile hash spreads
-        // the round-off across the line instead of favoring scan order.
+        // Stable per-tile roughness, independent of scan order.
         const noise =
           (Math.imul(dst ^ (dst >>> 9), 0x9e3779b1) >>> 0) / 0x100000000;
-        const priority =
-          primary.weight * (1 + 0.35 * (list.length - 1)) + noise * 0.08;
+        const wave = this.waves.get(primary.directive);
+        let priority: number;
+        if (wave) {
+          let x = Infinity;
+          let y = Infinity;
+          for (const ct of list) {
+            if (ct.directive !== primary.directive) continue;
+            const time = wave.at(ct.srcTile);
+            if (Math.abs(ct.srcTile - dst) === 1) x = Math.min(x, time);
+            else y = Math.min(y, time);
+          }
+          const arrival = wave.arrival(x, y, terrain, noise);
+          if (!Number.isFinite(arrival)) continue;
+          priority = -arrival;
+        } else {
+          priority =
+            primary.weight * (1 + 0.35 * (list.length - 1)) + noise * 0.08;
+        }
         pending.push({
           primary,
           cost,
@@ -377,7 +401,10 @@ export class FlowCombat {
       )
         continue;
       dir.budgetRemaining -= cap.cost;
-      if (!ct.defenderID) this.marchCredit.set(dir, credit - cap.marchTime);
+      if (!ct.defenderID) {
+        this.marchCredit.set(dir, credit - cap.marchTime);
+        this.waves.get(dir)?.capture(ct.dstTile, -cap.priority);
+      }
       paid.push(cap);
     }
     for (const { primary: ct, carry } of paid) {
