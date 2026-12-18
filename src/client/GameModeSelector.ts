@@ -801,14 +801,10 @@ export class GameModeSelector extends LitElement {
           </button>
         </div>
         <div class="territory-map-frame">
-          <button
-            type="button"
+          <div
             class="territory-preview"
-            ?disabled=${busy}
             aria-label=${translateText("quick_play.choose") + " · " + name}
-            aria-expanded=${this.choosingMap}
-            data-quick-pick
-            @click=${() => this.toggleMapList()}
+            data-quick-preview
           >
             ${keyed(
               map,
@@ -820,7 +816,14 @@ export class GameModeSelector extends LitElement {
                 />
               </territory-preview>`,
             )}
-          </button>
+          </div>
+          ${
+            this.choosingMap
+              ? nothing
+              : html`<div class="territory-preview-hint" data-preview-hint>
+                  ${translateText("quick_play.preview_interact_hint")}
+                </div>`
+          }
           ${
             this.choosingMap
               ? html`<div
