@@ -89,7 +89,7 @@ export const MIN_WILDERNESS_STRIDE = 2 / TERRA_NULLIUS_MAX_COST;
 // the old 0.0052 density weight: at 0.0039 a stack of 3/4 the defender's
 // army matches the old cost, bigger stacks pay less, smaller pay more.
 const ATTACKER_LOSS_BASE = 0.463;
-/** Defender troops per attacking troop at or below which the attacker's losses stop shrinking */
+/** Classic defender/attacker ratio at which losses stop shrinking. */
 export const CHEAPEST_TROOP_RATIO = 0.6;
 const ATTACKER_LOSS_PER_DENSITY = 0.0039;
 // Speed divisor: 8.25 / 0.965, absorbing the same sigmoid tail. 8.25 is the
@@ -97,7 +97,7 @@ const ATTACKER_LOSS_PER_DENSITY = 0.0039;
 // every player-vs-player attack lands ~10% faster across the board.
 const SPEED_COST_DIVISOR = 8.55;
 // Speed-only: the attacker's territory bonus runs a touch deeper for speed
-// than the 0.7 loss depth above (floor 0.27x vs 0.3x). Paired with the 0.82
+// than the 0.7 loss depth above (floor 0.27x vs 0.3x). With Classic's 0.82
 // sub-parity floor on the ratio curve, an overwhelming push lands ~18%
 // faster for a small attacker, ~20% at the 300k midpoint, ~25% for giants.
 const LARGE_ATTACKER_SPEED_DEPTH = 0.73;
@@ -642,8 +642,12 @@ export class EngineConfig extends Config {
     const troopRatio =
       (defender.troops / attackTroops) * (1 + Math.min(0, contrast));
     const initiative = this.quickPlay ? 1 + (input.preparedShare ?? 0) : 1;
-    const lossScale =
-      mag * traitorLossMod * within(troopRatio, CHEAPEST_TROOP_RATIO, 2);
+    // A massed quick-play attack can overcome a fortified tile. Use the
+    // actual ratio here, before applying the loss and speed floors.
+    const fortifyScale =
+      contrast > 0 ? 0.35 + 0.65 * Math.min(1, troopRatio) : 1;
+    const lossFloor = this.quickPlay ? 0.25 : CHEAPEST_TROOP_RATIO;
+    const lossScale = mag * traitorLossMod * within(troopRatio, lossFloor, 2);
     const densityLoss = ATTACKER_LOSS_PER_DENSITY * average;
     const ordinaryLoss =
       lossScale *
@@ -659,7 +663,9 @@ export class EngineConfig extends Config {
       const guarded = Math.max(ordinaryLoss, land + lossScale * densityLoss);
       const resistance =
         guarded +
-        contrast * (contrast > 0 ? 1.4 * guarded : 0.5 * (guarded - land));
+        (contrast > 0
+          ? contrast * 1.1 * fortifyScale * guarded
+          : contrast * (0.5 * (guarded - land)));
       attackerTroopLoss =
         local <= 0
           ? land
@@ -672,14 +678,13 @@ export class EngineConfig extends Config {
     const defenderTroopLoss =
       contrast === 0
         ? average
-        : Math.min(local, average * (1 + 0.3 * Math.max(0, contrast)));
+        : Math.min(local, average + 0.45 * Math.max(0, local - average));
 
     // Speed: a tile's cost in tick-fractions grows with how outnumbered the
-    // attack is. Floored at 0.82 below parity (overwhelming stacks land ~18%
-    // faster), then rising linearly (saturating at 7.5x), with a second ramp
-    // for hopeless attacks past 20x.
+    // attack is. It rises linearly to 7.5x, with a second ramp past 20x.
+    const speedFloor = this.quickPlay ? 0.4 : 0.82;
     const speedCost =
-      (within(troopRatio, 0.82, 7.5) * within(troopRatio / 20, 1, 50)) /
+      (within(troopRatio, speedFloor, 7.5) * within(troopRatio / 20, 1, 50)) /
       SPEED_COST_DIVISOR;
     const largeAttackerSpeedBonus = largeTerritoryBonus(
       attacker.numTiles,
@@ -689,7 +694,7 @@ export class EngineConfig extends Config {
       attackerTroopLoss,
       defenderTroopLoss,
       tickFraction:
-        ((1 + (contrast > 0 ? 2 : 0.45) * contrast) *
+        ((1 + (contrast > 0 ? 1.35 * fortifyScale : 0.45) * contrast) *
           speedCost *
           tileCost *
           largeAttackerSpeedBonus *

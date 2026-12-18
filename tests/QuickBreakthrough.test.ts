@@ -1,7 +1,119 @@
+import {
+  GameType,
+  PlayerType,
+  TerrainType,
+} from "@openfront/engine-api/game/GameTypes";
+import type { GameConfig } from "@openfront/engine-api/Schemas";
+import { EngineConfig } from "@openfront/engine/configuration/EngineConfig";
 import type { Player } from "@openfront/engine/game/Game";
 import { describe, expect, it } from "vitest";
 import { quickBoard } from "./util/QuickBoard";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
+
+describe("per-tile breakthrough costs", () => {
+  const config = { gameType: GameType.Singleplayer } as GameConfig;
+  const quick = new EngineConfig(config, false);
+  quick.quickPlay = true;
+  const classic = new EngineConfig(config, false);
+
+  // Orders and reserves are displayed troops. The two territories support
+  // 1.06M and 434k respectively without cities. Losses below are engine units.
+  function battle(sent: number, density: number, reserves = 420_000) {
+    const troops = reserves * 10;
+    const numTiles = 350_000;
+    return {
+      terrain: TerrainType.Plains,
+      attacker: { type: PlayerType.Human, numTiles: 1_600_000 },
+      attackTroops: sent * 10,
+      defender: {
+        type: PlayerType.Human,
+        numTiles,
+        troops,
+        garrison: (troops / numTiles) * density,
+        isTraitor: false,
+        isDisconnectedTeammate: false,
+      },
+      borderSize: 100,
+      defenderHasDefensePost: false,
+      falloutRatio: null,
+    };
+  }
+
+  it.each([
+    // Sent, local / average, attack loss, defending loss, tick fraction.
+    [1_000_000, 4, 24.7979323264, 28.2, 0.002814496872],
+    [1_000_000, 1, 17.57248, 12, 0.00187055746],
+    [1_000_000, 0.25, 16.6552, 3, 0.001300482806],
+    [420_000, 4, 32.77504, 28.2, 0.008061211913],
+    [420_000, 1, 19.744, 12, 0.004453708239],
+    [420_000, 0.25, 17.04832, 3, 0.001300482806],
+    [210_000, 4, 43.795155327, 28.2, 0.016122423825],
+  ])(
+    "resolves %i against 420k at %sx garrison",
+    (sent, density, cost, casualties, time) => {
+      const result = quick.attackLogic(battle(sent, density));
+      expect(result.attackerTroopLoss).toBeCloseTo(cost, 8);
+      expect(result.defenderTroopLoss).toBeCloseTo(casualties, 8);
+      expect(result.tickFraction).toBeCloseTo(time, 10);
+    },
+  );
+
+  it.each([
+    // 210k reserves against each order, then the loss and speed ratios.
+    [1_000_000, 0.25, 0.4],
+    [840_000, 0.25, 0.4],
+    [700_000, 0.3, 0.4],
+    [525_000, 0.4, 0.4],
+    [420_000, 0.5, 0.5],
+    [350_000, 0.6, 0.6],
+    [262_500, 0.8, 0.8],
+    [210_000, 1, 1],
+  ])("clamps loss and time separately for %i troops", (sent, loss, time) => {
+    const result = quick.attackLogic(battle(sent, 1, 210_000));
+    // The large-territory discount leaves only land plus density costs.
+    expect(result.attackerTroopLoss).toBeCloseTo(16 + 1.872 * loss, 10);
+    expect(result.tickFraction).toBeCloseTo(0.004453708239 * time, 10);
+  });
+
+  it("uses the raw ratio for a fortified tile even below both floors", () => {
+    const input = battle(1_000_000, 4, 210_000);
+    const assault = quick.attackLogic(input);
+    expect(assault.attackerTroopLoss).toBeCloseTo(21.75571012, 8);
+    expect(assault.defenderTroopLoss).toBeCloseTo(14.1, 8);
+    expect(assault.tickFraction).toBeCloseTo(0.00248350351, 10);
+    const prepared = quick.attackLogic({ ...input, preparedShare: 1 });
+    expect(prepared.attackerTroopLoss).toBeCloseTo(18.87785506, 8);
+    expect(prepared.tickFraction).toBe(assault.tickFraction / 2);
+  });
+
+  it.each([
+    [TerrainType.Plains, 16],
+    [TerrainType.Highland, 20],
+    [TerrainType.Mountain, 24],
+  ] as const)("retains the occupation floor on %s", (terrain, land) => {
+    const input = { ...battle(1_000_000, 0), terrain, preparedShare: 1 };
+    const unguarded = quick.attackLogic(input);
+    expect(unguarded.attackerTroopLoss).toBe(land);
+    expect(unguarded.defenderTroopLoss).toBe(0);
+    const wilderness = { ...input, defender: null };
+    expect(quick.attackLogic(wilderness)).toEqual(
+      classic.attackLogic(wilderness),
+    );
+  });
+
+  it.each([
+    [1_000_000, 7.914787107194417, 0.0036520407559297017],
+    [420_000, 13.19131184532403, 0.00445370823893866],
+  ])("keeps Classic unchanged for %i troops", (sent, cost, time) => {
+    for (const density of [0.25, 1, 4]) {
+      expect(classic.attackLogic(battle(sent, density))).toEqual({
+        attackerTroopLoss: cost,
+        defenderTroopLoss: 12,
+        tickFraction: time,
+      });
+    }
+  });
+});
 
 const marching = (p: Player) =>
   p.outgoingAttacks().reduce((total, a) => total + a.troops(), 0);
@@ -169,7 +281,7 @@ describe("a concentrated attack against a wider push", () => {
     expect(lost).toBeGreaterThan(0);
     expect(lost).toBeLessThanOrEqual((100_000 * 100) / 199);
   });
-  it("keeps the old two-wide trajectory on a river that splits just one army", async () => {
+  it("tracks both wide advances on a river that splits just one army", async () => {
     const { west, east, g, tile, order, tick } = await quickBoard();
     for (let x = 0; x < 100; x++) {
       west.relinquish(tile(x, 100));
@@ -179,7 +291,7 @@ describe("a concentrated attack against a wider push", () => {
     order(west, 170, 50, 90_000, 0);
     tick(6);
     expect([...west.tiles()].filter((t) => g.x(t) >= 100)).toHaveLength(232);
-    expect([...east.tiles()].filter((t) => g.x(t) < 100)).toHaveLength(472);
+    expect([...east.tiles()].filter((t) => g.x(t) < 100)).toHaveLength(476);
   });
   it("does not drop the common wide share when the two sliders happen to match", async () => {
     const survivors = async (strength: number) => {

@@ -134,9 +134,15 @@ describe("guard and rally orders on disconnected land", () => {
     const updates = b.tick();
     expect(updates[GameUpdateType.QuickRally]).toHaveLength(0);
     expect(b.at(50, 150)).toBeCloseTo(b.at(0, 199), 8);
-    expect(b.at(50, 50)).toBeGreaterThan(50);
+    expect(b.at(50, 50)).toBeCloseTo(
+      (4 * b.west.troops()) / b.west.numTilesOwned(),
+      7,
+    );
     b.tick(75);
-    expect(b.at(50, 50)).toBeGreaterThan(50);
+    expect(b.at(50, 50)).toBeCloseTo(
+      (4 * b.west.troops()) / b.west.numTilesOwned(),
+      7,
+    );
     expect(b.total()).toBeCloseTo(b.west.troops(), 5);
   });
 });

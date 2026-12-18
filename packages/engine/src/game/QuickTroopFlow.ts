@@ -1,4 +1,5 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
+import type { TerraNullius } from "@openfront/engine-api/game/GameTypes";
 import type { QuickAttackReason } from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
 import type {
@@ -14,6 +15,7 @@ import { QuickLandTraversal } from "./QuickLandTraversal";
 import { QuickMassField } from "./QuickMassField";
 import { QuickOccupation } from "./QuickOccupation";
 import { QuickPaceRegistry } from "./QuickPaceRegistry";
+import type { Region } from "./QuickRegionMass";
 import { copyFront, type FlowState, type Front } from "./QuickTroopFlowSchema";
 export { QuickTroopFlowSchema } from "./QuickTroopFlowSchema";
 
@@ -99,8 +101,12 @@ export class QuickTroopFlow {
     this.#feedback.finishTick(this.game.map());
   }
 
-  defenseAt(player: Player, tile: TileRef): number | undefined {
-    return this.field.defenseAt(player, tile);
+  defenseAt(
+    player: Player,
+    tile: TileRef,
+    region?: Region,
+  ): number | undefined {
+    return this.field.defenseAt(player, tile, region);
   }
 
   detachedDefense(player: Player) {
@@ -115,23 +121,49 @@ export class QuickTroopFlow {
     this.field.encircle(player, tiles, count);
   }
 
-  lost(player: Player, tile: TileRef, deaths: number, garrison?: number) {
-    this.field.lost(player, tile, deaths, garrison);
+  lost(player: Player, tile: TileRef, deaths: number) {
+    this.field.lost(player, tile, deaths);
   }
 
-  changeOwner(tile: TileRef, oldID: number, newID: number) {
-    if (oldID === newID) return;
-    const owner = newID ? this.game.playerBySmallID(newID) : null;
-    if (owner?.isPlayer() && this.tracker.fronts.size)
-      this.pacing.noteWildernessContacts(owner, tile, oldID !== 0);
-    this.land.links.change(tile, oldID, newID);
-    if (oldID) {
-      this.defense.loseGuard(tile, oldID);
+  beforeChange(tile: TileRef, previous: Player | TerraNullius, owner?: Player) {
+    if (owner === previous) return;
+    if (previous.isPlayer()) this.field.beforeChange(previous);
+    if (!owner) return;
+    if (this.tracker.fronts.size)
+      this.pacing.noteWildernessContacts(owner, tile, previous.isPlayer());
+    this.field.beforeChange(owner);
+    if (!owner.numTilesOwned() || this.field.stationed.has(owner)) return;
+    // Starting a second, isolated holding cannot draw an existing army
+    // onto a tile it has no land route to.
+    const n = this.land.map.neighbors4(tile, this.land.sides);
+    for (let i = 0; i < n; i++)
+      if (this.land.map.ownerID(this.land.sides[i]) === owner.smallID()) return;
+    this.field.sync(owner);
+  }
+
+  // Both tile lists and the map must agree before indexing a broken bridge.
+  changeOwner(tile: TileRef, previous: Player | TerraNullius, owner?: Player) {
+    if (previous === owner) return;
+    const oldID = previous.smallID();
+    const oldLabel = this.land.links.label(tile);
+    const change = this.land.links.change(tile, oldID, owner?.smallID() ?? 0);
+    if (previous.isPlayer()) {
+      this.defense.loseGuard(tile, previous);
       this.pacing.lose(tile, oldID);
       this.defense.loseRally(tile, oldID);
       this.tracker.lose(tile, oldID);
     }
-    this.field.changeOwner(tile, oldID, owner);
+    this.field.changeOwner(
+      tile,
+      previous.isPlayer() ? previous : undefined,
+      oldLabel,
+      owner,
+    );
+    if (previous.isPlayer() && change?.split) {
+      this.field.afterCut(previous, change.split);
+      this.defense.afterCut(previous, change.split);
+    }
+    if (owner && change?.joined) this.defense.rejoin(owner, tile);
   }
 
   dispatch(
@@ -263,8 +295,7 @@ export class QuickTroopFlow {
   view(): Uint8Array | undefined {
     return this.densityView.view(
       this.game,
-      this.field.mass,
-      this.field.stationed,
+      this.field,
       this.defense.hasRallies,
     );
   }
@@ -277,6 +308,15 @@ export class QuickTroopFlow {
         strength: this.game.quickRuntime.focusStrength,
       }),
       stationed: Array.from(this.field.stationed, ([p, v]) => [w.player(p), v]),
+      ...(this.field.newLand.size && {
+        newLand: Array.from(
+          this.field.newLand,
+          ([p, gains]): [number, Uint32Array] => [
+            w.player(p),
+            Uint32Array.from(gains),
+          ],
+        ),
+      }),
       ...this.defense.snapshot(w),
       fronts: Array.from(this.tracker.fronts)
         .filter(([a]) => a.isActive())
@@ -289,6 +329,8 @@ export class QuickTroopFlow {
     this.game.quickRuntime.focusStrength = state.strength;
     for (const [id, total] of state.stationed)
       this.field.stationed.set(r.player(id), total);
+    for (const [id, gains] of state.newLand ?? [])
+      this.field.newLand.set(r.player(id), new Set(gains));
     this.defense.restore(r, state.rallies, state.guards);
     for (const [index, front] of state.fronts)
       this.tracker.fronts.set(r.attack(index), copyFront(front));

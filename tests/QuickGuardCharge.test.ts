@@ -8,8 +8,9 @@ describe("quick-play guard charging", () => {
     const anchor = () => flow.defenseAnchors(west)[0];
     order(west, 50, 50, 60_000, 100, "quick");
     tick();
-    const peak = at(50, 50);
-    expect(peak).toBeGreaterThan(10);
+    // The first ten samples already fill the centre. The next twenty
+    // keep drawing the same two percent per tick into the surrounding land.
+    let shoulder = 0;
     for (let i = 0; i <= 5; i++) {
       if (i) tick();
       expect(anchor()).toMatchObject({
@@ -18,7 +19,10 @@ describe("quick-play guard charging", () => {
         strength: expect.closeTo(10 + 2 * i),
         remainingTicks: 300 - i,
       });
-      expect(at(50, 50) - 10).toBeCloseTo((peak - 10) * (1 + i / 5), 7);
+      expect(at(50, 50)).toBeCloseTo(40, 7);
+      expect(at(50, 70)).toBeGreaterThan(shoulder);
+      shoulder = at(50, 70);
+      expect(at(0, 199)).toBeCloseTo(9 - 0.2 * i, 7);
       expect(total()).toBeCloseTo(west.troops(), 5);
     }
     await expectSnapshotRoundTrip(g, "big_plains", 4);
@@ -29,11 +33,15 @@ describe("quick-play guard charging", () => {
       strength: 30,
       remainingTicks: 290,
     });
-    expect(at(50, 50) - 10).toBeCloseTo((peak - 10) * 3, 7);
+    expect(at(50, 50)).toBeCloseTo(40, 7);
+    expect(at(50, 70)).toBeGreaterThan(shoulder);
+    expect(at(0, 199)).toBeCloseTo(7, 7);
+    expect(total()).toBeCloseTo(west.troops(), 5);
     tick(190);
     expect(anchor().strength).toBe(30);
     tick(50);
     expect(anchor()).toMatchObject({ phase: "fading", strength: 15 });
+    expect(at(0, 199)).toBeCloseTo(8.5, 7);
     tick(50);
     expect(anchor()).toBeUndefined();
     expect(at(50, 50)).toBeCloseTo(10);

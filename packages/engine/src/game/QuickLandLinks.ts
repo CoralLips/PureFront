@@ -65,14 +65,24 @@ export function quickLandPath(
   return false;
 }
 
-// Derived connectivity index. Flood only on first use or a possible split.
-// Ordinary expansion joins an existing component in O(1). No path can cross
-// water, an enemy cell or a diagonal-only contact.
+export interface LandSplit {
+  retained: number;
+  // Only the pieces cut off from the largest surviving component.
+  detached: Map<number, TileRef[]>;
+  edges: Map<number, TileRef>;
+}
+
+type LandChange = { split?: LandSplit; joined?: boolean };
+
+type LandOwner = Pick<Player, "smallID" | "tiles">;
+
+// Connectivity is derived from ownership. Labels are opaque and never saved.
+// Ordinary gains and losses leave the rest of the index untouched.
 export class QuickLandLinks {
   private readonly labels: Uint32Array;
-  private readonly ready = new Set<number>();
-  private readonly divided = new Set<number>();
+  private readonly components = new Map<number, number>();
   private readonly sides = [0, 0, 0, 0];
+  private nextLabel = 1;
 
   constructor(
     private readonly map: GameMap,
@@ -81,10 +91,10 @@ export class QuickLandLinks {
     this.labels = new Uint32Array(map.width() * map.height());
   }
 
-  private index(player: Player) {
+  private index(player: LandOwner) {
     const { map, labels, queue, sides } = this;
     const id = player.smallID();
-    if (this.ready.has(id)) return;
+    if (this.components.has(id)) return;
     player.tiles().forEach((t) => {
       labels[t] = 0;
     });
@@ -92,7 +102,7 @@ export class QuickLandLinks {
     player.tiles().forEach((seed) => {
       if (labels[seed]) return;
       components++;
-      const label = seed + 1;
+      const label = this.nextLabel++;
       labels[seed] = label;
       queue[0] = seed;
       let tail = 1;
@@ -107,22 +117,23 @@ export class QuickLandLinks {
         }
       }
     });
-    if (components > 1) this.divided.add(id);
-    else this.divided.delete(id);
-    this.ready.add(id);
+    this.components.set(id, components);
   }
 
-  hasIslands(player: Player): boolean {
+  label(tile: TileRef) {
+    return this.labels[tile];
+  }
+
+  hasIslands(player: LandOwner): boolean {
     this.index(player);
-    return this.divided.has(player.smallID());
+    return this.components.get(player.smallID())! > 1;
   }
 
-  // Valid until the next change of ownership. Most players need no labels.
-  islandLabels(player: Player): Readonly<Uint32Array> | undefined {
+  islandLabels(player: LandOwner): Readonly<Uint32Array> | undefined {
     return this.hasIslands(player) ? this.labels : undefined;
   }
 
-  connected(player: Player, a: TileRef, b: TileRef) {
+  connected(player: LandOwner, a: TileRef, b: TileRef) {
     if (
       this.map.ownerID(a) !== player.smallID() ||
       this.map.ownerID(b) !== player.smallID()
@@ -132,24 +143,96 @@ export class QuickLandLinks {
     return this.labels[a] === this.labels[b];
   }
 
-  // Called before the owner changes. Losing a tile cannot split a region
-  // when its surviving neighbours can still reach one another in its 3x3.
-  change(tile: TileRef, oldId: number, newId: number) {
-    const { map, sides, labels } = this;
+  // Search the sides of a possible cut in parallel. As soon as at most
+  // one search is unfinished, all other components are fully known. In
+  // particular, clipping one cell off a continent visits only a few cells.
+  private split(
+    tile: TileRef,
+    owner: number,
+    retained: number,
+  ): LandSplit | undefined {
+    const { labels, map, sides } = this;
+    type Part = { tiles: TileRef[]; head: number; mark: number };
+    const parts = new Map<number, Part>();
+    const n = map.neighbors4(tile, sides);
+    for (let i = 0; i < n; i++) {
+      const seed = sides[i];
+      if (map.ownerID(seed) !== owner) continue;
+      const mark = 0xffffffff - i;
+      labels[seed] = mark;
+      parts.set(mark, { tiles: [seed], head: 0, mark });
+    }
+    let main: Part | undefined;
+    for (;;) {
+      let open = 0;
+      for (const p of parts.values()) {
+        if (p.head === p.tiles.length) continue;
+        main = p;
+        open++;
+      }
+      if (open < 2) break;
+      for (const p of parts.values()) {
+        if (p.head === p.tiles.length) continue;
+        const count = map.neighbors4(p.tiles[p.head++], sides);
+        for (let i = 0; i < count; i++) {
+          const t = sides[i];
+          if (labels[t] === retained) {
+            labels[t] = p.mark;
+            p.tiles.push(t);
+          } else {
+            const other = parts.get(labels[t]);
+            if (!other || other === p) continue;
+            // A detour exists. Finish exploring the union only if another
+            // neighbouring group has yet to prove it can reach this one.
+            for (const v of other.tiles) {
+              labels[v] = p.mark;
+              p.tiles.push(v);
+            }
+            parts.delete(other.mark);
+            if (parts.size === 1) {
+              for (const v of p.tiles) labels[v] = retained;
+              return;
+            }
+          }
+        }
+      }
+    }
+    // If all searches ended together, any completed part can retain the label.
+    if (!main || !parts.has(main.mark)) main = parts.values().next().value!;
+    const edges = new Map<number, TileRef>();
+    const detached = new Map<number, TileRef[]>();
+    for (const p of parts.values()) {
+      const id = p === main ? retained : this.nextLabel++;
+      for (const t of p.tiles) labels[t] = id;
+      edges.set(id, p.tiles[0]);
+      if (id !== retained) detached.set(id, p.tiles);
+    }
+    this.components.set(owner, this.components.get(owner)! + detached.size);
+    return { retained, detached, edges };
+  }
+
+  // Called once the owner and both tile sets agree. Diagonal-only contact
+  // does not connect land. A local corner often proves a cut impossible.
+  change(tile: TileRef, oldId: number, newId: number): LandChange | undefined {
+    const { map, sides, labels, components } = this;
+    const retained = labels[tile];
     labels[tile] = 0;
-    if (!this.ready.has(oldId) && !this.ready.has(newId)) return;
     const n = map.neighbors4(tile, sides);
     let first = -1,
       count = 0,
       links = 0;
+    let change: LandChange | undefined;
     for (let i = 0; i < n; i++) {
       const neighbour = sides[i];
       const id = map.ownerID(neighbour);
-      if (id === newId && this.ready.has(id)) {
+      if (newId && id === newId && components.has(newId)) {
         if (!labels[tile]) labels[tile] = labels[neighbour];
-        else if (labels[tile] !== labels[neighbour]) this.ready.delete(id);
+        else if (labels[tile] !== labels[neighbour]) {
+          components.delete(newId);
+          change = { joined: true };
+        }
       }
-      if (id !== oldId || !this.ready.has(id)) continue;
+      if (!oldId || id !== oldId) continue;
       if (first === -1) first = i;
       count++;
       for (let j = first; j < i; j++) {
@@ -162,8 +245,18 @@ export class QuickLandLinks {
           links++;
       }
     }
-    if (count === 0 || (count > 1 && links < count - 1))
-      this.ready.delete(oldId);
-    if (this.ready.has(newId) && !labels[tile]) this.ready.delete(newId);
+    if (newId && components.has(newId) && !labels[tile]) {
+      const current = components.get(newId)!;
+      labels[tile] = this.nextLabel++;
+      components.set(newId, current + 1);
+    }
+    if (oldId && components.has(oldId)) {
+      if (!count) components.set(oldId, components.get(oldId)! - 1);
+      else if (count > 1 && links < count - 1) {
+        const split = this.split(tile, oldId, retained);
+        if (split) (change ??= {}).split = split;
+      }
+    }
+    return change;
   }
 }

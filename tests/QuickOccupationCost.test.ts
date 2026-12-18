@@ -166,7 +166,7 @@ describe("quick-play occupation costs", () => {
       expect(classic.attackLogic(input).attackerTroopLoss).toBeLessThan(16);
       const expected = game.config().attackLogic(input);
       expect(expected.attackerTroopLoss).toBeCloseTo(
-        16 + (80 * 0.6 * 0.0039 * 100) / 5000,
+        16 + (80 * 0.25 * 0.0039 * 100) / 5000,
         8,
       );
       const charged = vi.spyOn(game.troopFlow!, "advanced");
@@ -187,7 +187,10 @@ describe("quick-play occupation costs", () => {
     east.setTroops(army);
     order(east, ref(52, 90), army);
     for (let i = 0; i < 20; i++) game.executeNextTick();
-    expect(game.troopFlow!.density(east, ref(50, 10))).toBeLessThan(1);
+    const thin = game.troopFlow!.density(east, ref(50, 10));
+    const mean = army / east.numTilesOwned();
+    expect(thin).toBeGreaterThanOrEqual(0.3 * mean);
+    expect(thin).toBeLessThan(0.7 * mean);
     const { gained } = attack(ref(85, 10), 100);
     expect(gained).toBeGreaterThan(0);
     expect(gained).toBeLessThanOrEqual(6);

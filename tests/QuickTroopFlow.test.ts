@@ -222,7 +222,12 @@ describe("quick-play troop flow", () => {
       expect(far.gained).toBeGreaterThan(even.gained);
       expect(near.price).toBeGreaterThan(even.price);
       expect(far.price).toBeLessThan(even.price);
-      expect(near.losses).toBeLessThan(even.losses);
+      // A reinforced tile now commits 45% of its excess garrison.
+      // Trading fewer tiles comes at a real cost to defenders too.
+      expect(near.losses / near.gained).toBeGreaterThan(
+        even.losses / even.gained,
+      );
+      expect(near.losses / near.gained).toBeLessThan(near.price);
     },
   );
 
@@ -385,8 +390,11 @@ describe("quick-play troop flow", () => {
     advance(55);
     expect(density(south)).toBeGreaterThan(20);
     expect(density(south)).toBeGreaterThan(density(north));
+    expect(density(south)).toBeLessThanOrEqual(peak);
+    advance(31);
     expect(density(south)).toBeLessThan(peak);
-    advance(35);
+    expect(density(south)).toBeGreaterThan(20);
+    advance(4);
     expect(anchors()).toEqual([]);
     let deviation = 0;
     for (const t of west.tiles()) {

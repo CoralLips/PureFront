@@ -19,7 +19,9 @@ describe("quick-play painted defense", () => {
       if (i === 14) expect(current).toBeGreaterThan(155);
       previous = current;
     }
-    expect(previous).toBeGreaterThan(190);
+    // The density encoder maps 4x to 128 + round(127 * 3 / 7).
+    expect(previous).toBe(182);
+    expect(at(55, 55)).toBeCloseTo(40, 8);
     expect(at(55, 55)).toBeGreaterThan(at(60, 55));
     expect(at(60, 55)).toBeCloseTo(at(55, 60));
     expect(at(65, 65)).toBeLessThan(at(65, 55));
@@ -29,7 +31,11 @@ describe("quick-play painted defense", () => {
     tick(199);
     expect(at(55, 55)).toBeCloseTo(peak);
     tick(51);
-    expect(at(55, 55)).toBeCloseTo((peak + 10) / 2);
+    // The 4x core is still full, but half the requested reserve
+    // has returned to the rest of the territory.
+    expect(at(55, 55)).toBeCloseTo(peak);
+    expect(at(10, 10)).toBeCloseTo(9);
+    expect(flow.defenseAnchors(west)[0].strength).toBeCloseTo(10);
     tick(50);
     expect(at(55, 55)).toBeCloseTo(10);
     expect(at(10, 10)).toBeCloseTo(10);
@@ -66,8 +72,12 @@ describe("quick-play painted defense", () => {
     expect(total()).toBeCloseTo(west.troops(), 4);
     const held = at(90, 45);
     expect(held).toBeCloseTo(1.5 * before);
+    const flank = at(0, 199);
     tick();
-    expect(at(90, 45)).toBeLessThan(held);
+    // A saturated centre stays at the limit as the edges start fading.
+    expect(at(0, 199)).toBeGreaterThan(flank);
+    expect(at(0, 199)).toBeLessThan(flank * 1.01);
+    expect(at(90, 45)).toBeLessThanOrEqual(held);
     expect(at(90, 45)).toBeGreaterThan(0.99 * held);
   });
   it("does not transfer troops across a river or draw a line across a skipped sample", async () => {
@@ -265,7 +275,7 @@ describe("front-local expense and counterattacks", () => {
       broad: [436, 2, 8.02],
       partial: [395, 11, 8.02],
       point: [314, 25, 8.02],
-      guard: [119, 15, 17.88],
+      guard: [179, 19, 13.25],
       flank: [366, 27, 7.46],
       wild: [185, 19, 1.6],
     });

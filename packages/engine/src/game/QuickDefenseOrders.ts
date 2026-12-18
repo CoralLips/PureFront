@@ -11,6 +11,7 @@ import type {
 } from "../snapshot/SnapshotContext";
 import type { Game, Player } from "./Game";
 import { GuardField } from "./GuardField";
+import type { LandSplit } from "./QuickLandLinks";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
 import type { QuickMassField } from "./QuickMassField";
 import { HOLD_TICKS, QuickRallies, type Rally } from "./QuickRallies";
@@ -56,9 +57,7 @@ export class QuickDefenseOrders {
     const anchors: QuickDefenseAnchorUpdate[] = [];
     // Read the same field as QuickDensityView. Calling density() here would
     // settle pending land changes just because a viewer requested a frame.
-    const recorded = this.field.stationed.get(player) ?? 0;
-    const scale = player.numTilesOwned() / Math.max(total, recorded);
-    const raised = Math.max(0, total - recorded) / total;
+    let ratioAt: ((tile: TileRef) => number) | undefined;
     const add: ReportAnchor = (tile, kind, share, phase, remainingTicks) => {
       if (
         !(share > 0) ||
@@ -72,7 +71,7 @@ export class QuickDefenseOrders {
         tile,
         kind,
         strength: Math.min(1, share) * 100,
-        densityRatio: Math.max(0, this.field.mass[tile] * scale + raised),
+        densityRatio: (ratioAt ??= this.field.densityRatio(player))(tile),
         phase,
         remainingTicks,
       });
@@ -128,7 +127,7 @@ export class QuickDefenseOrders {
     }
     this.field.sync(player);
     let field = this.guards.get(player);
-    if (!field) this.guards.set(player, (field = new GuardField(this.map)));
+    if (!field) this.guards.set(player, (field = new GuardField(this.game)));
     field.paint(
       player,
       tile,
@@ -148,7 +147,7 @@ export class QuickDefenseOrders {
     );
     field.enforceLimits(player, this.land.links);
     const { rallied } = this.reconcile(player, field);
-    field.distribute(player, this.field.mass, this.land.links, rallied);
+    field.distribute(player, this.field.mass, this.land.links, rallied, [tile]);
     this.changed();
   }
 
@@ -194,13 +193,23 @@ export class QuickDefenseOrders {
         }
         const { rallied, replaced } = this.reconcile(p, field);
         if (
-          dirty ||
+          dirty.length ||
           trimmed ||
           replaced ||
           p.troops() !== this.field.stationed.get(p)
         ) {
+          const affected =
+            replaced || p.troops() !== this.field.stationed.get(p)
+              ? undefined
+              : dirty;
           this.field.sync(p);
-          field.distribute(p, this.field.mass, this.land.links, rallied);
+          field.distribute(
+            p,
+            this.field.mass,
+            this.land.links,
+            rallied,
+            affected,
+          );
           this.changed();
         }
         if (!field.empty) {
@@ -214,13 +223,30 @@ export class QuickDefenseOrders {
   }
 
   advance() {
-    this.waves.advanceAll(this.guards);
+    this.waves.advanceAll();
   }
 
-  loseGuard(tile: TileRef, oldID: number) {
-    if (this.guards.size) {
-      const previous = this.game.playerBySmallID(oldID);
-      if (previous.isPlayer()) this.guards.get(previous)?.lose(tile);
+  afterCut(player: Player, split: LandSplit) {
+    const guarded = this.guards.get(player)?.split(split, this.land.links);
+    this.waves.afterCut(player, split, guarded);
+  }
+
+  rejoin(player: Player, tile: TileRef) {
+    this.waves.rejoin(player, tile);
+  }
+
+  loseGuard(tile: TileRef, previous: Player) {
+    const guard = this.guards.get(previous);
+    if (!guard) return;
+    guard.lose(tile);
+    // When the last guarded cell on an island is gone, there is no
+    // remaining levy to release onto an unrelated continent.
+    if (!guard.hasInk()) {
+      const n = this.map.neighbors4(tile, this.land.sides);
+      for (let i = 0; i < n; i++)
+        if (this.map.ownerID(this.land.sides[i]) === previous.smallID()) return;
+      this.guards.delete(previous);
+      this.changed();
     }
   }
 
@@ -232,7 +258,7 @@ export class QuickDefenseOrders {
     // Show the player's latest rally, sampled after this tick's combat.
     // Visual attack pressure is not part of the actual defending garrison.
     let age = Infinity;
-    let reading;
+    let latest: { rally: Rally; player: Player } | undefined;
     for (const [rally, player] of this.waves.rallies) {
       if (
         player.type() !== PlayerType.Human ||
@@ -244,16 +270,17 @@ export class QuickDefenseOrders {
       )
         continue;
       age = rally.age;
-      reading = {
-        type: GameUpdateType.QuickRally as const,
-        playerID: player.id(),
-        densityRatio:
-          (this.field.density(player, rally.tile) * player.numTilesOwned()) /
-          player.troops(),
-        releasing: rally.age > HOLD_TICKS,
-      };
+      latest = { rally, player };
     }
-    if (reading) this.game.addUpdate(reading);
+    if (latest) {
+      const { rally, player } = latest;
+      this.game.addUpdate({
+        type: GameUpdateType.QuickRally,
+        playerID: player.id(),
+        densityRatio: this.field.densityRatio(player)(rally.tile),
+        releasing: rally.age > HOLD_TICKS,
+      });
+    }
   }
 
   snapshot(w: SnapshotWriter) {
@@ -279,7 +306,7 @@ export class QuickDefenseOrders {
     for (const [id, rally] of rallies)
       this.waves.rallies.set({ ...rally }, r.player(id));
     for (const [id, strokes] of guards ?? []) {
-      const field = new GuardField(this.map);
+      const field = new GuardField(this.game);
       field.restore(strokes);
       this.guards.set(r.player(id), field);
     }

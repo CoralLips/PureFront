@@ -3,15 +3,15 @@
 exports[`quick-play behavior at the refactor boundary > breakout 1`] = `
 {
   "cells": [
-    42,
-    341,
-    585,
-    682,
+    41,
+    336,
+    580,
+    678,
   ],
-  "defender": 19318,
-  "lastSnapshot": "8485ed14960ef31352d5bcdd3a4f44d970b1b88b38c0cd070f763b9f4d8822ea",
-  "spent": 5231.827514075616,
-  "trace": "3d867e478a3e9b34f0d0d88df841eebb227321130d59091b6cb13a2f6613adab",
+  "defender": 19322,
+  "lastSnapshot": "344702ca255f7bc52b63e61b6cce13f5a2fd4ebebf453b4819716e3245885eb0",
+  "spent": 5243.490224082582,
+  "trace": "e5b7debbe4a15ce0d95995e5e34c65c42b022623772ab2851b2c664b509698ee",
 }
 `;
 
@@ -39,9 +39,9 @@ exports[`quick-play behavior at the refactor boundary > flank 1`] = `
     741,
   ],
   "defender": 19407.2,
-  "lastSnapshot": "cc121a8a44ad92f546e44d294a94c46b15ef3318aa5c0b1081f36da4ccc10e4f",
+  "lastSnapshot": "79b41d9ba2a27f5b7d9333324d67f7a64c727b87d5aa72a5b0795ed3233dc14d",
   "spent": 5604.71713630633,
-  "trace": "b98efa420f149edc07e832abc5c9135cbb11600544f7145b866a733740a81c71",
+  "trace": "aff3f68a54a92ac2b6632c1eaec37413d425879b7b4c4f0daad4e8c2bd41fbeb",
 }
 `;
 
@@ -63,30 +63,30 @@ exports[`quick-play behavior at the refactor boundary > focused 1`] = `
 exports[`quick-play behavior at the refactor boundary > held 1`] = `
 {
   "cells": [
-    13,
-    119,
-    224,
-    277,
+    20,
+    179,
+    328,
+    399,
   ],
-  "defender": 19675.4,
-  "lastSnapshot": "6fa0f1b5f524b8ebb261688a4df2a30bcba06e1213383d23c072063d2f289cc5",
-  "spent": 4579.213812844866,
-  "trace": "37f6c446b707f383898b843cff8599cc3f421834a6d7f76fc045bf0b07074774",
+  "defender": 19198.8,
+  "lastSnapshot": "2cc59453cc0b4cd73fa137b42c092314e43f9331208fb89e27d32f7635e23266",
+  "spent": 4995.052994826078,
+  "trace": "10fa523c56d503d26ad0fff70f1dff6287fbadb560c3dd87e95b261cc3220673",
 }
 `;
 
 exports[`quick-play behavior at the refactor boundary > line 1`] = `
 {
   "cells": [
-    14,
-    137,
-    273,
-    337,
+    20,
+    181,
+    345,
+    416,
   ],
-  "defender": 19628.5,
-  "lastSnapshot": "342343fbd81db2e674d541ce5c258dfb7f8b622e14a2ea988e988bb9bf75872c",
-  "spent": 4700.447166333508,
-  "trace": "e4753b68c83d22b8de9d84906d8eaab73f6f60c942bfdeaa156e9a69930241e3",
+  "defender": 19231.6,
+  "lastSnapshot": "690f892f35c7819db26dfd3ef7c4d79f6fe587321fa142bcef50e1737870fa32",
+  "spent": 4980.70476218741,
+  "trace": "d3bc6e34618e877d3c88f1c4388549d6c59a20a1b396b6766fc83cbce972cecf",
 }
 `;
 

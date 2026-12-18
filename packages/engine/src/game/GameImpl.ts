@@ -890,6 +890,7 @@ export class GameImpl implements Game {
       throw Error(`cannot conquer impassable terrain`);
     }
     const previousOwner = this.owner(tile) as TerraNullius | PlayerImpl;
+    this.troopFlow?.beforeChange(tile, previousOwner, owner);
     if (previousOwner.isPlayer()) {
       previousOwner._lastTileChange = this._ticks;
       previousOwner._tileChangeVersion++;
@@ -897,11 +898,11 @@ export class GameImpl implements Game {
       previousOwner._borderTiles.delete(tile);
     }
     this._territoryVersion++;
-    this.troopFlow?.changeOwner(tile, previousOwner.smallID(), owner.smallID());
     this._map.setOwnerID(tile, owner.smallID());
     owner._tiles.add(tile);
     owner._lastTileChange = this._ticks;
     owner._tileChangeVersion++;
+    this.troopFlow?.changeOwner(tile, previousOwner, owner);
     this.updateBorders(tile);
     this._map.setFallout(tile, false);
     this.recordTileUpdate(tile);
@@ -916,14 +917,15 @@ export class GameImpl implements Game {
     }
 
     const previousOwner = this.owner(tile) as PlayerImpl;
+    this.troopFlow?.beforeChange(tile, previousOwner);
     previousOwner._lastTileChange = this._ticks;
     previousOwner._tileChangeVersion++;
     previousOwner._tiles.delete(tile);
     previousOwner._borderTiles.delete(tile);
 
     this._territoryVersion++;
-    this.troopFlow?.changeOwner(tile, previousOwner.smallID(), 0);
     this._map.setOwnerID(tile, 0);
+    this.troopFlow?.changeOwner(tile, previousOwner);
     this.updateBorders(tile);
     this.recordTileUpdate(tile);
   }

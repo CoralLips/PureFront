@@ -98,12 +98,15 @@ describe("quick-play rally spread", () => {
       expect(at(50)).toBe(before);
       rally(50, 0.5, strength);
       tick();
-      expect(at(50)).toBeGreaterThan(before);
+      if (before < baseline * 4 - 1e-8) expect(at(50)).toBeGreaterThan(before);
+      else expect(at(50)).toBeCloseTo(baseline * 4, 8);
+      expect(at(50)).toBeLessThanOrEqual(baseline * 4 + 1e-8);
       expect(at(50)).toBeLessThan(before * 1.25);
       checkTotal();
     }
     const peak = at(50);
     const far = at(95);
+    expect(peak).toBeCloseTo(baseline * 4, 8);
     for (let i = 0; i < 10; i++) {
       const x = i % 2 === 0 ? 51 : 50;
       rally(x);
@@ -113,8 +116,14 @@ describe("quick-play rally spread", () => {
     expect(at(50)).toBeCloseTo(peak, 6);
     expect(at(95)).toBeCloseTo(far, 6);
     rally(50, 0.25);
-    expect(at(50) - baseline).toBeCloseTo((peak - baseline) / 2, 6);
-    expect(baseline - at(95)).toBeCloseTo((baseline - far) / 2, 6);
+    const smallerPeak = at(50);
+    const smallerFar = at(95);
+    expect(smallerPeak).toBeLessThan(peak);
+    expect(smallerFar).toBeGreaterThan(far);
+    // Once the peak fits, halving the order halves both deviations exactly.
+    rally(50, 0.125);
+    expect(at(50) - baseline).toBeCloseTo((smallerPeak - baseline) / 2, 6);
+    expect(baseline - at(95)).toBeCloseTo((baseline - smallerFar) / 2, 6);
     checkTotal();
   });
 

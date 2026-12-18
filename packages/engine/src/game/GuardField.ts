@@ -5,9 +5,9 @@ import {
 } from "@openfront/engine-api/game/QuickGuard";
 import { zTile, zTiles } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
-import type { Player } from "./Game";
+import type { Game, Player } from "./Game";
 import type { ReportAnchor } from "./QuickDefenseOrders";
-import type { QuickLandLinks } from "./QuickLandLinks";
+import type { LandSplit, QuickLandLinks } from "./QuickLandLinks";
 import {
   concentration,
   HOLD_TICKS,
@@ -15,6 +15,11 @@ import {
   RELEASE_TICKS,
   type Rally,
 } from "./QuickRallies";
+import { MAX_LOCAL_DENSITY_RATIO, reserveShare } from "./QuickReserveLimits";
+import {
+  bumpTraversalGeneration,
+  tileTraversalScratch,
+} from "./TileTraversalScratch";
 
 // A stroke is a request to apportion the existing reserve, not another army.
 // Manual points charge with input. Quick points and released lines can
@@ -47,7 +52,17 @@ type State = z.infer<typeof guardState>;
 type Stroke = Omit<State[number], "tiles" | "weights"> & {
   ink: Map<TileRef, number>;
 };
-type Region = { total: number; count: number; paint: number; share: number };
+type Region = {
+  total: number;
+  count: number;
+  paint: number;
+  share: number;
+  peak: number;
+  weights?: Map<TileRef, number>;
+};
+function garrison({ total, share, count }: Region) {
+  return (total - total * share) / count;
+}
 type Visit = (
   owner: number,
   tile: TileRef,
@@ -62,7 +77,13 @@ function fade(s: Stroke) {
 }
 function charge(s: Stroke) {
   const t = Math.min(1, Math.max(0, 1 - (s.age - hold(s)) / fade(s)));
-  return s.share * (s.samples / GUARD_FULL_SAMPLES) * t * t * (3 - 2 * t);
+  return (
+    reserveShare(s.share) *
+    (s.samples / GUARD_FULL_SAMPLES) *
+    t *
+    t *
+    (3 - 2 * t)
+  );
 }
 function available(s: Stroke) {
   // If the line is overrun its survivors rejoin the reserve. Never compress
@@ -110,11 +131,26 @@ function anchor(s: Stroke) {
 
 export class GuardField {
   private strokes: Stroke[] = [];
+  private readonly map: GameMap;
+  // Consumed synchronously by distribute(). Once the final point fades
+  // only its own shore should return to a uniform garrison.
+  private readonly released: Stroke[] = [];
 
-  constructor(private readonly map: GameMap) {}
+  constructor(private readonly game: Game) {
+    this.map = game.map();
+  }
+
+  private release(index: number) {
+    this.released.push(this.strokes[index]);
+    this.strokes.splice(index, 1);
+  }
 
   get empty() {
     return this.strokes.length === 0;
+  }
+
+  hasInk() {
+    return this.strokes.some((s) => s.ink.size);
   }
 
   // An overrun endpoint need not be on the same shore as the remaining ink.
@@ -166,7 +202,7 @@ export class GuardField {
       if (quick || d2 === 0) break;
       nearest = d2;
     }
-    if (replace >= 0) this.strokes.splice(replace, 1);
+    if (replace >= 0) this.release(replace);
   }
 
   // New and renewed orders are at the end. Recheck the two quotas when
@@ -185,7 +221,7 @@ export class GuardField {
       const count = (counts.get(key) ?? 0) + 1;
       counts.set(key, count);
       if (count > (s.pulse ? PULSE_LIMIT : GUARD_LIMIT)) {
-        this.strokes.splice(i, 1);
+        this.release(i);
         removed = true;
       }
     }
@@ -297,6 +333,60 @@ export class GuardField {
     stroke.tile = tile;
   }
 
+  // A severed line keeps its charge and age on both shores. From here
+  // on, erosion, renewal and further input affect only their own ink.
+  split(split: LandSplit, links: QuickLandLinks) {
+    const guarded = new Set<number>();
+    for (let i = this.strokes.length - 1; i >= 0; i--) {
+      const s = this.strokes[i];
+      const tip = anchor(s);
+      if (tip === undefined) continue;
+      const label = links.label(tip);
+      if (!split.edges.has(label)) continue;
+      guarded.add(label);
+      const fragments = new Map<number, Stroke>();
+      const move = (t: TileRef) => {
+        const weight = s.ink.get(t);
+        if (!weight) return;
+        const other = links.label(t);
+        if (other === label) return;
+        guarded.add(other);
+        let fragment = fragments.get(other);
+        if (!fragment)
+          fragments.set(
+            other,
+            (fragment = {
+              ...s,
+              tile: t,
+              ink: new Map(),
+              area: 0,
+              closed: true,
+              eroded: true,
+            }),
+          );
+        fragment.ink.set(t, weight);
+        fragment.area += weight;
+        s.ink.delete(t);
+      };
+      if (label === split.retained) {
+        for (const tiles of split.detached.values())
+          for (const t of tiles) move(t);
+      } else {
+        for (const t of s.ink.keys()) move(t);
+      }
+      if (!fragments.size) continue;
+      const lostPerArea = s.lost / s.area;
+      for (const fragment of fragments.values()) {
+        fragment.lost = fragment.area * lostPerArea;
+        s.area -= fragment.area;
+        this.strokes.splice(i, 0, fragment);
+      }
+      s.lost = s.area * lostPerArea;
+      s.eroded = true;
+    }
+    return guarded;
+  }
+
   lose(tile: TileRef) {
     for (const s of this.strokes) {
       const w = s.ink.get(tile);
@@ -309,8 +399,9 @@ export class GuardField {
   }
 
   tick() {
-    let changed = false;
+    const dirty: TileRef[] = [];
     for (const s of this.strokes) {
+      let changed = false;
       if (s.eroded) {
         changed = true;
         delete s.eroded;
@@ -328,12 +419,14 @@ export class GuardField {
         changed = true;
       }
       if (s.age > hold(s) || !s.ink.size) changed = true;
+      if (changed) dirty.push(anchor(s) ?? s.tile);
     }
-    if (changed)
-      this.strokes = this.strokes.filter(
-        (s) => s.ink.size && s.age < hold(s) + fade(s),
-      );
-    return changed;
+    if (dirty.length)
+      for (let i = this.strokes.length - 1; i >= 0; i--) {
+        const s = this.strokes[i];
+        if (!s.ink.size || s.age >= hold(s) + fade(s)) this.release(i);
+      }
+    return dirty;
   }
 
   prepared(tile: TileRef) {
@@ -367,87 +460,185 @@ export class GuardField {
     }
   }
 
+  // When a compact brush would overfill a cell, preserve the shape of
+  // the ink up to the ceiling. Let the rest spread around the overloaded
+  // cells on this shore, leaving the distant flank at its requested base.
+  private placeReserve(owner: number, mass: Float64Array, region: Region) {
+    const { total, count, share, weights, paint, peak } = region;
+    if (!weights?.size || !share || !total) return;
+    const reserved = total * share;
+    const base = garrison(region);
+    const ceiling = (total / count) * MAX_LOCAL_DENSITY_RATIO;
+    const scale = reserved / paint;
+    const room = ceiling - base;
+    const capped = room / peak;
+    const excess = reserved - capped * paint;
+    if (scale * peak <= room || excess <= 0) {
+      weights.forEach((weight, t) => {
+        mass[t] += weight * scale;
+      });
+      return;
+    }
+
+    const scratch = tileTraversalScratch(this.game);
+    const gen = bumpTraversalGeneration(scratch);
+    const { stack: queue, visited } = scratch;
+    queue.length = 0;
+    weights.forEach((weight, t) => {
+      mass[t] = Math.min(ceiling, mass[t] + capped * weight);
+      if (scale * weight > room) {
+        visited[t] = gen;
+        queue.push(t);
+      }
+    });
+
+    // Give each ring a fraction (1 - d²/R²)² of its spare capacity.
+    // Summing the three coefficients while flooding lets us solve for
+    // the exact radius R once, without rescanning the land for each trial.
+    const offset = Math.sqrt(paint / peak);
+    const ends: number[] = [];
+    const sides = [0, 0, 0, 0];
+    let capacity = 0;
+    let second = 0;
+    let fourth = 0;
+    for (let start = 0; start < queue.length;) {
+      const end = queue.length;
+      const d = offset + ends.length;
+      const d2 = d * d;
+      ends.push(end);
+      let spare = 0;
+      for (let i = start; i < end; i++) spare += ceiling - mass[queue[i]];
+      capacity += spare;
+      second += spare * d2;
+      fourth += spare * d2 * d2;
+      const next = 1 / (d + 1) ** 2;
+      if (capacity - next * (2 * second - next * fourth) >= excess) break;
+      for (let i = start; i < end; i++) {
+        const n = this.map.neighbors4(queue[i], sides);
+        for (let j = 0; j < n; j++) {
+          const t = sides[j];
+          if (
+            visited[t] === gen ||
+            this.map.ownerID(t) !== owner ||
+            !this.map.isLand(t)
+          )
+            continue;
+          visited[t] = gen;
+          queue.push(t);
+        }
+      }
+      start = end;
+    }
+    const unused = capacity - excess;
+    // Smaller root of capacity - 2*second/R² + fourth/R⁴ = excess.
+    const inverseRadiusSquared =
+      unused / (second + Math.sqrt(Math.max(0, second ** 2 - fourth * unused)));
+    let index = 0;
+    for (let layer = 0; layer < ends.length; layer++) {
+      const blend = (1 - (offset + layer) ** 2 * inverseRadiusSquared) ** 2;
+      for (; index < ends[layer]; index++) {
+        const t = queue[index];
+        mass[t] += (ceiling - mass[t]) * blend;
+      }
+    }
+    queue.length = 0;
+  }
+
   distribute(
     p: Player,
     mass: Float64Array,
     links: QuickLandLinks,
     rallied?: ReadonlySet<number>,
+    affected?: readonly TileRef[],
   ) {
     const labels = links.islandLabels(p);
     const tiles = p.tiles();
     if (!tiles.size) return;
-    // Normal case: a single point or stroke on connected land. Avoid a
-    // full map of weights and redundant lookups for every defending tile.
-    if (!labels && this.strokes.length <= 1) {
+    // Only visited shores are eligible. An unrelated island may have an
+    // uneven garrison even without an active order (for example a retreat).
+    const regions = new Map<number, Region>();
+    const visit = (label: number) => {
+      let g = regions.get(label);
+      if (!g) {
+        g = { total: 0, count: 0, paint: 0, share: 0, peak: 0 };
+        regions.set(label, g);
+      }
+      return g;
+    };
+    if (labels) {
+      for (const s of this.released) {
+        for (const t of s.ink.keys()) visit(labels[t]);
+        if (!s.ink.size) {
+          const sides = [0, 0, 0, 0];
+          const n = this.map.neighbors4(s.tile, sides);
+          for (let j = 0; j < n; j++)
+            if (this.map.ownerID(sides[j]) === p.smallID())
+              visit(labels[sides[j]]);
+        }
+      }
+    }
+    this.released.length = 0;
+    if (labels && affected) {
+      for (const t of affected)
+        if (this.map.ownerID(t) === p.smallID()) visit(labels[t]);
+    }
+
+    // A single connected stroke can use its own ink directly. Multiple
+    // places divide one budget, counting an overlapping brush only once.
+    if (!labels && this.strokes.length === 1) {
       const s = this.strokes[0];
-      const reserved = s ? p.troops() * charge(s) * available(s) : 0;
-      const base = (p.troops() - reserved) / tiles.size;
+      const t = anchor(s);
+      if (t !== undefined) {
+        const g = visit(0);
+        g.share = charge(s) * available(s);
+        g.weights = s.ink;
+        g.paint = s.area;
+        g.peak = s.ink.get(t)!;
+      }
+    } else {
+      for (const s of this.strokes) {
+        const strength = charge(s) * available(s);
+        if (!strength) continue;
+        s.ink.forEach((w, t) => {
+          const id = labels?.[t] ?? 0;
+          if (labels && affected && !regions.has(id)) return;
+          const g = visit(id);
+          const weights = (g.weights ??= new Map());
+          const prev = weights.get(t) ?? 0;
+          const value = w * strength;
+          if (value > prev) {
+            weights.set(t, value);
+            g.paint += value - prev;
+            g.peak = Math.max(g.peak, value);
+          }
+          g.share = Math.max(g.share, strength);
+        });
+      }
+    }
+    if (!labels) {
+      const g = visit(0);
+      g.count = tiles.size;
+      g.total = p.troops();
+      const base = garrison(g);
       tiles.forEach((t) => {
         mass[t] = base;
       });
-      if (reserved > 0) {
-        const scale = reserved / s.area;
-        s.ink.forEach((weight, t) => {
-          mass[t] += weight * scale;
-        });
-      }
-      return;
-    }
-    // Separated shores each retain their own force. Multiple places divide
-    // one budget, even when a stroke overlaps another one.
-    const regions = new Map<number, Region>();
-    const region = (t: TileRef) => regions.get(labels?.[t] ?? 0)!;
-    if (!labels)
-      regions.set(0, {
-        total: p.troops(),
-        count: tiles.size,
-        paint: 0,
-        share: 0,
-      });
-    else
+    } else {
+      if (rallied) for (const label of rallied) regions.delete(label);
+      if (!regions.size) return;
       tiles.forEach((t) => {
-        const label = labels[t];
-        let g = regions.get(label);
-        if (!g)
-          regions.set(label, (g = { total: 0, count: 0, paint: 0, share: 0 }));
+        const g = regions.get(labels[t]);
+        if (!g) return;
         g.count++;
         g.total += mass[t];
       });
-    const weights = new Map<TileRef, number>();
-    for (const s of this.strokes) {
-      const strength = charge(s) * available(s);
-      if (!strength) continue;
-      s.ink.forEach((w, t) => {
-        const g = region(t);
-        const prev = weights.get(t) ?? 0;
-        const value = w * strength;
-        if (value > prev) {
-          weights.set(t, value);
-          g.paint += value - prev;
-        }
-        g.share = Math.max(g.share, strength);
-      });
-    }
-    if (!labels) {
-      const g = regions.get(0)!;
-      const base = (g.total * (1 - g.share)) / g.count;
-      const scale = g.paint ? (g.total * g.share) / g.paint : 0;
+      for (const g of regions.values()) g.total = Math.round(g.total);
       tiles.forEach((t) => {
-        mass[t] = base;
+        const g = regions.get(labels[t]);
+        if (g) mass[t] = garrison(g);
       });
-      weights.forEach((w, t) => {
-        mass[t] += scale * w;
-      });
-      return;
     }
-    tiles.forEach((t) => {
-      if (rallied?.has(labels[t])) return;
-      const g = region(t);
-      mass[t] =
-        g.total *
-        ((1 - g.share) / g.count +
-          (g.paint > 0 ? (g.share * (weights.get(t) ?? 0)) / g.paint : 0));
-    });
+    for (const g of regions.values()) this.placeReserve(p.smallID(), mass, g);
   }
 
   snapshot(): State {

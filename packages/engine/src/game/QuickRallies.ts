@@ -2,10 +2,15 @@ import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import { zTile } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
 import type { Player } from "./Game";
-import type { GuardField } from "./GuardField";
 import type { ReportAnchor } from "./QuickDefenseOrders";
+import type { LandSplit } from "./QuickLandLinks";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
 import type { QuickMassField } from "./QuickMassField";
+import {
+  MAX_LOCAL_DENSITY_RATIO,
+  MIN_LOCAL_DENSITY_RATIO,
+  reserveShare,
+} from "./QuickReserveLimits";
 
 // Normal speed is ten ticks/second. Gathering starts immediately, the
 // initial concentration lasts a few seconds, then relaxes without input.
@@ -29,9 +34,15 @@ export const rallySchema = z.object({
   speed: z.number(),
 });
 export type Rally = z.infer<typeof rallySchema>;
+type RegionLookup = NonNullable<ReturnType<QuickMassField["regionAt"]>>;
+type Release = { total: number; count: number; blend: number };
+type WaveTick = {
+  regions: Map<Player, RegionLookup>;
+  releases: Map<Player, Map<number, Release>>;
+};
 
 export function concentration(share: number, focus: number) {
-  return share * focus * (2 - focus);
+  return reserveShare(share * focus * (2 - focus));
 }
 
 export class QuickRallies {
@@ -111,7 +122,7 @@ export class QuickRallies {
           return old;
         // A move within one tick's march redirects the existing wave.
         // Repeated clicks must not stack small peaks inside a mature rally.
-        if (step <= rally.speed) {
+        if (old.speed && step <= rally.speed) {
           // The previous wave already moved this tick. Refresh the order,
           // not its travel allowance, even when several inputs arrive together.
           rally.reach = Math.max(0, old.reach - step - rally.speed);
@@ -155,6 +166,47 @@ export class QuickRallies {
     return false;
   }
 
+  // An idle wave has no order or travel allowance. Its only purpose is
+  // to let the existing garrison relax when the hold period ends.
+  private idleWave(player: Player, tile: TileRef, age: number) {
+    this.rallies.set(
+      {
+        tile,
+        strength: 0,
+        share: 0,
+        age,
+        reach: 0,
+        gathered: true,
+        radius: 0,
+        speed: 0,
+      },
+      player,
+    );
+  }
+
+  // All friendly neighbours of the lost tile were connected through it.
+  // Only newly separated pieces of an active wave inherit its release.
+  afterCut(player: Player, split: LandSplit, guarded?: ReadonlySet<number>) {
+    if (!guarded?.size && !this.hasOrder(player)) return;
+    const labels = this.land.links.islandLabels(player)!;
+    const pieces = new Map(split.edges);
+    let age: number | undefined;
+    for (const [rally, owner] of this.rallies) {
+      if (
+        owner === player &&
+        this.map.ownerID(rally.tile) === player.smallID() &&
+        pieces.delete(labels[rally.tile])
+      )
+        age = rally.age;
+    }
+    // A wide guard can spill past its last brush mark. Its separated
+    // fringe has no order to hold it, so begin relaxing immediately.
+    if (guarded)
+      for (const label of guarded) if (pieces.delete(label)) age ??= HOLD_TICKS;
+    if (age !== undefined)
+      for (const t of pieces.values()) this.idleWave(player, t, age);
+  }
+
   forEachAnchor(player: Player, report: ReportAnchor) {
     for (const [rally, owner] of this.rallies) {
       if (owner !== player || !rally.strength) continue;
@@ -180,54 +232,69 @@ export class QuickRallies {
       if (owner !== p) continue;
       if (latest) {
         const labels = this.land.links.islandLabels(p);
-        if (!labels) this.rallies.delete(latest);
-        else {
-          separated ??= new Map([[labels[latest.tile], latest]]);
-          const prior = separated.get(labels[rally.tile]);
-          if (prior) this.rallies.delete(prior);
-          separated.set(labels[rally.tile], rally);
+        if (labels) separated ??= new Map([[labels[latest.tile], latest]]);
+        const prior = labels ? separated!.get(labels[rally.tile]) : latest;
+        if (prior) {
+          // A reunited idle fragment cannot supersede its own live order.
+          if (!rally.speed && prior.speed) {
+            this.rallies.delete(rally);
+            continue;
+          }
+          this.rallies.delete(prior);
         }
+        if (labels) separated!.set(labels[rally.tile], rally);
       }
       latest = rally;
     }
-    if (!latest && !this.land.links.hasIslands(p)) {
-      const tile = p.tiles().values().next().value;
-      if (tile !== undefined)
-        this.rallies.set(
-          {
-            tile,
-            strength: 0,
-            share: 0,
-            age: HOLD_TICKS,
-            reach: 0,
-            gathered: true,
-            radius: 0,
-            speed: 0,
-          },
-          p,
-        );
+  }
+
+  // Only a real land bridge can reunite reserves. Losing an unrelated
+  // island must not relax an otherwise idle mainland.
+  rejoin(player: Player, tile: TileRef) {
+    for (const [rally, owner] of this.rallies) {
+      if (
+        owner === player &&
+        this.land.links.connected(player, rally.tile, tile)
+      )
+        return;
     }
+    this.idleWave(player, tile, HOLD_TICKS);
   }
 
   lose(tile: TileRef, oldID: number) {
-    for (const [rally, owner] of this.rallies) {
-      if (rally.tile !== tile || owner.smallID() !== oldID) continue;
-      const n = this.map.neighbors4(tile, this.land.sides);
-      for (let j = 0; j < n; j++) {
-        if (this.map.ownerID(this.land.sides[j]) === oldID) {
-          rally.tile = this.land.sides[j];
-          break;
-        }
+    for (const [rally, owner] of this.rallies)
+      if (rally.tile === tile && owner.smallID() === oldID)
+        this.retreat(rally, oldID);
+  }
+
+  // Retreat only onto adjacent land. A defeated island must disappear
+  // before prepare() chooses the newest order on the surviving mainland.
+  private retreat(rally: Rally, id: number) {
+    const n = this.map.neighbors4(rally.tile, this.land.sides);
+    for (let i = 0; i < n; i++) {
+      const t = this.land.sides[i];
+      if (this.map.ownerID(t) === id && this.map.isLand(t)) {
+        rally.tile = t;
+        return true;
       }
     }
+    this.rallies.delete(rally);
+    this.changed();
+    return false;
   }
 
-  advanceAll(guards: ReadonlyMap<Player, GuardField>) {
+  advanceAll() {
+    if (!this.rallies.size) return;
+    // Every wave conserves its shore's total. Sample an island chain
+    // only once per tick even when several independent waves are moving.
+    const tick: WaveTick = { regions: new Map(), releases: new Map() };
     for (const [rally, player] of this.rallies)
-      this.advance(player, rally, guards.get(player));
+      this.advance(player, rally, tick);
+    for (const [player, regions] of tick.releases)
+      this.relaxShores(player, regions);
   }
 
-  private advance(player: Player, rally: Rally, guard?: GuardField) {
+  private advance(player: Player, rally: Rally, tick?: WaveTick) {
     if (!player.isAlive()) {
       this.rallies.delete(rally);
       this.field.stationed.delete(player);
@@ -235,35 +302,29 @@ export class QuickRallies {
       return;
     }
     const id = player.smallID();
-    if (this.map.ownerID(rally.tile) !== id || !this.map.isLand(rally.tile)) {
-      // Fall back to the nearest surviving adjacent line, never a distant
-      // pocket. If overrun, let the remaining garrison disperse in place.
-      const n = this.map.neighbors4(rally.tile, this.land.sides);
-      let adjacent = -1;
-      for (let j = 0; j < n; j++)
-        if (
-          this.map.ownerID(this.land.sides[j]) === id &&
-          this.map.isLand(this.land.sides[j])
-        ) {
-          adjacent = this.land.sides[j];
-          break;
-        }
-      if (adjacent < 0) {
-        this.rallies.delete(rally);
-        return;
-      }
-      rally.tile = adjacent;
-    }
+    if (
+      (this.map.ownerID(rally.tile) !== id || !this.map.isLand(rally.tile)) &&
+      !this.retreat(rally, id)
+    )
+      return;
     const { map } = this;
     const { mass } = this.field;
     rally.age++;
     if (rally.age > HOLD_TICKS) {
-      this.relax(player, rally, guard);
+      // An immediate click starts at age one; only a tick can release it.
+      this.relax(player, rally, tick!.releases);
       return;
     }
     if (rally.gathered) return;
     const strength = rally.strength;
     this.field.sync(player);
+    // Read the shore before flooding: indexing a new cut shares the queue.
+    const lookup = tick?.regions.get(player) ?? this.field.regionAt(player);
+    if (lookup) tick?.regions.set(player, lookup);
+    const region = lookup?.(rally.tile);
+    const mean = region
+      ? region.troops / region.numTiles
+      : player.troops() / player.numTilesOwned();
     rally.reach += rally.speed;
     const reach = rally.reach;
     // Visit the full circle, including its diagonals. Only cardinal paths
@@ -308,12 +369,14 @@ export class QuickRallies {
       const x = Math.min(1, Math.max(0, (reach - d) / feather));
       return x * x * (3 - 2 * x);
     };
-    const weight = (d: number) => 1 / (1 + (d / radius) ** 2) ** 2;
+    const weight = (d: number, width: number) =>
+      1 / (1 + (d / width) ** 2) ** 2;
     // Compute both the available troops and their destination using the
     // same feather. The advancing edge draws a fraction over several ticks.
     let available = 0,
       area = 0,
-      weightedArea = 0;
+      weightedArea = 0,
+      widerArea = 0;
     for (let i = 0; i < count; i++) {
       const t = order[i];
       const index = route ? i : t;
@@ -325,20 +388,55 @@ export class QuickRallies {
       }
       const part = participation(distance[index]);
       if (part < 1) rally.gathered = false;
+      if (!part) continue;
       available += part * mass[t];
       area += part;
-      weightedArea += part * weight(distance[index]);
+      weightedArea += part * weight(distance[index], radius);
+      widerArea += part * weight(distance[index], 2 * radius);
     }
     // Normalize the target so slider changes never compound a levy.
     // Zero focus gives an exactly uniform garrison.
     if (available > 0) {
-      const base = (available * (1 - concentrated)) / area;
-      const peak = (available * concentrated) / weightedArea;
+      const floor = mean * MIN_LOCAL_DENSITY_RATIO;
+      const desired = (available * (1 - concentrated)) / area;
+      const base = Math.max(floor, desired);
+      const room = mean * MAX_LOCAL_DENSITY_RATIO - base;
+      const reserve =
+        desired >= floor
+          ? available * concentrated
+          : Math.max(0, available - floor * area);
+      let peak = reserve / weightedArea;
+      let wide = 0;
+      let uniform = base;
+      // Mix two profiles, both 1 at the centre. Their measured areas
+      // include the feather, so the wider profile only receives troops
+      // from tiles the wave can reach this tick. A long thin peninsula
+      // can require a further blend toward the local uniform garrison.
+      if (peak > room) {
+        peak = Math.max(0, room);
+        if (reserve <= peak * widerArea && widerArea > weightedArea) {
+          wide = (reserve - peak * weightedArea) / (widerArea - weightedArea);
+          peak -= wide;
+        } else {
+          const extra =
+            area > widerArea
+              ? (reserve - peak * widerArea) / (area - widerArea)
+              : 0;
+          uniform += extra;
+          wide = peak - extra;
+          peak = 0;
+        }
+      }
       for (let i = 0; i < count; i++) {
         const t = order[i],
           d = distance[route ? i : t];
-        const target = base + peak * weight(d);
-        mass[t] += participation(d) * (target - mass[t]);
+        const part = participation(d);
+        if (!part) continue;
+        const target =
+          uniform +
+          peak * weight(d, radius) +
+          (wide ? wide * weight(d, 2 * radius) : 0);
+        mass[t] += part * (target - mass[t]);
       }
       this.changed();
     }
@@ -346,7 +444,7 @@ export class QuickRallies {
 
   // Fade deviations from the mean without moving any troops across a cut.
   // New recruits are already uniform and need not be materialized again.
-  private relax(player: Player, rally: Rally, guard?: GuardField) {
+  private relax(player: Player, rally: Rally, releases: WaveTick["releases"]) {
     const remaining = HOLD_TICKS + RELEASE_TICKS - rally.age;
     const blend = 1 - remainingWave(remaining) / remainingWave(remaining + 1);
     const { mass } = this.field;
@@ -366,33 +464,27 @@ export class QuickRallies {
         });
       }
     } else {
-      // A cut can leave part of a wave without a rally centre. Relax that
-      // part too, once, while allowing independent orders on other shores.
-      const other = guard?.regions(labels) ?? new Set<number>();
-      let first: Rally | undefined;
-      for (const [r, owner] of this.rallies) {
-        if (owner !== player) continue;
-        first ??= r;
-        if (r !== rally) other.add(labels[r.tile]);
-      }
-      const regions = new Map<number, { total: number; count: number }>();
-      tiles.forEach((t) => {
-        const label = labels[t];
-        if (first === rally ? other.has(label) : label !== labels[rally.tile])
-          return;
-        let region = regions.get(label);
-        if (!region) {
-          region = { total: 0, count: 0 };
-          regions.set(label, region);
-        }
-        region.total += mass[t];
-        region.count++;
-      });
-      tiles.forEach((t) => {
-        const region = regions.get(labels[t]);
-        if (region) mass[t] += blend * (region.total / region.count - mass[t]);
-      });
+      let regions = releases.get(player);
+      if (!regions) releases.set(player, (regions = new Map()));
+      regions.set(labels[rally.tile], { total: 0, count: 0, blend });
     }
     if (!remaining) this.rallies.delete(rally);
+  }
+
+  private relaxShores(player: Player, regions: ReadonlyMap<number, Release>) {
+    const { mass } = this.field;
+    const labels = this.land.links.islandLabels(player)!;
+    const tiles = player.tiles();
+    tiles.forEach((t) => {
+      const region = regions.get(labels[t]);
+      if (!region) return;
+      region.total += mass[t];
+      region.count++;
+    });
+    tiles.forEach((t) => {
+      const region = regions.get(labels[t]);
+      if (region)
+        mass[t] += region.blend * (region.total / region.count - mass[t]);
+    });
   }
 }

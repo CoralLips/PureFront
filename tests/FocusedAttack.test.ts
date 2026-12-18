@@ -319,7 +319,9 @@ describe("quick-play attack direction", () => {
       expect(gained.slice(0, crossing).every((t) => game.x(t) < 65)).toBe(true);
       expect(gained.filter((t) => game.x(t) === 65)).toEqual([gate]);
       expect(gained.indexOf(right)).toBeGreaterThan(crossing);
-      expect(gained.indexOf(right)).toBeLessThan(600);
+      // The sole gate cuts the garrison in two. The weaker far side
+      // opens a wider path per tick, but the order must stay directed.
+      expect(gained.indexOf(right)).toBeLessThan(enemy ? 640 : 600);
     },
   );
 
@@ -453,7 +455,9 @@ describe("quick-play attack direction", () => {
         const depth = gained.map((t) => game.x(t) - 55);
         // A uniform cover of this area around the 12x12 seed adds ~22
         // cells on each side. A moderate bias still grows on both sides.
-        expect(Math.max(...depth)).toBeLessThanOrEqual(strength ? 34 : 29);
+        expect(Math.max(...depth)).toBeLessThanOrEqual(
+          strength ? (enemy ? 35 : 34) : 29,
+        );
         const leadingEdge = Math.max(...depth) * 0.7;
         const width = new Set(
           gained

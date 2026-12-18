@@ -2,6 +2,7 @@ import {
   zPlayerRef,
   zRef,
   zTile,
+  zTiles,
 } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { z } from "zod";
 import { paceSchema } from "../execution/utils/QuickAttackPace";
@@ -26,6 +27,9 @@ export const QuickTroopFlowSchema = z.object({
   mass: fieldSchema,
   strength: z.number().optional(),
   stationed: z.array(z.tuple([zPlayerRef(), z.number()])),
+  // Normally empty at a tick boundary. A snapshot immediately after an
+  // ownership edit must retain the shore-local work still to be settled.
+  newLand: z.array(z.tuple([zPlayerRef(), zTiles()])).optional(),
   rallies: z.array(z.tuple([zPlayerRef(), rallySchema])),
   guards: z.array(z.tuple([zPlayerRef(), guardState])).optional(),
   fronts: z.array(z.tuple([zRef(), frontSchema])),

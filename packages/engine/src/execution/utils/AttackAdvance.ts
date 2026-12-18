@@ -31,7 +31,7 @@ export class AttackAdvance {
   private readonly advanceLimit: number;
   private readonly depth: Map<TileRef, number> | undefined;
   private readonly share: ReturnType<QuickTroopFlow["beginAdvance"]>;
-  private readonly detached: ReturnType<QuickTroopFlow["detachedDefense"]>;
+  readonly detached?: ReturnType<QuickTroopFlow["detachedDefense"]>;
   private readonly jitter: number;
   private readonly borderSize: number;
   private wave: WildernessAdvance | undefined;
@@ -204,10 +204,6 @@ export class AttackAdvance {
       this.share?.borderSize ??
       (this.wave ? this.wave.frontage + this.jitter : this.borderSize)
     );
-  }
-
-  region(tile: TileRef) {
-    return this.detached?.(tile);
   }
 
   preparedShare(tile: TileRef) {

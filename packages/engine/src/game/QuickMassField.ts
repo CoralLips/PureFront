@@ -1,7 +1,15 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import type { Game, Player } from "./Game";
 import type { GuardField } from "./GuardField";
+import type { LandSplit } from "./QuickLandLinks";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
+import {
+  balanceRegions,
+  syncRegionStocks,
+  splitReserve,
+  type Region,
+} from "./QuickRegionMass";
+import { MAX_LOCAL_DENSITY_RATIO } from "./QuickReserveLimits";
 import type { Front } from "./QuickTroopFlowSchema";
 
 // A field is only an allocation of the existing home army. Attacks have
@@ -12,7 +20,7 @@ export class QuickMassField {
   readonly stationed = new Map<Player, number>();
   // A wave can win hundreds of cells before a tick ends. Allocate their
   // garrisons together, before anyone consults that army again.
-  private readonly newLand = new Map<Player, Set<TileRef>>();
+  readonly newLand = new Map<Player, Set<TileRef>>();
 
   constructor(
     private readonly game: Game,
@@ -24,8 +32,70 @@ export class QuickMassField {
     this.mass = new Float64Array(size);
   }
 
+  // Call only once the map and both tile sets agree about ownership.
+  // A uniform army becomes a real map of garrisons at the first split,
+  // before a neighbouring wave can gain land or draw another reserve.
+  separate(player: Player) {
+    if (
+      !this.stationed.has(player) &&
+      player.numTilesOwned() > 1 &&
+      this.land.links.hasIslands(player)
+    ) {
+      this.sync(player);
+      this.changed();
+    }
+  }
+
+  #initialized = false;
+  readonly #changedLand = new Set<Player>();
+
+  // One synchronous advance can capture thousands of cells. Its component
+  // totals follow actual debits and splits, without indexing the whole
+  // defending player for each small pocket the order seals.
+  #battle?: { player: Player; regions: Map<number, Region> };
+
+  afterCut(player: Player, split: LandSplit) {
+    const battle = this.#battle?.player === player ? this.#battle : undefined;
+    if (!this.stationed.has(player)) {
+      this.separate(player);
+      if (battle) battle.regions = this.readRegions(player)!;
+      return;
+    }
+    this.settleNewLand(player);
+    const regions = battle?.regions;
+    if (regions && !regions.size)
+      regions.set(split.retained, {
+        troops: player.troops(),
+        numTiles: player.numTilesOwned(),
+      });
+    splitReserve(this.mass, split, regions);
+  }
+
   settleAll() {
+    this.#battle = undefined;
+    // Spawned islands and older saves may predate the field. The map is
+    // restored after the player data, so indexing must wait until this tick.
+    if (!this.#initialized) {
+      this.#initialized = true;
+      for (const player of this.game.players()) {
+        this.separate(player);
+        if (this.stationed.has(player)) this.#changedLand.add(player);
+      }
+    }
     for (const player of this.newLand.keys()) this.settleNewLand(player);
+    for (const player of this.#changedLand) {
+      const recorded = this.stationed.get(player);
+      if (recorded === undefined || !player.numTilesOwned()) continue;
+      // Do not consume pending recruits just because a save was restored.
+      // The guard's next prepare() must see the same change in stock.
+      balanceRegions(player, recorded, this.land, this.mass);
+      this.changed();
+    }
+    this.#changedLand.clear();
+    for (const [player, recorded] of this.stationed) {
+      if (player.troops() !== recorded && this.land.links.hasIslands(player))
+        this.sync(player);
+    }
   }
 
   // Before any manoeuvre the implicit uniform garrison is exactly the stock
@@ -38,7 +108,9 @@ export class QuickMassField {
     const count = player.numTilesOwned();
     if (!count || (total === previous && this.stationed.has(player))) return;
     const { mass } = this;
-    if (previous > total) {
+    if (this.land.links.hasIslands(player)) {
+      syncRegionStocks(player, this.land, mass, total - previous);
+    } else if (previous > total) {
       const factor = total / previous;
       player.tiles().forEach((t) => {
         mass[t] *= factor;
@@ -52,41 +124,102 @@ export class QuickMassField {
     this.stationed.set(player, total);
   }
 
+  // Recruits earned on the previous footprint belong to those cells.
+  // Pay them out before the first gain or loss changes the denominator.
+  beforeChange(player: Player) {
+    this.land.links.hasIslands(player);
+    const recorded = this.stationed.get(player);
+    if (recorded !== undefined && recorded !== player.troops())
+      this.sync(player);
+  }
+
   // What is actually stationed here, in the same units as Player.troops().
   // Omit the unchanged army on the hot path. An attacker's own focus never
   // enters the defender's calculation.
-  defenseAt(player: Player, tile: TileRef): number | undefined {
-    return this.stationed.has(player) ? this.density(player, tile) : undefined;
+  defenseAt(
+    player: Player,
+    tile: TileRef,
+    region?: Region,
+  ): number | undefined {
+    if (!this.stationed.has(player)) return;
+    const local = this.density(player, tile);
+    // Survivors falling back in this very tick are redistributed at its
+    // end. They cannot fight above the cap in the meantime.
+    if (!region && this.land.links.hasIslands(player)) return local;
+    const mean = region
+      ? region.troops / region.numTiles
+      : player.troops() / player.numTilesOwned();
+    return Math.min(local, mean * MAX_LOCAL_DENSITY_RATIO);
   }
 
-  // Sample isolated armies at the start of this order's tick. Never flood
-  // the country for every captured cell. A connected front takes the normal
-  // fast path, using live totals and the actual density of each contact.
   detachedDefense(player: Player) {
-    this.settleNewLand(player);
+    this.separate(player);
+    if (this.stationed.has(player)) this.sync(player);
+    const links = this.land.links;
+    // Reseeding the same advance may ask for a second lookup. Keep both
+    // lookups on the same regional debits until the end of this step.
+    const battle =
+      this.#battle?.player === player
+        ? this.#battle
+        : { player, regions: new Map<number, Region>() };
+    battle.regions = this.readRegions(player) ?? new Map<number, Region>();
+    this.#battle = battle;
+    return (tile: TileRef) => battle.regions.get(links.label(tile));
+  }
+
+  private readRegions(player: Player) {
     const labels = this.land.links.islandLabels(player);
     if (!labels) return;
-    const regions = new Map<number, { troops: number; numTiles: number }>();
+    const regions = new Map<number, Region>();
     player.tiles().forEach((t) => {
       const id = labels[t];
       let region = regions.get(id);
       if (!region) regions.set(id, (region = { troops: 0, numTiles: 0 }));
-      region.troops += this.density(player, t);
+      region.troops += this.mass[t];
       region.numTiles++;
     });
-    return (tile: TileRef) => regions.get(labels[tile]);
+    for (const region of regions.values())
+      region.troops = Math.round(region.troops);
+    return regions;
   }
 
-  // Uncommitted recruits are distributed uniformly until the next order.
+  regionAt(player: Player) {
+    const regions = this.readRegions(player);
+    if (regions)
+      return (tile: TileRef) => regions.get(this.land.links.label(tile));
+  }
+
+  // View readers never settle a gain or alter the ledger. Recruits on
+  // detached land are materialized by the simulation at both tick boundaries.
+  densityRatio(player: Player) {
+    const lookup = this.regionAt(player);
+    const total = player.troops();
+    const count = player.numTilesOwned();
+    const recorded = this.stationed.get(player) ?? 0;
+    const scale = count / Math.max(1, total, recorded);
+    const raised = Math.max(0, total - recorded) / Math.max(1, total);
+    return (tile: TileRef) => {
+      if (!total) return 0;
+      const r = lookup?.(tile);
+      if (!r) return Math.max(0, this.mass[tile] * scale + raised);
+      return r.troops ? (this.mass[tile] * r.numTiles) / r.troops : 0;
+    };
+  }
+
   density(player: Player, tile: TileRef): number {
     this.settleNewLand(player);
     const count = player.numTilesOwned();
     if (!count || this.map.ownerID(tile) !== player.smallID()) return 0;
     const recorded = this.stationed.get(player);
-    if (recorded === undefined) return player.troops() / count;
-    if (player.troops() < recorded)
-      return (this.mass[tile] * player.troops()) / recorded;
-    return Math.max(0, this.mass[tile] + (player.troops() - recorded) / count);
+    const total = player.troops();
+    if (recorded === undefined) return total / count;
+    if (recorded === total) return this.mass[tile];
+    if (this.land.links.hasIslands(player)) {
+      this.sync(player);
+      return this.mass[tile];
+    }
+    if (total < recorded) return (this.mass[tile] * total) / recorded;
+    return Math.max(0, this.mass[tile] + (total - recorded) / count);
   }
 
   // Settle an enclosed pocket as one loss. Rounding per tile would leak
@@ -101,21 +234,26 @@ export class QuickMassField {
       this.mass[t] = 0;
     }
     player.removeTroops(Math.round(trapped));
-    this.stationed.set(
-      player,
-      Math.max(0, this.stationed.get(player)! - trapped),
-    );
+    this.stationed.set(player, player.troops());
     this.changed();
   }
 
   // A captured tile must not leave its garrison on the map for a second attack.
-  lost(player: Player, tile: TileRef, deaths: number, garrison?: number) {
+  lost(player: Player, tile: TileRef, deaths: number) {
     if (!this.stationed.has(player)) return;
     const total = this.stationed.get(player)!;
     const remaining = Math.max(0, this.mass[tile] - deaths);
-    this.stationed.set(player, Math.max(0, total - this.mass[tile]));
+    // The player ledger is integer-valued. Subtract the actual loss once.
+    // Subtracting and then adding a fractional garrison instead would
+    // spread rounding errors to a different shore on the next sync.
+    this.stationed.set(player, Math.max(0, total - deaths));
     this.mass[tile] = 0;
-    if (remaining <= 0 && (garrison ?? 0) <= deaths) return;
+    const region =
+      this.#battle?.player === player
+        ? this.#battle.regions.get(this.land.links.label(tile))
+        : undefined;
+    if (region) region.troops -= deaths;
+    if (remaining <= 0) return;
     const id = player.smallID();
     const n = this.map.neighbors4(tile, this.land.sides);
     let count = 0;
@@ -124,31 +262,36 @@ export class QuickMassField {
     if (!count) {
       // No land retreat from the last cell of a severed army. Charge only
       // the survivors of combat, never a second loss on an ownership edit.
-      if (garrison !== undefined && garrison > deaths)
-        player.removeTroops(Math.round(garrison) - deaths);
+      if (remaining > 0) {
+        player.removeTroops(Math.round(remaining));
+        this.stationed.set(player, player.troops());
+      }
       return;
     }
     for (let i = 0; i < n; i++) {
       const t = this.land.sides[i];
       if (this.map.ownerID(t) === id) this.mass[t] += remaining / count;
     }
-    this.stationed.set(player, (this.stationed.get(player) ?? 0) + remaining);
   }
 
   changeOwner(
     tile: TileRef,
-    oldID: number,
-    owner: ReturnType<Game["playerBySmallID"]> | null,
+    prev: Player | undefined,
+    oldLabel: number,
+    owner?: Player,
   ) {
-    if (oldID && (this.mass[tile] > 0 || this.newLand.size)) {
-      const prev = this.game.playerBySmallID(oldID);
-      if (prev.isPlayer()) {
-        this.newLand.get(prev)?.delete(tile);
-        if (this.mass[tile] > 0) this.lost(prev, tile, 0);
-      }
+    if (prev && this.stationed.has(prev)) {
+      this.#changedLand.add(prev);
+      this.newLand.get(prev)?.delete(tile);
+      if (this.mass[tile] > 0) this.lost(prev, tile, 0);
+      const regions =
+        this.#battle?.player === prev ? this.#battle.regions : undefined;
+      const region = regions?.get(oldLabel);
+      if (region && --region.numTiles === 0) regions!.delete(oldLabel);
     }
     this.mass[tile] = 0;
-    if (!owner?.isPlayer() || !this.stationed.has(owner)) return;
+    if (!owner || !this.stationed.has(owner)) return;
+    this.#changedLand.add(owner);
     let gained = this.newLand.get(owner);
     if (!gained) this.newLand.set(owner, (gained = new Set()));
     gained.add(tile);
@@ -215,25 +358,25 @@ export class QuickMassField {
     const total = player.troops();
     if (!total) return { troops: 0, availableTroops: 0 };
     let troops = Math.min(total, Math.floor(requested));
-    this.settleNewLand(player);
+    this.separate(player);
+    if (this.stationed.has(player)) this.sync(player);
     const count = this.land.flood(player.smallID(), origin);
     if (!count) return { troops: 0, availableTroops: 0 };
     let availableTroops = total;
     let launch: Front["launch"];
     if (count !== player.numTilesOwned() || this.stationed.has(player)) {
-      this.sync(player);
       const { mass } = this;
       const order = this.land.order;
       let available = 0;
       for (let i = 0; i < count; i++) available += mass[order[i]];
-      availableTroops = Math.min(total, Math.floor(available + 1e-6));
+      availableTroops = Math.min(total, Math.round(available));
       troops = Math.min(troops, availableTroops);
       if (!(troops > 0)) return { troops: 0, availableTroops };
       if (guard && mass[origin] > available / count) {
         launch = guard.prepared(origin);
         if (launch) launch.share *= 1 - available / (count * mass[origin]);
       }
-      const retained = Math.max(0, 1 - troops / available);
+      const retained = troops === availableTroops ? 0 : 1 - troops / available;
       for (let i = 0; i < count; i++) mass[order[i]] *= retained;
       this.stationed.set(player, total - troops);
       this.changed();
@@ -268,16 +411,16 @@ export class QuickMassField {
       owner.addTroops(amount);
       return owner.troops() - before;
     }
-    this.settleNewLand(owner);
+    if (this.stationed.has(owner)) this.sync(owner);
     // A route refresh can move both the active tip and the queue source.
     // Try the immutable home shore first. Older saves only have the queue.
     let count = this.land.flood(owner.smallID(), front.origin);
     const home = front.deploymentOrigin ?? fallback;
-    if (!count && home != null) count = this.land.flood(owner.smallID(), home);
+    if (!count && home !== null && home !== undefined)
+      count = this.land.flood(owner.smallID(), home);
     if (!count) return 0;
     const distributed =
       count !== owner.numTilesOwned() || this.stationed.has(owner);
-    if (distributed) this.sync(owner);
     owner.addTroops(amount);
     const returned = owner.troops() - before;
     if (distributed) {

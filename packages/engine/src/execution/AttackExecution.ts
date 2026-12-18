@@ -215,7 +215,8 @@ export class AttackExecution implements Execution {
     if (this.attack instanceof AttackImpl) this.attack.bindLabelQueue(focus);
 
     if (!reinforcement) {
-      if (this.sourceTile !== null) this.addNeighbors(this.sourceTile);
+      if (this.sourceTile !== null)
+        this.addNeighbors(this.sourceTile, 0, this.defendingRegions());
       else this.refreshToConquer();
     }
 
@@ -343,6 +344,12 @@ export class AttackExecution implements Execution {
     this.target.updateRelation(this._owner, relationChange);
   }
 
+  private defendingRegions() {
+    return this.target.isPlayer()
+      ? this.mg.troopFlow?.detachedDefense(this.target)
+      : undefined;
+  }
+
   private refreshToConquer() {
     if (this.attack === null) {
       throw new Error("Attack not initialized");
@@ -361,9 +368,11 @@ export class AttackExecution implements Execution {
         flow && ((tile) => flow.supplies(attack, tile)),
       );
     }
+    const regions = this.defendingRegions();
     // forEach over the dense storage — the values() generator showed up in long-game profiles
     this._owner.borderTiles().forEach((tile) => {
-      if (!flow || flow.supplies(attack, tile)) this.addNeighbors(tile);
+      if (!flow || flow.supplies(attack, tile))
+        this.addNeighbors(tile, 0, regions);
     });
   }
 
@@ -511,7 +520,7 @@ export class AttackExecution implements Execution {
         tileToConquer,
         advance.frontage(),
         focus,
-        advance.region(tileToConquer),
+        advance.detached?.(tileToConquer),
         advance.preparedShare(tileToConquer),
       );
       const {
@@ -526,13 +535,13 @@ export class AttackExecution implements Execution {
       }
       if (advance.yieldLastTile(tileToConquer, tickFraction)) break;
       advance.reach(tileToConquer);
-      this.addNeighbors(tileToConquer, advance.arrival);
+      this.addNeighbors(tileToConquer, advance.arrival, advance.detached);
       advance.spend(input.attackTroops, tickFraction);
       troopCount -= cost;
       this.attack.setTroops(troopCount);
       if (targetPlayer) {
         const lost = targetPlayer.removeTroops(defenderTroopLoss);
-        flow?.lost(targetPlayer, tileToConquer, lost, input.defender?.garrison);
+        flow?.lost(targetPlayer, tileToConquer, lost);
       }
       this._owner.conquer(tileToConquer);
       advance.advanced(tileToConquer, cost, tickFraction);
@@ -604,7 +613,7 @@ export class AttackExecution implements Execution {
               type: defender.type(),
               numTiles: region?.numTiles ?? defender.numTilesOwned(),
               troops: region?.troops ?? defender.troops(),
-              garrison: this.mg.troopFlow?.defenseAt(defender, tile),
+              garrison: this.mg.troopFlow?.defenseAt(defender, tile, region),
               isTraitor: defender.isTraitor(),
               isDisconnectedTeammate:
                 defender.isDisconnected() && this._owner.isOnSameTeam(defender),
@@ -626,7 +635,11 @@ export class AttackExecution implements Execution {
     }
   }
 
-  private addNeighbors(tile: TileRef, arrival = 0) {
+  private addNeighbors(
+    tile: TileRef,
+    arrival = 0,
+    regions?: AttackAdvance["detached"],
+  ) {
     if (this.attack === null) {
       throw new Error("Attack not initialized");
     }
@@ -667,11 +680,14 @@ export class AttackExecution implements Execution {
       // every flank equally. This changes only which contact is reached
       // first; costs and time are charged once, against live defenders.
       if (defender && broad > 0) {
-        const local = this.mg.troopFlow!.defenseAt(defender, neighbor);
+        const region = regions?.(neighbor);
+        const local = this.mg.troopFlow!.defenseAt(defender, neighbor, region);
         if (local !== undefined) {
           const resistance = garrisonContrast(
             local,
-            defender.troops() / defender.numTilesOwned(),
+            region
+              ? region.troops / region.numTiles
+              : defender.troops() / defender.numTilesOwned(),
           );
           priority +=
             broad *

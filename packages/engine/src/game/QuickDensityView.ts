@@ -1,4 +1,5 @@
-import type { Game, Player } from "./Game";
+import type { Game } from "./Game";
+import type { QuickMassField } from "./QuickMassField";
 
 // Rendering can skip unchanged fields without changing the simulation.
 export class QuickDensityView {
@@ -10,22 +11,19 @@ export class QuickDensityView {
 
   view(
     game: Game,
-    mass: Float64Array,
-    stationed: ReadonlyMap<Player, number>,
+    field: QuickMassField,
     hasRallies: boolean,
   ): Uint8Array | undefined {
+    const { mass, stationed } = field;
     if (!this.#dirty && !hasRallies && (!stationed.size || game.ticks() % 4))
       return;
     const pixels = new Uint8Array(mass.length);
     this.#dirty = false;
     for (const [player] of stationed) {
       if (!player.isAlive()) continue;
-      const total = player.troops(),
-        recorded = stationed.get(player)!;
-      const scale = player.numTilesOwned() / Math.max(1, total, recorded);
-      const raised = Math.max(0, total - recorded) / Math.max(1, total);
+      const ratioAt = field.densityRatio(player);
       player.tiles().forEach((t) => {
-        const ratio = total > 0 ? Math.max(0, mass[t] * scale + raised) : 0;
+        const ratio = ratioAt(t);
         pixels[t] =
           ratio < 1
             ? 1 + Math.round(127 * ratio)

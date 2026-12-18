@@ -581,8 +581,7 @@ describe("quick-play area per tick", () => {
         if (focus === 100)
           expect(result.toward).toBeGreaterThan(baseline.toward + 0.3);
         if (enemy) {
-          // The slider cannot change an order already in flight. The
-          // same number of troops buy the same number of contested cells.
+          // The slider cannot change an order already in flight.
           if (focus === "live") expect(result.ticks).toEqual(baseline.ticks);
           else {
             expect(result.ticks[1].gained).toBeLessThan(
@@ -591,8 +590,14 @@ describe("quick-play area per tick", () => {
             expect(result.ticks.length).toBeGreaterThan(baseline.ticks.length);
             const end = result.ticks[result.ticks.length - 1];
             const ordinary = baseline.ticks[baseline.ticks.length - 1];
-            expect(end.gained).toBe(ordinary.gained);
-            expect(end.lost).toBe(ordinary.lost);
+            // The point route severs a pocket at cell 133. Six contacts
+            // then fight their own island, which saves two cells' cost.
+            // The other routes do not cut the line and must match exactly.
+            const extraTiles = focus === 100 ? 2 : 0;
+            expect(end.gained).toBe(ordinary.gained + extraTiles);
+            expect(end.lost).toBe(
+              ordinary.lost + extraTiles * (troops / 20_000),
+            );
             // A different last engagement can leave a different balance.
             expect(Math.abs(end.spent - ordinary.spent)).toBeLessThan(
               ordinary.spent / ordinary.gained,

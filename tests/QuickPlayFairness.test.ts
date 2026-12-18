@@ -109,12 +109,16 @@ describe.each(classic)(
           const combat = reference.attackLogic({ ...input, defender });
           expect(neutral.attackerTroopLoss).toBe(cost);
           const overwhelming = attackTroops === 1_000_000_000;
-          const guarded = {
+          const guarded = config.attackLogic({ ...input, defender });
+          expect(guarded).toEqual({
             ...combat,
             attackerTroopLoss: overwhelming
-              ? cost + cost * 5 * 0.6 * (0.0039 * (25_000 / 300_000))
+              ? cost + cost * 5 * 0.25 * (0.0039 * (25_000 / 300_000))
               : combat.attackerTroopLoss,
-          };
+            tickFraction: overwhelming
+              ? expect.closeTo((combat.tickFraction * 0.4) / 0.82, 14)
+              : combat.tickFraction,
+          });
           for (const type of Object.values(PlayerType)) {
             const attacker = { ...input.attacker, type };
             expect(config.attackLogic({ ...input, attacker })).toEqual(neutral);

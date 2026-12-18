@@ -56,7 +56,7 @@ describe("quick-play turn input", () => {
     // Slider input remains serialized, independently of the active point order.
     const bytes = live.snapshot("4288fb3");
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-      "93edfd4f006b36bc1249120be7ab97ca6a0b46a0c8264195a53d99d64e4bf5f5",
+      "39bccb4e81fe0fd9c1c3d316dd31378dd1b78ea002bf98a8e92dc4076b0bcc6a",
     );
     const game = await restoreTestGame(bytes, "big_plains", UseRealAttackLogic);
     const loaded = runner(game);
@@ -75,7 +75,7 @@ describe("quick-play turn input", () => {
       trace.update(saved);
     }
     expect(trace.digest("hex")).toBe(
-      "cfd49157e1af23db5420f2b3542a1b38e005ff3705041e192dbbca210ecaf493",
+      "b2e17722066ae7e6d1623a58b76c3d2f84f096a7437c1d2c9dfac55f0a2462fe",
     );
   });
 

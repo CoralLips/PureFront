@@ -20,7 +20,10 @@ describe("interrupted quick-play brush strokes", () => {
       restored.executeNextTick();
       expect(bytesEqual(snapshotGame(b.g), snapshotGame(restored))).toBe(true);
       expect(b.at(60, 90)).toBeCloseTo(b.at(5, 190), 9);
-      expect(b.at(30, 30)).toBeGreaterThan(40);
+      expect(b.at(30, 30)).toBeCloseTo(
+        (4 * b.west.troops()) / b.west.numTilesOwned(),
+        7,
+      );
       expect(b.at(90, 150)).toBeGreaterThan(b.at(5, 190));
       b.order(b.west, 20, 150, 40_000, 100, "move");
       b.tick();
