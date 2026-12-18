@@ -1,5 +1,10 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
-import { Cell, type PlayerID } from "@openfront/engine-api/game/GameTypes";
+import { Cell } from "@openfront/engine-api/game/GameTypes";
+import type {
+  GameUpdateViewData,
+  QuickAttackReason,
+  QuickDefenseAnchorUpdate,
+} from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
 import { renderTroops } from "@openfront/engine-lib/Format";
 import type { EventBus } from "@openfront/shared/EventBus";
@@ -7,40 +12,6 @@ import type { Controller } from "../Controller";
 import type { TransformHandler } from "../TransformHandler";
 import { translateText } from "../Utils";
 import type { GameView } from "../view";
-
-export type QuickAttackReason =
-  | "advancing"
-  | "breakthrough"
-  | "heavy_defense"
-  | "counter_clash"
-  | "cut_off"
-  | "insufficient_troops"
-  | "target_lost"
-  | "no_path"
-  | "merged"
-  | "completed";
-
-export interface QuickAttackFeedbackItem {
-  playerID: PlayerID;
-  attackID?: string;
-  contactTile: TileRef;
-  state: "advancing" | "waiting" | "ended";
-  reason: QuickAttackReason;
-  advancedTiles: number;
-  spentTroops: number;
-  returnedTroops: number;
-  availableTroops?: number;
-}
-
-export interface QuickDefenseAnchorItem {
-  playerID: PlayerID;
-  tile: TileRef;
-  kind: "rally" | "guard";
-  strength: number;
-  densityRatio: number;
-  phase: "gathering" | "holding" | "fading";
-  remainingTicks: number;
-}
 
 export type CalloutTone = "warn" | "info" | "good" | "danger";
 
@@ -52,12 +23,6 @@ export type QuickTacticalVisualPayload =
       focusStrength: number;
     }
   | { kind: "rally_tap"; tile: TileRef; focusStrength: number }
-  | {
-      kind: "attack_order";
-      tile: TileRef;
-      focusStrength: number;
-      isEnemy: boolean;
-    }
   | { kind: "callout"; tile: TileRef; tone: CalloutTone; text: string };
 
 /** UI-only visual cue emitted by quick-play ground interactions and callouts. */
@@ -72,11 +37,8 @@ interface TimedGuardPoint {
   createdAt: number;
 }
 
-interface TimedPulseMarker {
+interface TimedRally {
   tile: TileRef;
-  kind: "rally" | "attack";
-  strength: number;
-  isEnemy: boolean;
   createdAt: number;
 }
 
@@ -89,11 +51,12 @@ export interface TacticalCallout {
 
 const GUARD_LIFETIME_MS = 1300;
 const RALLY_LIFETIME_MS = 950;
-const ATTACK_LIFETIME_MS = 850;
-const CALLOUT_LIFETIME_MS = 1700;
-const CALLOUT_COOLDOWN_MS = 1400;
+const CALLOUT_LIFETIME_MS = 1300;
+const CALLOUT_COOLDOWN_MS = 3000;
+const FRONT_QUIET_MS = 12_000;
+const FRONT_RADIUS = 8;
 
-const TONE_BORDER: Record<CalloutTone, string> = {
+const TONE_COLOR: Record<CalloutTone, string> = {
   danger: "#f87171",
   warn: "#fbbf24",
   good: "#4ade80",
@@ -106,10 +69,6 @@ const REASON_CONFIG: Partial<
   heavy_defense: { key: "quick_play.fb_heavy_defense", tone: "danger" },
   counter_clash: { key: "quick_play.fb_counter_clash", tone: "warn" },
   cut_off: { key: "quick_play.fb_cut_off", tone: "danger" },
-  insufficient_troops: {
-    key: "quick_play.fb_insufficient_troops",
-    tone: "warn",
-  },
   target_lost: { key: "quick_play.fb_target_lost", tone: "info" },
   no_path: { key: "quick_play.fb_no_path", tone: "warn" },
   breakthrough: { key: "quick_play.fb_breakthrough", tone: "good" },
@@ -117,7 +76,7 @@ const REASON_CONFIG: Partial<
 
 /**
  * Renders quick-play battlefield clarity cues on a dedicated viewport overlay:
- * - Immediate guard brush strokes & focus-coded attack/rally reticles
+ * - Immediate guard brush strokes and rallies
  * - Live guard/rally density anchors reported by the engine
  * - Floating reason badges when an attack stalls, gets cut off, or breaks through
  */
@@ -129,10 +88,15 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private lastCleared = true;
 
   private guardPoints: TimedGuardPoint[] = [];
-  private markers: TimedPulseMarker[] = [];
+  private rallies: TimedRally[] = [];
   private callouts: TacticalCallout[] = [];
-  private anchors: QuickDefenseAnchorItem[] = [];
-  private readonly cooldowns = new Map<string, number>();
+  private anchors: QuickDefenseAnchorUpdate[] = [];
+  private lastCalloutAt = -Infinity;
+  private fronts: {
+    tile: TileRef;
+    reason: QuickAttackReason;
+    lastSeen: number;
+  }[] = [];
 
   constructor(
     private readonly game: GameView,
@@ -165,6 +129,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
 
   destroy() {
     this.destroyed = true;
+    this.eventBus.off(QuickTacticalVisualEvent, this.onVisualEvent);
     if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -179,7 +144,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
     return this.callouts;
   }
 
-  getDefenseAnchors(): readonly QuickDefenseAnchorItem[] {
+  getDefenseAnchors(): readonly QuickDefenseAnchorUpdate[] {
     return this.anchors;
   }
 
@@ -200,21 +165,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
         createdAt: now,
       });
     } else if (p.kind === "rally_tap") {
-      this.markers.push({
-        tile: p.tile,
-        kind: "rally",
-        strength: p.focusStrength,
-        isEnemy: false,
-        createdAt: now,
-      });
-    } else if (p.kind === "attack_order") {
-      this.markers.push({
-        tile: p.tile,
-        kind: "attack",
-        strength: p.focusStrength,
-        isEnemy: p.isEnemy,
-        createdAt: now,
-      });
+      this.rallies.push({ tile: p.tile, createdAt: now });
     } else if (p.kind === "callout") {
       this.addCallout(p.tile, p.tone, p.text, now);
     }
@@ -222,22 +173,16 @@ export class QuickPlayTacticalOverlayController implements Controller {
   };
 
   /** Consume optional read-only tactical telemetry from the engine worker update. */
-  ingestViewData(gu: unknown, now = performance.now()) {
-    if (
-      !this.game.quickPlay ||
-      this.destroyed ||
-      !gu ||
-      typeof gu !== "object"
-    ) {
-      return;
-    }
+  ingestViewData(
+    view: Pick<
+      GameUpdateViewData,
+      "quickAttackFeedback" | "quickDefenseAnchors"
+    >,
+    now = performance.now(),
+  ) {
+    if (!this.game.quickPlay || this.destroyed) return;
     const myID = this.game.myPlayer()?.id();
     if (!myID) return;
-
-    const view = gu as {
-      quickDefenseAnchors?: QuickDefenseAnchorItem[];
-      quickAttackFeedback?: QuickAttackFeedbackItem[];
-    };
 
     if (Array.isArray(view.quickDefenseAnchors)) {
       this.anchors = view.quickDefenseAnchors.filter(
@@ -245,16 +190,20 @@ export class QuickPlayTacticalOverlayController implements Controller {
       );
     }
 
-    if (Array.isArray(view.quickAttackFeedback)) {
+    if (view.quickAttackFeedback) {
       for (const item of view.quickAttackFeedback) {
         if (item.playerID !== myID) continue;
         const cfg = REASON_CONFIG[item.reason];
         if (!cfg) continue;
-
-        const key = `${item.attackID ?? item.contactTile}:${item.reason}`;
-        const last = this.cooldowns.get(key) ?? -Infinity;
-        if (now - last < CALLOUT_COOLDOWN_MS) continue;
-        this.cooldowns.set(key, now);
+        if (item.reason === "heavy_defense" || item.reason === "breakthrough") {
+          if (
+            item.state === "ended" ||
+            (item.reason === "breakthrough" && !item.advancedTiles)
+          )
+            continue;
+          if (this.repeatOnFront(item.contactTile, item.reason, now)) continue;
+        }
+        if (now - this.lastCalloutAt < CALLOUT_COOLDOWN_MS) continue;
 
         const baseText = translateText(cfg.key);
         const text =
@@ -273,16 +222,39 @@ export class QuickPlayTacticalOverlayController implements Controller {
     }
   }
 
+  // Reinforcements may have their own IDs. Keep a single recent report for
+  // nearby contacts, even when a simultaneous report was muted globally.
+  private repeatOnFront(tile: TileRef, reason: QuickAttackReason, now: number) {
+    this.fronts = this.fronts.filter((f) => now - f.lastSeen < FRONT_QUIET_MS);
+    const x = this.game.x(tile),
+      y = this.game.y(tile);
+    const front = this.fronts.find(
+      (f) =>
+        (this.game.x(f.tile) - x) ** 2 + (this.game.y(f.tile) - y) ** 2 <=
+        FRONT_RADIUS ** 2,
+    );
+    if (!front) {
+      this.fronts.push({ tile, reason, lastSeen: now });
+      return false;
+    }
+    const repeat = front.reason === reason;
+    front.tile = tile;
+    front.reason = reason;
+    front.lastSeen = now;
+    return repeat;
+  }
+
   private addCallout(
     tile: TileRef,
     tone: CalloutTone,
     text: string,
     now: number,
   ) {
-    this.callouts.push({ tile, tone, text, createdAt: now });
-    if (this.callouts.length > 8) {
-      this.callouts.shift();
-    }
+    // A click or a new attack ID cannot bypass the screen-wide quiet time.
+    // Drop other messages instead of queuing stale news about old front lines.
+    if (now - this.lastCalloutAt < CALLOUT_COOLDOWN_MS) return;
+    this.lastCalloutAt = now;
+    this.callouts = [{ tile, tone, text, createdAt: now }];
   }
 
   private scheduleFrame() {
@@ -303,17 +275,12 @@ export class QuickPlayTacticalOverlayController implements Controller {
     this.guardPoints = this.guardPoints.filter(
       (p) => now - p.createdAt < GUARD_LIFETIME_MS,
     );
-    this.markers = this.markers.filter(
-      (m) =>
-        now - m.createdAt <
-        (m.kind === "rally" ? RALLY_LIFETIME_MS : ATTACK_LIFETIME_MS),
+    this.rallies = this.rallies.filter(
+      (m) => now - m.createdAt < RALLY_LIFETIME_MS,
     );
     this.callouts = this.callouts.filter(
       (c) => now - c.createdAt < CALLOUT_LIFETIME_MS,
     );
-    for (const [key, ts] of this.cooldowns) {
-      if (now - ts >= CALLOUT_COOLDOWN_MS) this.cooldowns.delete(key);
-    }
   }
 
   private worldToScreen(tile: TileRef): { x: number; y: number } {
@@ -329,7 +296,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
 
     const hasWork =
       this.guardPoints.length > 0 ||
-      this.markers.length > 0 ||
+      this.rallies.length > 0 ||
       this.callouts.length > 0 ||
       this.anchors.length > 0;
 
@@ -359,7 +326,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
 
     this.drawGuardStrokes(ctx, now);
     this.drawAnchors(ctx);
-    this.drawMarkers(ctx, now);
+    this.drawRallies(ctx, now);
     this.drawCallouts(ctx, now);
 
     this.scheduleFrame();
@@ -399,66 +366,28 @@ export class QuickPlayTacticalOverlayController implements Controller {
     ctx.restore();
   }
 
-  private drawMarkers(ctx: CanvasRenderingContext2D, now: number) {
+  private drawRallies(ctx: CanvasRenderingContext2D, now: number) {
+    if (!this.rallies.length) return;
     ctx.save();
-    for (const m of this.markers) {
-      const pos = this.worldToScreen(m.tile);
-      if (m.kind === "rally") {
-        const t = (now - m.createdAt) / RALLY_LIFETIME_MS;
-        const alpha = Math.max(0, 1 - t);
-        const radius = 22 * (1 - 0.65 * t);
-        ctx.strokeStyle = `rgba(56, 189, 248, ${(alpha * 0.95).toFixed(3)})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(pos.x, pos.y - radius);
-        ctx.lineTo(pos.x + radius, pos.y);
-        ctx.lineTo(pos.x, pos.y + radius);
-        ctx.lineTo(pos.x - radius, pos.y);
-        ctx.closePath();
-        ctx.stroke();
-      } else {
-        const t = (now - m.createdAt) / ATTACK_LIFETIME_MS;
-        const alpha = Math.max(0, 1 - t);
-        const color = m.isEnemy
-          ? m.strength >= 80
-            ? `rgba(251, 191, 36, ${alpha.toFixed(3)})`
-            : `rgba(56, 189, 248, ${alpha.toFixed(3)})`
-          : `rgba(148, 226, 184, ${alpha.toFixed(3)})`;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        if (m.strength >= 80) {
-          const r = 8 + t * 5;
-          ctx.strokeRect(
-            Math.round(pos.x - r),
-            Math.round(pos.y - r),
-            Math.round(r * 2),
-            Math.round(r * 2),
-          );
-          ctx.beginPath();
-          ctx.moveTo(pos.x - r - 4, pos.y);
-          ctx.lineTo(pos.x - r + 2, pos.y);
-          ctx.moveTo(pos.x + r - 2, pos.y);
-          ctx.lineTo(pos.x + r + 4, pos.y);
-          ctx.moveTo(pos.x, pos.y - r - 4);
-          ctx.lineTo(pos.x, pos.y - r + 2);
-          ctx.moveTo(pos.x, pos.y + r - 2);
-          ctx.lineTo(pos.x, pos.y + r + 4);
-          ctx.stroke();
-        } else {
-          const halfW = m.strength >= 30 ? 15 : 24;
-          const h = 10;
-          ctx.strokeRect(
-            Math.round(pos.x - halfW),
-            Math.round(pos.y - h),
-            halfW * 2,
-            h * 2,
-          );
-        }
-      }
+    for (const rally of this.rallies) {
+      const pos = this.worldToScreen(rally.tile);
+      const radius = 18;
+      const tint = ctx.createRadialGradient(
+        pos.x,
+        pos.y,
+        0,
+        pos.x,
+        pos.y,
+        radius,
+      );
+      tint.addColorStop(0, "rgba(186, 230, 253, 0.45)");
+      tint.addColorStop(1, "rgba(186, 230, 253, 0)");
+      ctx.globalAlpha = 1 - (now - rally.createdAt) / RALLY_LIFETIME_MS;
+      ctx.fillStyle = tint;
+      ctx.fillRect(pos.x - radius, pos.y - radius, radius * 2, radius * 2);
     }
     ctx.restore();
   }
-
   private drawAnchors(ctx: CanvasRenderingContext2D) {
     if (!this.anchors.length) return;
     ctx.save();
@@ -486,29 +415,22 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private drawCallouts(ctx: CanvasRenderingContext2D, now: number) {
     if (!this.callouts.length) return;
     ctx.save();
-    ctx.font = 'bold 12px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.font = '12px "Segoe UI", "Microsoft YaHei UI", sans-serif';
     ctx.textBaseline = "middle";
     for (const c of this.callouts) {
       const t = (now - c.createdAt) / CALLOUT_LIFETIME_MS;
       const alpha = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
       const pos = this.worldToScreen(c.tile);
-      const liftY = t * 22;
-      const paddingX = 8;
+      const paddingX = 6;
       const w = Math.ceil(ctx.measureText(c.text).width) + paddingX * 2;
-      const h = 22;
+      const h = 18;
       const x = Math.round(pos.x - w / 2);
-      const y = Math.round(pos.y - 28 - liftY);
-      const border = TONE_BORDER[c.tone];
+      const y = Math.round(pos.y - 28);
 
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = "#05080c";
-      ctx.fillRect(x + 2, y + 2, w, h);
-      ctx.fillStyle = "#0d1b28";
+      ctx.fillStyle = "rgba(13, 27, 40, 0.85)";
       ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = border;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x, y, w, h);
-      ctx.fillStyle = "#f8fafc";
+      ctx.fillStyle = TONE_COLOR[c.tone];
       ctx.fillText(c.text, x + paddingX, y + h / 2);
     }
     ctx.restore();

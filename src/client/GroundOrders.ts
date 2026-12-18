@@ -75,15 +75,6 @@ export function issueGroundOrder(
             focusStrength: strength,
           }),
         );
-      } else {
-        eventBus.emit(
-          new QuickTacticalVisualEvent({
-            kind: "attack_order",
-            tile,
-            focusStrength: strength,
-            isEnemy: targetID !== null,
-          }),
-        );
       }
     }
     eventBus.emit(

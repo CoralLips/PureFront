@@ -118,13 +118,7 @@ export class QuickOccupation {
     }
     order.setTroops(order.troops() - cost);
     const feedback = this.game.troopFlow?.feedback;
-    feedback?.advance(
-      order,
-      closing ? source : pocket[0],
-      cost,
-      count,
-      "breakthrough",
-    );
+    feedback?.advance(order, closing ? source : pocket[0], cost, count);
     for (let i = 0; i < count; i++) this.advances.set(pocket[i], order);
     // A fully spent order must not absorb another click before its next tick.
     if (!order.troops()) {

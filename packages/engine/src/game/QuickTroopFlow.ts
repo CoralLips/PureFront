@@ -96,6 +96,7 @@ export class QuickTroopFlow {
     this.defense.report();
     this.pacing.finishTick();
     this.tracker.finishTick();
+    this.#feedback.finishTick(this.game.map());
   }
 
   defenseAt(player: Player, tile: TileRef): number | undefined {

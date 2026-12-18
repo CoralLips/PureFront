@@ -198,18 +198,15 @@ describe("quick attack receipts", () => {
     },
   );
 
-  it("reports actual payments for a prepared defense, an open flank and a retreat", async () => {
-    for (const [row, reason] of [
-      [45, "heavy_defense"],
-      [155, "breakthrough"],
-    ] as const) {
+  it("reports actual payments without announcing the first contact", async () => {
+    for (const row of [45, 155]) {
       const { west, east, order, tick, flow, draw, g } = await quickBoard();
       draw(east, 103, 45);
       order(west, 170, row, 100_000);
       tick(2);
       const [column] = west.outgoingAttacks();
       const [frame] = flow.attackFeedback(west);
-      expect(frame.reason).toBe(reason);
+      expect(frame.reason).toBe("advancing");
       expect(frame.state).toBe("advancing");
       expect(g.ownerID(frame.contactTile)).toBe(west.smallID());
       expect(frame.advancedTiles).toBe(west.numTilesOwned() - 20_000);
@@ -224,5 +221,96 @@ describe("quick attack receipts", () => {
       expect(end.returnedTroops).toBe(Math.floor(column.troops() * 0.75));
       expect(end.spentTroops + end.returnedTroops).toBeCloseTo(column.troops());
     }
+  });
+
+  it.each([
+    ["even", 100_000, 45, []],
+    ["moving through a guard", 100_000, 45, []],
+    ["thin flank", 100_000, 155, ["breakthrough"]],
+    ["stalled in a guard", 5_000, 45, ["heavy_defense"]],
+    ["wilderness", 100_000, 45, []],
+  ] as const)(
+    "reports a sustained change once (%s)",
+    async (mode, force, row, expected) => {
+      const { west, east, order, tick, flow, draw } = await quickBoard({
+        empty: mode === "wilderness",
+      });
+      if (mode !== "even" && mode !== "wilderness") draw(east, 103, 45);
+      order(west, 170, row, force);
+      tick();
+      const signals: string[] = [];
+      const samples: number[] = [];
+      for (let step = 1; step <= 20; step++) {
+        tick();
+        const [frame] = flow.attackFeedback(west);
+        if (!frame) break;
+        samples.push(frame.advancedTiles);
+        if (
+          frame.reason === "heavy_defense" ||
+          frame.reason === "breakthrough"
+        ) {
+          expect(step).toBeGreaterThanOrEqual(
+            frame.reason === "heavy_defense" ? 10 : 3,
+          );
+          expect(flow.attackFeedback(west)[0]).toEqual(frame);
+          signals.push(frame.reason);
+        }
+      }
+      expect(signals, samples.join(",")).toEqual(expected);
+    },
+  );
+
+  it.each(["wide first rank", "severed thrust", "one-cell pass"] as const)(
+    "does not misread the shape of a %s",
+    async (shape) => {
+      const { g, west, east, tile, order, flow, tick } = await quickBoard();
+      order(west, 170, 100, 10_000);
+      tick();
+      const [attack] = west.outgoingAttacks();
+      const guard = shape === "one-cell pass";
+      const count = guard ? 1 : 4;
+      for (let step = 0; step < 15; step++) {
+        flow.feedback.clear();
+        for (let j = 0; j < count; j++) {
+          const offset = count * step + j;
+          const t =
+            shape === "wide first rank"
+              ? tile(100, offset)
+              : tile(100 + offset, 100);
+          west.conquer(t);
+          flow.advanced(attack, t, 1);
+          flow.feedback.advance(attack, t, 1, 1, guard ? 0.6 : -0.4);
+        }
+        if (shape === "severed thrust" && step === 1)
+          east.conquer(tile(100, 100));
+        flow.feedback.finishTick(g.map());
+        expect(flow.attackFeedback(west)[0].reason).toBe("advancing");
+      }
+    },
+  );
+
+  it("recognizes a stall with waiting ticks, then a real breakthrough on the same order", async () => {
+    const { g, west, tile, order, flow, tick } = await quickBoard();
+    order(west, 170, 45, 10_000);
+    tick();
+    const [attack] = west.outgoingAttacks();
+    const events: string[] = [];
+    for (let step = 0; step < 20; step++) {
+      const stalled = step < 10;
+      const count = stalled ? Number(step % 3 !== 1) : 2;
+      flow.feedback.clear();
+      for (let j = 0; j < count; j++) {
+        const t = stalled
+          ? tile(100, 40 + step)
+          : tile(101 + (step - 10) * 2 + j, 45);
+        west.conquer(t);
+        flow.feedback.advance(attack, t, 1, 1, stalled ? 0.3 : -0.4);
+      }
+      flow.feedback.wait(attack);
+      flow.feedback.finishTick(g.map());
+      const { reason } = flow.attackFeedback(west)[0];
+      if (reason !== "advancing") events.push(reason);
+    }
+    expect(events).toEqual(["heavy_defense", "breakthrough"]);
   });
 });

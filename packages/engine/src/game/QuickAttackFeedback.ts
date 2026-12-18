@@ -1,10 +1,11 @@
-import type { TileRef } from "@openfront/engine-api/game/GameMap";
+import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import { PlayerType } from "@openfront/engine-api/game/GameTypes";
 import type {
   QuickAttackFeedbackUpdate,
   QuickAttackReason,
 } from "@openfront/engine-api/game/GameUpdates";
 import type { Attack, Player } from "./Game";
+import { QuickCombatSignal } from "./QuickCombatSignal";
 import type { QuickFrontTracker } from "./QuickFrontTracker";
 
 type Feedback = QuickAttackFeedbackUpdate;
@@ -14,10 +15,14 @@ type Feedback = QuickAttackFeedbackUpdate;
 export class QuickAttackFeedback {
   readonly #orders = new Map<Attack, Feedback>();
   readonly #rejected: Feedback[] = [];
+  // Presentation history only. A merged wave keeps its original identity.
+  readonly #signals = new WeakMap<Attack, QuickCombatSignal>();
+  #tick = 0;
 
   constructor(private readonly tracker: QuickFrontTracker) {}
 
   clear() {
+    this.#tick++;
     this.#orders.clear();
     this.#rejected.length = 0;
   }
@@ -58,7 +63,7 @@ export class QuickAttackFeedback {
     if (attack.attacker().type() !== PlayerType.Human) return;
     const contactTile =
       tile ?? this.tracker.fronts.get(attack)?.origin ?? attack.sourceTile();
-    if (contactTile == null) return;
+    if (contactTile === null || contactTile === undefined) return;
     f = {
       playerID: attack.attacker().id(),
       attackID: attack.id(),
@@ -85,15 +90,48 @@ export class QuickAttackFeedback {
     tile: TileRef,
     cost: number,
     count: number,
-    reason: "advancing" | "breakthrough" | "heavy_defense",
+    contrast = 0,
   ) {
     const f = this.entry(attack, tile);
     if (!f) return;
     f.advancedTiles += count;
     f.spentTroops += cost;
     f.state = "advancing";
-    f.reason = reason;
+    f.reason = "advancing";
     f.contactTile = tile;
+    if (!contrast) return;
+    let signal = this.#signals.get(attack);
+    if (!signal) {
+      // The moving head alone cannot tell whether a spearhead was severed.
+      const home = this.tracker.fronts.get(attack)?.deploymentOrigin;
+      signal = new QuickCombatSignal(
+        (tile) =>
+          this.tracker.supplies(attack, tile) &&
+          (home === undefined || this.tracker.supplies(attack, home)),
+      );
+      this.#signals.set(attack, signal);
+    }
+    signal.contact(tile, contrast);
+  }
+
+  // Evaluate only after counterattacks have had a chance to retake cells.
+  // Receipts can be read more than once without advancing the detector.
+  finishTick(map: GameMap) {
+    for (const [attack, f] of this.#orders) {
+      if (f.state === "ended" || !attack.isActive()) continue;
+      const signal = this.#signals.get(attack);
+      if (!signal) continue;
+      const event = signal.evaluate(
+        this.#tick,
+        f,
+        map,
+        attack.attacker().smallID(),
+      );
+      if (event) {
+        f.reason = event.reason;
+        f.contactTile = event.tile;
+      }
+    }
   }
 
   wait(attack: Attack, blocked?: TileRef) {

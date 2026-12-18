@@ -8,6 +8,7 @@ import {
   QuickTacticalVisualEvent,
 } from "../../src/client/hud/QuickTacticalVisuals";
 import type { TransformHandler } from "../../src/client/TransformHandler";
+import { SendAttackIntentEvent } from "../../src/client/Transport";
 import * as Utils from "../../src/client/Utils";
 import type { GameView, PlayerView } from "../../src/client/view";
 
@@ -30,6 +31,16 @@ const mockTransform = {
 
 describe("QuickPlayTacticalOverlayController", () => {
   let eventBus: EventBus;
+  const sample = {
+    playerID: "p1",
+    attackID: "attack",
+    contactTile: 55 as TileRef,
+    reason: "heavy_defense",
+    state: "advancing",
+    advancedTiles: 1,
+    spentTroops: 300,
+    returnedTroops: 0,
+  } as const;
 
   beforeEach(() => {
     document.body.innerHTML = "";
@@ -107,7 +118,7 @@ describe("QuickPlayTacticalOverlayController", () => {
     ctrl.destroy();
   });
 
-  it("ingests engine telemetry with player filtering, cooldown dedup, and returned troops", () => {
+  it("filters telemetry to my own orders and retains the cut-off refund", () => {
     vi.spyOn(Utils, "translateText").mockImplementation((key, params) =>
       params ? `${key}:${JSON.stringify(params)}` : key,
     );
@@ -146,7 +157,7 @@ describe("QuickPlayTacticalOverlayController", () => {
             attackID: "atk-1",
             contactTile: 55 as TileRef,
             state: "ended",
-            reason: "heavy_defense",
+            reason: "cut_off",
             advancedTiles: 2,
             spentTroops: 300,
             returnedTroops: 1500,
@@ -172,57 +183,104 @@ describe("QuickPlayTacticalOverlayController", () => {
     expect(ctrl.getActiveCallouts(1000)[0].tone).toBe("danger");
     expect(ctrl.getActiveCallouts(1000)[0].text).toContain("150");
 
-    // Same attack + reason within 1400ms cooldown is suppressed.
-    ctrl.ingestViewData(
-      {
-        quickAttackFeedback: [
-          {
-            playerID: "me",
-            attackID: "atk-1",
-            contactTile: 55 as TileRef,
-            state: "ended",
-            reason: "heavy_defense",
-            advancedTiles: 0,
-            spentTroops: 0,
-            returnedTroops: 1500,
-          },
-        ],
-      },
-      1500,
-    );
-    expect(ctrl.getActiveCallouts(1500)).toHaveLength(1);
+    ctrl.destroy();
+  });
 
-    // Past cooldown (1000 + 1400 = 2400) emits again.
+  it("silences exhaustion, ordinary movement, merges and stale battle reports", () => {
+    const ctrl = new QuickPlayTacticalOverlayController(
+      mockGame(true),
+      eventBus,
+      mockTransform,
+    );
+    ctrl.init();
     ctrl.ingestViewData(
       {
         quickAttackFeedback: [
           {
-            playerID: "me",
-            attackID: "atk-1",
-            contactTile: 55 as TileRef,
+            ...sample,
+            reason: "insufficient_troops",
             state: "ended",
-            reason: "heavy_defense",
-            advancedTiles: 0,
-            spentTroops: 0,
-            returnedTroops: 0,
+            returnedTroops: 500,
           },
+          { ...sample, reason: "insufficient_troops", state: "waiting" },
+          { ...sample, reason: "completed", state: "ended" },
+          { ...sample, reason: "merged" },
+          { ...sample, reason: "advancing" },
+          { ...sample, reason: "heavy_defense", state: "ended" },
+          { ...sample, reason: "breakthrough", advancedTiles: 0 },
+          { ...sample, reason: "breakthrough", playerID: "enemy" },
         ],
       },
-      2500,
+      0,
     );
-    expect(ctrl.getActiveCallouts(2500)).toHaveLength(2);
+    expect(ctrl.getActiveCallouts(0)).toHaveLength(0);
+    ctrl.destroy();
+  });
+
+  it("drops bursts across attack IDs without queuing or repeating the same front", () => {
+    vi.spyOn(Utils, "translateText").mockImplementation((key) => key);
+    const ctrl = new QuickPlayTacticalOverlayController(
+      mockGame(true),
+      eventBus,
+      mockTransform,
+    );
+    ctrl.init();
+    const burst = Array.from({ length: 8 }, (_, i) => ({
+      ...sample,
+      attackID: "a" + i,
+      contactTile: (50 + i) as TileRef,
+    }));
+    ctrl.ingestViewData({ quickAttackFeedback: burst }, 0);
+    expect(ctrl.getActiveCallouts(0)).toMatchObject([
+      { text: "quick_play.fb_heavy_defense", createdAt: 0 },
+    ]);
+    ctrl.ingestViewData(
+      { quickAttackFeedback: [{ ...sample, contactTile: 90 as TileRef }] },
+      1200,
+    );
+    expect(ctrl.getActiveCallouts(1300)).toHaveLength(0);
+    ctrl.ingestViewData(
+      {
+        quickAttackFeedback: [
+          { ...sample, attackID: "fresh", contactTile: 58 as TileRef },
+        ],
+      },
+      3100,
+    );
+    expect(ctrl.getActiveCallouts(3100)).toHaveLength(0);
+    ctrl.ingestViewData(
+      { quickAttackFeedback: [{ ...sample, reason: "breakthrough" }] },
+      3200,
+    );
+    expect(ctrl.getActiveCallouts(3200)).toMatchObject([
+      { text: "quick_play.fb_breakthrough" },
+    ]);
+    ctrl.ingestViewData(
+      { quickAttackFeedback: [{ ...sample, contactTile: 30 as TileRef }] },
+      6199,
+    );
+    expect(ctrl.getActiveCallouts(6199)).toHaveLength(0);
+    ctrl.ingestViewData(
+      { quickAttackFeedback: [{ ...sample, contactTile: 10 as TileRef }] },
+      6200,
+    );
+    expect(ctrl.getActiveCallouts(6200)).toMatchObject([
+      { text: "quick_play.fb_heavy_defense", tile: 10 },
+    ]);
     ctrl.destroy();
   });
 });
 
 describe("issueGroundOrder visual cue emission", () => {
-  it("emits guard, rally, attack, and rejected callout only in quickPlay", async () => {
+  it("sends a real attack without drawing a reticle and keeps guard, rally and rejection cues", async () => {
     const quickBus = new EventBus();
+    const orders: SendAttackIntentEvent[] = [];
+    quickBus.on(SendAttackIntentEvent, (e) => orders.push(e));
     const events: QuickTacticalVisualEvent[] = [];
     quickBus.on(QuickTacticalVisualEvent, (e) => events.push(e));
 
     const renderer = {
-      uiState: { attackRatio: 0.4, focusStrength: 90 },
+      uiState: { attackRatio: 0.4, focusStrength: 100 },
     } as never;
     const me = {
       id: () => "me",
@@ -279,10 +337,16 @@ describe("issueGroundOrder visual cue emission", () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    expect(orders).toHaveLength(3);
+    expect(orders[2]).toMatchObject({
+      targetID: "enemy",
+      troops: 2000,
+      focusTile: 14,
+      focusStrength: 100,
+    });
     expect(events.map((e) => e.payload.kind)).toEqual([
       "guard_stroke",
       "rally_tap",
-      "attack_order",
       "callout",
     ]);
 

@@ -540,17 +540,7 @@ export class AttackExecution implements Execution {
           d?.garrison === undefined
             ? 0
             : garrisonContrast(d.garrison, d.troops / d.numTiles);
-        flow.feedback.advance(
-          attack,
-          tileToConquer,
-          cost,
-          1,
-          contrast > 0
-            ? "heavy_defense"
-            : contrast < 0 || focus === 1
-              ? "breakthrough"
-              : "advancing",
-        );
+        flow.feedback.advance(attack, tileToConquer, cost, 1, contrast);
       }
       this.handleDeadDefender();
       // Settle on the closing step. A fast wave can otherwise spend the
