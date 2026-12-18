@@ -870,65 +870,96 @@ export class ControlPanel extends LitElement implements Controller {
     const focusLabel = translateText("quick_play.focus_strength");
     const attackHint = translateText("quick_play.send_hint");
     const focusHint = translateText("quick_play.focus_tooltip");
+    const focusPresets = [
+      { value: 0, label: translateText("quick_play.focus_even") },
+      { value: 50, label: translateText("quick_play.focus_medium") },
+      { value: 100, label: translateText("quick_play.focus_point") },
+    ] as const;
     return html`
       ${this.renderNotification()}
       <!-- Show reports above the controls so the sliders never shift. -->
       ${this.renderQuickActivity()}
-      <div class="lg:hidden">${this.renderMobileTroopBar()}</div>
-      <div class="hidden lg:block">${this.renderDesktopTroops()}</div>
       <div
-        class="grid grid-cols-[9.5rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)] items-center gap-x-2 text-xs lg:text-sm font-semibold tabular-nums text-white"
+        class="bg-[#0d1b28]/95 border-2 border-[#4b7da1] rounded-[2px] shadow-[4px_4px_0_rgba(4,11,18,0.9)] px-2.5 py-2 space-y-1.5"
       >
-        <label
-          for="quick-attack-ratio"
-          title=${attackHint}
-          class="flex items-center justify-between gap-2"
+        <div class="lg:hidden">${this.renderMobileTroopBar()}</div>
+        <div class="hidden lg:block">${this.renderDesktopTroops()}</div>
+        <div
+          class="grid grid-cols-[9.5rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)] items-center gap-x-2 text-xs lg:text-sm font-semibold tabular-nums text-white"
         >
-          ${attackLabel}
-          <span translate="no" class="whitespace-nowrap text-cyan-200"
-            >${sent}</span
+          <label
+            for="quick-attack-ratio"
+            title=${attackHint}
+            class="flex items-center justify-between gap-2"
           >
-        </label>
-        <input
-          id="quick-attack-ratio"
-          data-quick-slider="attackRatio"
-          type="range"
-          min="1"
-          max="100"
-          title=${attackHint}
-          aria-label=${attackLabel}
-          aria-valuetext=${sent}
-          .value=${String(ratio)}
-          @input=${this.handleRatioSliderInput}
-          @pointerup=${this.handleRatioSliderPointerUp}
-          @pointercancel=${this.handleRatioSliderPointerUp}
-          class="w-full min-w-0 h-8 lg:h-6 accent-aquarius cursor-pointer touch-none"
-        />
-        <label
-          for="quick-focus-strength"
-          title=${focusHint}
-          class="flex items-center justify-between gap-2"
-        >
-          ${focusLabel}
-          <span class="whitespace-nowrap text-amber-300">${focus}</span>
-        </label>
-        <input
-          id="quick-focus-strength"
-          data-quick-slider="focusStrength"
-          type="range"
-          min="0"
-          max="100"
-          step=${FOCUS_STEP}
-          title=${focusHint}
-          aria-label=${focusLabel}
-          aria-valuetext=${focus}
-          aria-description=${focusHint}
-          .value=${String(strength)}
-          @input=${this.handleFocusInput}
-          @pointerup=${this.handleRatioSliderPointerUp}
-          @pointercancel=${this.handleRatioSliderPointerUp}
-          class="w-full min-w-0 h-8 lg:h-6 accent-amber-300 cursor-pointer touch-none"
-        />
+            ${attackLabel}
+            <span translate="no" class="whitespace-nowrap text-cyan-200"
+              >${sent}</span
+            >
+          </label>
+          <input
+            id="quick-attack-ratio"
+            data-quick-slider="attackRatio"
+            type="range"
+            min="1"
+            max="100"
+            title=${attackHint}
+            aria-label=${attackLabel}
+            aria-valuetext=${sent}
+            .value=${String(ratio)}
+            @input=${this.handleRatioSliderInput}
+            @pointerup=${this.handleRatioSliderPointerUp}
+            @pointercancel=${this.handleRatioSliderPointerUp}
+            class="w-full min-w-0 h-8 lg:h-6 accent-aquarius cursor-pointer touch-none"
+          />
+          <label
+            for="quick-focus-strength"
+            title=${focusHint}
+            class="flex items-center justify-between gap-2"
+          >
+            ${focusLabel}
+            <span class="whitespace-nowrap text-amber-300">${focus}</span>
+          </label>
+          <input
+            id="quick-focus-strength"
+            data-quick-slider="focusStrength"
+            type="range"
+            min="0"
+            max="100"
+            step=${FOCUS_STEP}
+            title=${focusHint}
+            aria-label=${focusLabel}
+            aria-valuetext=${focus}
+            aria-description=${focusHint}
+            .value=${String(strength)}
+            @input=${this.handleFocusInput}
+            @pointerup=${this.handleRatioSliderPointerUp}
+            @pointercancel=${this.handleRatioSliderPointerUp}
+            class="w-full min-w-0 h-8 lg:h-6 accent-amber-300 cursor-pointer touch-none"
+          />
+        </div>
+        <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+          ${focusPresets.map(
+            (preset) => html`
+              <button
+                type="button"
+                data-quick-focus-preset=${preset.value}
+                aria-pressed=${strength === preset.value ? "true" : "false"}
+                @click=${(e: Event) => {
+                  void this.setFocusStrength(preset.value);
+                  (e.currentTarget as HTMLButtonElement).blur();
+                }}
+                class="px-2 py-1 text-[11px] lg:text-xs rounded-[2px] border transition-colors cursor-pointer tabular-nums ${
+                  strength === preset.value
+                    ? "bg-amber-300 text-slate-950 border-amber-200 font-bold"
+                    : "bg-slate-800/90 text-slate-200 border-slate-600 hover:border-amber-300"
+                }"
+              >
+                ${preset.value}% · ${preset.label}
+              </button>
+            `,
+          )}
+        </div>
       </div>
     `;
   }

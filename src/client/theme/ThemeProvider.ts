@@ -294,16 +294,22 @@ class ThemeProvider {
    * game — matches the previous per-`Config` theme lifecycle and prevents
    * colour-pool depletion across games in a single session.
    */
-  reset(): void {
-    this.themes = createThemes();
+  reset(overrideDefault?: ThemeSettings): void {
+    this.themes = createThemes(overrideDefault);
   }
 }
 
-function createThemes(): Record<ThemeName, SettingsTheme> {
+function createThemes(
+  overrideDefault?: ThemeSettings,
+): Record<ThemeName, SettingsTheme> {
   return Object.fromEntries(
     PALETTE_NAMES.map((name) => [
       name,
-      new SettingsTheme(createThemeSettings(name)),
+      new SettingsTheme(
+        name === "default" && overrideDefault
+          ? overrideDefault
+          : createThemeSettings(name),
+      ),
     ]),
   ) as Record<ThemeName, SettingsTheme>;
 }

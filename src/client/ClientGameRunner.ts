@@ -65,7 +65,10 @@ import {
   showGLGate,
   trackGLInit,
 } from "./render/gl";
-import { applyQuickPlayVisualStyle } from "./render/gl/QuickPlayVisualStyle";
+import {
+  applyQuickPlayVisualStyle,
+  createQuickPlayThemeSettings,
+} from "./render/gl/QuickPlayVisualStyle";
 import { ALL_UNIT_TYPES, UnitState } from "./render/types";
 import { versionedPathForMismatchedGame } from "./ServerList";
 import { audioMixer, initAudioMixer } from "./sound/AudioMixer";
@@ -148,7 +151,9 @@ export function joinLobby(
   console.log(`joining lobby: gameID: ${lobbyConfig.gameID}`);
 
   const userSettings: UserSettings = new UserSettings();
-  themeProvider.reset(); // fresh colour allocators for this game
+  themeProvider.reset(
+    lobbyConfig.quickPlay ? createQuickPlayThemeSettings() : undefined,
+  ); // fresh colour allocators for this game
   goldRateTracker.resetAll(); // drop samples from a previous in-page game
 
   const transport = new Transport(lobbyConfig, eventBus);
