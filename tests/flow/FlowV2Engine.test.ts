@@ -145,6 +145,23 @@ describe("FlowV2 spatial troop flow engine", () => {
     assertConserved();
   });
 
+  it("releases a stranded wilderness order without charging or teleporting its last troops", async () => {
+    const { west, flow, tile, tick, assertConserved } = await flowBoard({
+      empty: true,
+      westTroops: 80,
+    });
+    // More than the plains price nationally, less than it behind any contact.
+    const dir = flow.issuePush(west, 0, 80, tile(125, 100), 0)!;
+    expect(dir).toBeDefined();
+    tick(2);
+    expect(flow.activePushes(west.smallID())).toHaveLength(1);
+    tick(10);
+    expect(flow.pushOrders(west)).toHaveLength(0);
+    expect(west.troops()).toBe(80);
+    expect(west.numTilesOwned()).toBe(20000);
+    assertConserved();
+  });
+
   it("cancels an active duel before the next combat charge", async () => {
     const { g, west, east, flow, order, tick } = await flowBoard();
     order(west, 150, 100, 80000);

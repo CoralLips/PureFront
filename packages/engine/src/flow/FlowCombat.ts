@@ -164,7 +164,7 @@ export class FlowCombat {
           dir.idleTicks++;
           continue;
         }
-        dir.idleTicks = 0;
+        if (dir.targetID) dir.idleTicks = 0;
         if (!dir.targetID) {
           let width = new Set(line.map((ct) => ct.dstTile)).size;
           if (!dir.focus || dir.aimTile === undefined) {
@@ -382,6 +382,7 @@ export class FlowCombat {
         b.priority - a.priority || a.primary.dstTile - b.primary.dstTile,
     );
     const paid: Capture[] = [];
+    const unfunded = new Set<PushDirective>();
     for (const cap of pending) {
       const ct = cap.primary;
       const dir = ct.directive;
@@ -398,8 +399,10 @@ export class FlowCombat {
           getComponentKey,
           compPools,
         )
-      )
+      ) {
+        if (!ct.defenderID) unfunded.add(dir);
         continue;
+      }
       dir.budgetRemaining -= cap.cost;
       if (!ct.defenderID) {
         this.marchCredit.set(dir, credit - cap.marchTime);
@@ -407,7 +410,11 @@ export class FlowCombat {
       }
       paid.push(cap);
     }
+    // Count a failed supply attempt once per order, not per pixel. Waiting
+    // for terrain or fractional march time is not a failed payment.
+    for (const dir of unfunded) dir.idleTicks++;
     for (const { primary: ct, carry } of paid) {
+      ct.directive.idleTicks = 0;
       this.progress.delete(ct.dstTile);
       playerByID.get(ct.attackerID)!.conquer(ct.dstTile);
       if (map.ownerID(ct.srcTile) === ct.attackerID)

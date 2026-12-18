@@ -15,7 +15,7 @@ export interface PushDirective {
   budgetRemaining: number;
   /** True once aimTile is captured by ownerID; switches 100% orders to radial spill. */
   arrived: boolean;
-  /** Consecutive ticks with zero eligible border contacts against targetID. */
+  /** Missed contacts or unfunded marches since the last successful step. */
   idleTicks: number;
   /** Anchored breach target for 100% focus before arrival. */
   breachX: number;
