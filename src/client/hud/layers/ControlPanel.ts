@@ -28,6 +28,7 @@ import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
 const swordIcon = assetUrl("images/SwordIcon.svg");
 const FOCUS_STRENGTH_KEY = "territory.focusStrength";
 const FOCUS_STEP = 5;
+const FOCUS_WHEEL_STEP = 20;
 
 @customElement("control-panel")
 export class ControlPanel extends LitElement implements Controller {
@@ -428,7 +429,19 @@ export class ControlPanel extends LitElement implements Controller {
 
   private onFocusStep = (event: FocusStrengthEvent) => {
     const current = this.uiState.focusStrength ?? DEFAULT_FOCUS_STRENGTH;
-    void this.setFocusStrength(current + event.direction * FOCUS_STEP);
+    const next =
+      event.direction > 0
+        ? Math.min(
+            100,
+            Math.floor(current / FOCUS_WHEEL_STEP) * FOCUS_WHEEL_STEP +
+              FOCUS_WHEEL_STEP,
+          )
+        : Math.max(
+            0,
+            Math.ceil(current / FOCUS_WHEEL_STEP) * FOCUS_WHEEL_STEP -
+              FOCUS_WHEEL_STEP,
+          );
+    void this.setFocusStrength(next);
   };
 
   private handleFocusInput(e: Event) {

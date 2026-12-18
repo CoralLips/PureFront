@@ -2154,7 +2154,7 @@
     "ctrl_pan_key": "Drag",
     "ctrl_pan_desc": "Pan camera",
     "ctrl_focus_key": "Ctrl + Wheel",
-    "ctrl_focus_desc": "Adjust attack focus",
+    "ctrl_focus_desc": "Adjust attack focus (20% step)",
     "ctrl_ratio_key": "Shift + Wheel",
     "ctrl_ratio_desc": "Adjust next troop ratio",
     "ctrl_pace_key": "P / , .",

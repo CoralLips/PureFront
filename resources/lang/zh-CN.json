@@ -55,7 +55,7 @@
     "ctrl_pan_key": "按住拖动",
     "ctrl_pan_desc": "平移视野",
     "ctrl_focus_key": "Ctrl + 滚轮",
-    "ctrl_focus_desc": "调节进攻集中度",
+    "ctrl_focus_desc": "调节进攻集中度（每格 20%）",
     "ctrl_ratio_key": "Shift + 滚轮",
     "ctrl_ratio_desc": "调节下次出兵比例",
     "ctrl_pace_key": "P / , .",
