@@ -152,10 +152,12 @@ void main() {
     // clipping peaks. Bytes 1, 128 and 255 still map to -1, 0 and 1.
     float delta = max(1.0, density * 255.0) - 128.0;
     float d = 3.0 * delta / (127.0 + 2.0 * abs(delta));
-    // Darken the weaker channels a little more to keep dense areas vivid.
-    float darken = uTroopShade.y * max(d, 0.0);
-    color.rgb *= (1.0 - darken) * mix(vec3(1.0), color.rgb, darken);
-    color.rgb = mix(color.rgb, vec3(1.0), uTroopShade.z * max(-d, 0.0));
+    // Deepen concentrated strongholds vividly and pale out depleted flanks.
+    float deepen = uTroopShade.y * max(d, 0.0);
+    vec3 deepColor = color.rgb * (1.0 - 0.82 * deepen) * mix(vec3(1.0), color.rgb * 1.15, deepen);
+    color.rgb = clamp(deepColor, 0.0, 1.0);
+    float thin = uTroopShade.z * max(-d, 0.0);
+    color.rgb = mix(color.rgb, vec3(0.97, 0.98, 1.0), thin);
   }
 
   color.a = uTerritoryAlpha;

@@ -608,6 +608,23 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
     expect(panel.textContent).not.toContain("quick_play.enclosure_loss");
   });
 
+  it("switches focus immediately via one-click tactical preset chips", async () => {
+    await startGame(true);
+    const focus = quickSlider("focusStrength");
+    const chip = (value: number) =>
+      panel.querySelector<HTMLButtonElement>(
+        `[data-quick-focus-preset="${value}"]`,
+      )!;
+
+    for (const value of [100, 50, 0] as const) {
+      chip(value).click();
+      await panel.updateComplete;
+      expect(uiState.focusStrength).toBe(value);
+      expect(focus.value).toBe(String(value));
+      expect(chip(value).getAttribute("aria-pressed")).toBe("true");
+    }
+  });
+
   it("tick() hides the panel when there is no local player", () => {
     panel.tick();
     expect((panel as any)._isVisible).toBe(false);

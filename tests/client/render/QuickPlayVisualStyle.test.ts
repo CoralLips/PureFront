@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { PlayerType } from "@openfront/engine-api/game/GameTypes";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   applyQuickPlayVisualStyle,
+  createQuickPlayThemeSettings,
+  QUICK_PLAY_HUMAN_COLORS,
+  QUICK_PLAY_NATION_COLORS,
   QUICK_PLAY_PIXEL_TERRAIN,
 } from "../../../src/client/render/gl/QuickPlayVisualStyle";
 import { applyGraphicsOverrides } from "../../../src/client/render/gl/RenderOverrides";
@@ -10,6 +14,8 @@ import {
   hexToRgb,
   type TerrainColorOverrides,
 } from "../../../src/client/render/gl/utils/ColorUtils";
+import { themeProvider } from "../../../src/client/theme/ThemeProvider";
+import type { PlayerView } from "../../../src/client/view";
 
 function sampleTile(tb: number, colors?: TerrainColorOverrides): number[] {
   const out = new Uint8Array(4);
@@ -18,6 +24,10 @@ function sampleTile(tb: number, colors?: TerrainColorOverrides): number[] {
 }
 
 describe("quick-play flat pixel visual style", () => {
+  afterEach(() => {
+    themeProvider.reset();
+  });
+
   it("preserves continuous elevation gradients when flat mode is disabled", () => {
     const plainsLow = sampleTile(0x80 | 0);
     const plainsHigh = sampleTile(0x80 | 5);
@@ -100,11 +110,11 @@ describe("quick-play flat pixel visual style", () => {
     );
     expect(settings.passEnabled.territoryPatterns).toBe(false);
     expect(settings.mapOverlay.territorySaturation).toBe(1.0);
-    expect(settings.mapOverlay.territoryAlpha).toBe(0.8);
-    expect(settings.mapOverlay.quickTroopDarken).toBe(0.52);
-    expect(settings.mapOverlay.quickTroopLighten).toBe(0.5);
+    expect(settings.mapOverlay.territoryAlpha).toBe(0.84);
+    expect(settings.mapOverlay.quickTroopDarken).toBe(0.56);
+    expect(settings.mapOverlay.quickTroopLighten).toBe(0.52);
     expect(settings.mapOverlay.quickTroopBlendMs).toBe(60);
-    expect(settings.theme.borderDarken).toBe(0.22);
+    expect(settings.theme.borderDarken).toBe(0.24);
     expect(settings.theme.focusedBorderColor).toBe("#ffffff");
 
     applyGraphicsOverrides(settings, {
@@ -112,5 +122,44 @@ describe("quick-play flat pixel visual style", () => {
     });
     expect(settings.terrain.oceanColor).toBe("#112233");
     expect(settings.terrain.flat).toBe(true);
+  });
+
+  it("wires pure-color human and nation palettes into ThemeProvider without affecting classic resets", () => {
+    const themeSettings = createQuickPlayThemeSettings();
+    expect(themeSettings.humanColors).toEqual([...QUICK_PLAY_HUMAN_COLORS]);
+    expect(themeSettings.nationColors).toEqual([...QUICK_PLAY_NATION_COLORS]);
+    expect(themeSettings.borderDarken).toBe(0.24);
+    expect(themeSettings.focusedBorderColor).toBe("#ffffff");
+
+    const humanPlayer = {
+      id: () => "human-1",
+      team: () => null,
+      type: () => PlayerType.Human,
+    } as unknown as PlayerView;
+    const nationPlayer = {
+      id: () => "nation-1",
+      team: () => null,
+      type: () => PlayerType.Nation,
+    } as unknown as PlayerView;
+
+    themeProvider.reset(themeSettings);
+    const quickHumanHex = themeProvider
+      .current()
+      .territoryColor(humanPlayer)
+      .toHex();
+    const quickNationHex = themeProvider
+      .current()
+      .territoryColor(nationPlayer)
+      .toHex();
+    expect(QUICK_PLAY_HUMAN_COLORS).toContain(quickHumanHex);
+    expect(QUICK_PLAY_NATION_COLORS).toContain(quickNationHex);
+    expect(themeProvider.current().focusedBorderColor().toHex()).toBe(
+      "#ffffff",
+    );
+
+    themeProvider.reset();
+    expect(themeProvider.current().focusedBorderColor().toHex()).toBe(
+      "#e6e6e6",
+    );
   });
 });
