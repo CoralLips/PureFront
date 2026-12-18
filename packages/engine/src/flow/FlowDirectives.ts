@@ -4,9 +4,11 @@ export interface PushDirective {
   readonly id: number;
   readonly ownerID: number;
   readonly targetID: number; // 0 = TerraNullius, >0 = Player smallID
-  readonly aimTile: TileRef | undefined;
-  readonly aimX: number;
-  readonly aimY: number;
+  aimTile: TileRef | undefined;
+  aimX: number;
+  aimY: number;
+  /** Real departure shore. Follows the lead contact as the frontier moves. */
+  sourceTile?: TileRef;
   /** Locked concentration in [0, 1] at order issuance. */
   readonly focus: number;
   budgetInitial: number;

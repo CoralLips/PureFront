@@ -1,5 +1,6 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import type { Player } from "../game/Game";
+import { FlowSupply } from "./FlowSupply";
 import { FlowTopology } from "./FlowTopology";
 
 export const MIXED_OWNER = -1;
@@ -16,6 +17,7 @@ export const MIXED_OWNER = -1;
  * times. There are no off-map attack troop pools or secondary regional ledgers.
  */
 export class FlowField {
+  readonly supply = new FlowSupply(this);
   readonly map: GameMap;
   readonly cellOwner: Int16Array;
   readonly cellTroops: Float64Array;
@@ -524,6 +526,7 @@ export class FlowField {
    */
   afterTileOwnerChange(tile: TileRef, oldID: number, newID: number): void {
     if (oldID === newID) return;
+    this.supply.change(tile, oldID, newID);
     const c = this.topo.tileToCell[tile];
     if (c < 0) return;
     if (newID > 0) {

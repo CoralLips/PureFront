@@ -113,8 +113,6 @@ export class FlowEngine {
     const ownerID = owner.smallID();
     this.field.syncFromPlayerLedger(owner);
     const totalMass = this.field.totalMass(ownerID);
-    const budget = Math.max(0, Math.min(totalMass, Math.floor(budgetTroops)));
-    if (budget < 1) return undefined;
 
     const map = this.game.map();
     const validAim =
@@ -127,6 +125,19 @@ export class FlowEngine {
     const aimX = validAim !== undefined ? map.x(validAim) : 0;
     const aimY = validAim !== undefined ? map.y(validAim) : 0;
     const focus = Math.max(0, Math.min(1, focusStrength / 100));
+    const { supply } = this.field;
+    const sourceTile =
+      validAim === undefined
+        ? undefined
+        : supply.departure(owner, targetID, validAim);
+    if (validAim !== undefined && sourceTile === undefined) return undefined;
+    const labels = sourceTile === undefined ? undefined : supply.track(owner);
+    const available =
+      labels && sourceTile !== undefined
+        ? (supply.regions(owner, labels).get(labels[sourceTile])?.mass ?? 0)
+        : totalMass;
+    const budget = Math.min(available, Math.floor(budgetTroops));
+    if (budget < 1) return undefined;
 
     let list = this.pushesByPlayer.get(ownerID);
     if (!list) {
@@ -134,41 +145,31 @@ export class FlowEngine {
       this.pushesByPlayer.set(ownerID, list);
     }
 
-    // If clicking right near an existing directive against the same target with
-    // matching focus, stack budget cleanly onto it so repeated clicks naturally
-    // deepen the same push wave (still capped at owner total mass).
-    if (validAim !== undefined) {
-      for (const existing of list) {
-        if (
-          existing.targetID === targetID &&
-          Math.abs(existing.focus - focus) < 0.05 &&
-          existing.aimTile !== undefined &&
-          (existing.aimX - aimX) * (existing.aimX - aimX) +
-            (existing.aimY - aimY) * (existing.aimY - aimY) <=
-            18 * 18
-        ) {
-          existing.budgetInitial += budget;
-          existing.budgetRemaining = Math.min(
-            totalMass,
-            existing.budgetRemaining + budget,
-          );
-          existing.idleTicks = 0;
-          return existing;
-        }
-      }
-    } else if (focus <= 0.01) {
-      // Uniform 0% broad attack without specific aim: reinforce existing broad order.
-      for (const existing of list) {
-        if (existing.targetID === targetID && existing.focus <= 0.01) {
-          existing.budgetInitial += budget;
-          existing.budgetRemaining = Math.min(
-            totalMass,
-            existing.budgetRemaining + budget,
-          );
-          existing.idleTicks = 0;
-          return existing;
-        }
-      }
+    for (const existing of list) {
+      if (
+        existing.targetID !== targetID ||
+        Math.abs(existing.focus - focus) >= 0.05
+      )
+        continue;
+      if (validAim !== undefined && sourceTile !== undefined) {
+        if (!supply.reinforce(owner, existing, sourceTile, validAim)) continue;
+      } else if (
+        existing.aimTile !== undefined ||
+        focus > 0.01 ||
+        existing.focus > 0.01
+      )
+        continue;
+
+      // Keep true spend (initial - remaining) unchanged, including when
+      // the order is already at local capacity. Do not restart the clock.
+      const added = Math.max(
+        0,
+        Math.min(budget, available - existing.budgetRemaining),
+      );
+      existing.budgetInitial += added;
+      existing.budgetRemaining += added;
+      existing.idleTicks = 0;
+      return existing;
     }
 
     const dir: PushDirective = {
@@ -176,6 +177,7 @@ export class FlowEngine {
       ownerID,
       targetID,
       aimTile: validAim,
+      sourceTile,
       aimX,
       aimY,
       focus,
@@ -273,7 +275,13 @@ export class FlowEngine {
       }
     }
 
-    this.stampHoldDisk(hold, tile, ownerID, radius);
+    this.stampHoldDisk(
+      hold,
+      tile,
+      ownerID,
+      radius,
+      this.field.supply.track(owner),
+    );
     return hold;
   }
 
@@ -288,6 +296,7 @@ export class FlowEngine {
     center: TileRef,
     ownerID: number,
     radius: number,
+    labels?: Readonly<Uint32Array>,
   ): void {
     const map = this.game.map();
     const cx = map.x(center);
@@ -305,6 +314,7 @@ export class FlowEngine {
         if (dx * dx + dy * dy > r2) continue;
         const t = map.ref(x, y);
         if (map.ownerID(t) !== ownerID) continue;
+        if (labels && labels[t] !== labels[center]) continue;
         const c = this.topo.tileToCell[t];
         if (c < 0) continue;
         hold.tiles.add(t);
@@ -361,6 +371,9 @@ export class FlowEngine {
     const oldID = previous.isPlayer() ? previous.smallID() : 0;
     const newID = owner ? owner.smallID() : 0;
     if (oldID > 0) {
+      const pushes = this.pushesByPlayer.get(oldID);
+      if (pushes)
+        for (const push of pushes) this.field.supply.displace(push, tile);
       const holds = this.holdsByPlayer.get(oldID);
       if (holds) {
         for (const h of holds) h.tiles.delete(tile);

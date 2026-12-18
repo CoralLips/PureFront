@@ -129,6 +129,7 @@ export class FlowCombat {
     for (const [ownerID, directives] of pushesByPlayer) {
       const attacker = playerByID.get(ownerID);
       if (!attacker) continue;
+      const labels = this.field.supply.labels(attacker);
       for (const dir of directives) {
         if (dir.budgetRemaining < MIN_COST) continue;
         if (dir.aimTile !== undefined && map.ownerID(dir.aimTile) === ownerID)
@@ -138,6 +139,7 @@ export class FlowCombat {
           dir,
           map,
           getComponentKey,
+          labels,
         );
         if (
           !line.length ||
@@ -452,14 +454,19 @@ export class FlowCombat {
     dir: PushDirective,
     map: GameMap,
     getComponentKey: (tile: TileRef, ownerID: number) => number,
+    labels?: Readonly<Uint32Array>,
   ): FrontContact[] {
     const ownerID = attacker.smallID();
+    const source = dir.sourceTile;
+    if (source !== undefined && map.ownerID(source) !== ownerID) return [];
     const targetID = dir.targetID;
     const raw: { src: TileRef; dst: TileRef; dist: number }[] = [];
     let minDist = Infinity;
 
     attacker.borderTiles().forEach((src) => {
       if (map.ownerID(src) !== ownerID) return;
+      if (labels && source !== undefined && labels[src] !== labels[source])
+        return;
       const n = map.neighbors4(src, this.nbuf);
       for (let i = 0; i < n; i++) {
         const dst = this.nbuf[i];
@@ -485,8 +492,9 @@ export class FlowCombat {
     let anchorX = dir.aimX;
     let anchorY = dir.aimY;
     const focus = dir.aimTile === undefined ? 0 : dir.focus;
+    const nearest = raw.find((c) => c.dist === minDist)!;
+    if (source !== undefined) dir.sourceTile = nearest.src;
     if (focus && !dir.arrived) {
-      const nearest = raw.find((c) => c.dist === minDist)!;
       anchorX = map.x(nearest.dst);
       anchorY = map.y(nearest.dst);
       dir.breachX = anchorX;

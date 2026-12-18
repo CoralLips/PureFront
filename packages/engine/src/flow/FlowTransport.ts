@@ -40,6 +40,7 @@ export class FlowTransport {
   private readonly cellListBuf: Int32Array;
   private readonly scratchMass: Float64Array;
   private readonly scratchTiles: Int32Array;
+  private readonly representative: Uint32Array;
   private readonly scratchCellOwnerFlag: Uint8Array;
   private readonly deltaMass: Float64Array;
   private readonly outScratch: Float64Array;
@@ -65,6 +66,7 @@ export class FlowTransport {
     this.cellListBuf = new Int32Array(n);
     this.scratchMass = new Float64Array(n);
     this.scratchTiles = new Int32Array(n);
+    this.representative = new Uint32Array(n);
     this.scratchCellOwnerFlag = new Uint8Array(n);
     this.deltaMass = new Float64Array(n);
     this.outScratch = new Float64Array(64);
@@ -94,6 +96,53 @@ export class FlowTransport {
       const holds = holdsByPlayer.get(id);
       this.stepPlayer(player, cells, pushes, holds);
     }
+  }
+
+  private pressureLimits(
+    totalMass: number,
+    tiles: number,
+    pushes?: readonly PushDirective[],
+    holds?: readonly HoldDirective[],
+  ) {
+    const hasPushes = !!pushes?.length;
+    const hasHolds = !!holds?.length;
+    const meanDensity = totalMass / tiles;
+    // Compute aggregate pull strength & sink density cap.
+    // 0% uniform push hydrates border to ~1.18x (never piles whole country into 1 strip).
+    // 100% concentrated push funnels up to ~3.8x into the breach spearhead.
+    let pushBudget = 0;
+    let maxPushFocus = 0;
+    if (hasPushes) {
+      for (let i = 0; i < pushes.length; i++) {
+        const p = pushes[i];
+        if (p.budgetRemaining > 0) {
+          pushBudget += p.budgetRemaining;
+          if (p.focus > maxPushFocus) maxPushFocus = p.focus;
+        }
+      }
+    }
+    let holdShare = 0;
+    if (hasHolds) {
+      for (let i = 0; i < holds.length; i++) {
+        if (holds[i].share > holdShare) holdShare = holds[i].share;
+      }
+    }
+    const pushPull =
+      hasPushes && totalMass > 0
+        ? Math.min(0.85, Math.max(0.18, (pushBudget / totalMass) * 1.1))
+        : 0;
+    const pullFraction = Math.max(pushPull, holdShare);
+    const rearFloorDensity = meanDensity * Math.max(0.15, 1 - pullFraction);
+
+    const pushCapRatio = 1.18 + 2.62 * maxPushFocus; // 1.18x at 0%, 3.80x at 100%
+    const maxSinkDensity =
+      meanDensity *
+      Math.max(
+        hasPushes ? pushCapRatio : 1,
+        hasHolds ? FLOW_MAX_HOLD_DENSITY_RATIO : 1,
+      );
+
+    return { rearFloorDensity, maxSinkDensity };
   }
 
   private stepPlayer(
@@ -130,6 +179,7 @@ export class FlowTransport {
         const m = cellTroops[c];
         this.scratchMass[c] = m;
         this.scratchTiles[c] = tiles;
+        this.representative[c] = topo.cellTiles[topo.cellTileOffset[c]];
         this.scratchCellOwnerFlag[c] = 1; // homogeneous owned
         const d = tiles > 0 ? m / tiles : 0;
         if (d < minD) minD = d;
@@ -145,6 +195,7 @@ export class FlowTransport {
         for (let k = start; k < end; k++) {
           const t = topo.cellTiles[k];
           if (map.ownerID(t) === id) {
+            this.representative[c] = t;
             const tm = tileTroops[t];
             m += tm;
             tiles++;
@@ -197,43 +248,46 @@ export class FlowTransport {
       }
     }
 
-    // Compute aggregate pull strength & sink density cap.
-    // 0% uniform push hydrates border to ~1.18x (never piles whole country into 1 strip).
-    // 100% concentrated push funnels up to ~3.8x into the breach spearhead.
-    let pushBudget = 0;
-    let maxPushFocus = 0;
-    if (hasPushes) {
-      for (let i = 0; i < pushes.length; i++) {
-        const p = pushes[i];
-        if (p.budgetRemaining > 0) {
-          pushBudget += p.budgetRemaining;
-          if (p.focus > maxPushFocus) maxPushFocus = p.focus;
+    const labels = hasDirectives ? field.supply.labels(player) : undefined;
+    const limits = this.pressureLimits(totalMass, totalTiles, pushes, holds);
+    // Aggregate over actual connected land only. Mixed cells cut into
+    // independent pieces exchange through exact pixel pairs below.
+    const localLimits = labels ? new Map<number, typeof limits>() : undefined;
+    if (labels && localLimits) {
+      const regions = field.supply.regions(player, labels);
+      if (pushes)
+        for (const p of pushes) {
+          if (p.sourceTile === undefined) continue;
+          const mass =
+            map.ownerID(p.sourceTile) === id
+              ? (regions.get(labels[p.sourceTile])?.mass ?? 0)
+              : 0;
+          // A newly severed front loses access to the rear, not to spent progress.
+          if (mass < p.budgetRemaining) {
+            p.budgetInitial -= p.budgetRemaining - mass;
+            p.budgetRemaining = mass;
+          }
         }
+      for (const [label, region] of regions) {
+        const localPushes = pushes?.filter(
+          (p) => p.sourceTile === undefined || labels[p.sourceTile] === label,
+        );
+        const localHolds = holds?.filter((h) => labels[h.anchorTile] === label);
+        localLimits.set(
+          label,
+          this.pressureLimits(
+            region.mass,
+            region.tiles,
+            localPushes,
+            localHolds,
+          ),
+        );
       }
     }
-    let holdShare = 0;
-    if (hasHolds) {
-      for (let i = 0; i < holds.length; i++) {
-        if (holds[i].share > holdShare) holdShare = holds[i].share;
-      }
-    }
-    const pushPull = hasPushes
-      ? Math.min(0.85, Math.max(0.18, (pushBudget / totalMass) * 1.1))
-      : 0;
-    const pullFraction = Math.max(pushPull, holdShare);
-    const rearFloorDensity = meanDensity * Math.max(0.15, 1 - pullFraction);
-
-    const pushCapRatio = 1.18 + 2.62 * maxPushFocus; // 1.18x at 0%, 3.80x at 100%
-    const maxSinkDensity =
-      meanDensity *
-      Math.max(
-        hasPushes ? pushCapRatio : 1,
-        hasHolds ? FLOW_MAX_HOLD_DENSITY_RATIO : 1,
-      );
 
     // Build geodesic potential field over owned cells if any directive is active.
     const potStamp = hasDirectives
-      ? this.buildPotentialField(id, cellList, cellCount, pushes, holds)
+      ? this.buildPotentialField(id, cellList, cellCount, pushes, holds, labels)
       : 0;
 
     const blockSize = topo.blockSize;
@@ -277,6 +331,10 @@ export class FlowTransport {
         const uTiles = this.scratchTiles[u];
         if (uTiles <= 0 || uMass <= 1e-9) continue;
 
+        const { rearFloorDensity, maxSinkDensity } =
+          labels && localLimits
+            ? (localLimits.get(labels[this.representative[u]]) ?? limits)
+            : limits;
         const uDensity = uMass / uTiles;
         const uPot =
           hasDirectives && this.visitedStamp[u] === potStamp
@@ -440,6 +498,7 @@ export class FlowTransport {
           hasPushes ? pushes : undefined,
           hasHolds ? holds : undefined,
           map,
+          labels,
         );
       }
     }
@@ -623,6 +682,7 @@ export class FlowTransport {
     pushes: readonly PushDirective[] | undefined,
     holds: readonly HoldDirective[] | undefined,
     map: FlowField["map"],
+    labels?: Readonly<Uint32Array>,
   ): void {
     const { topo, tileTroops } = this.field;
     const start = topo.cellTileOffset[cell];
@@ -643,16 +703,23 @@ export class FlowTransport {
     }
     if (ownedCount <= 1) return;
 
-    let pushMask = false;
-    const pushTargets = new Set<number>();
-    if (pushes) {
-      for (let i = 0; i < pushes.length; i++) {
-        if (pushes[i].budgetRemaining > 0) {
-          pushTargets.add(pushes[i].targetID);
-          pushMask = true;
+    const pushMask = !!pushes?.length;
+    // Adjacent pixels of this owner always have the same label, including
+    // when a single macro cell spans both banks of an enemy cut.
+    const pushing = (src: TileRef, target: number) => {
+      if (pushes)
+        for (const p of pushes) {
+          if (
+            p.budgetRemaining > 0 &&
+            p.targetID === target &&
+            (!labels ||
+              p.sourceTile === undefined ||
+              labels[src] === labels[p.sourceTile])
+          )
+            return true;
         }
-      }
-    }
+      return false;
+    };
 
     for (let iter = 0; iter < MIXED_PIXEL_SUBSTEPS; iter++) {
       for (let i = 0; i < len; i++) this.mixedDelta[i] = 0;
@@ -671,7 +738,7 @@ export class FlowTransport {
             if (
               map.isLand(nb) &&
               !map.isImpassable(nb) &&
-              pushTargets.has(map.ownerID(nb))
+              pushing(t, map.ownerID(nb))
             ) {
               tTouchesTarget = true;
               break;
@@ -710,7 +777,7 @@ export class FlowTransport {
               if (
                 map.isLand(nn) &&
                 !map.isImpassable(nn) &&
-                pushTargets.has(map.ownerID(nn))
+                pushing(nb, map.ownerID(nn))
               ) {
                 nbTouches = true;
                 break;
@@ -765,6 +832,7 @@ export class FlowTransport {
     cellCount: number,
     pushes: readonly PushDirective[] | undefined,
     holds: readonly HoldDirective[] | undefined,
+    labels?: Readonly<Uint32Array>,
   ): number {
     const stamp = ++this.stamp;
     const { field, potential, visitedStamp, queue } = this;
@@ -807,6 +875,12 @@ export class FlowTransport {
 
         for (let i = 0; i < cellCount; i++) {
           const c = cellList[i];
+          if (
+            labels &&
+            push.sourceTile !== undefined &&
+            labels[this.representative[c]] !== labels[push.sourceTile]
+          )
+            continue;
           if (!this.cellTouchesTarget(c, ownerID, push.targetID, map)) continue;
           touching.push(c);
           if (push.aimTile !== undefined) {

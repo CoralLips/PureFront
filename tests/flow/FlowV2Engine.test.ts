@@ -116,6 +116,175 @@ async function flowBoard({
 }
 
 describe("FlowV2 spatial troop flow engine", () => {
+  it("cuts off the rear mid-order and restores access when the bridge reopens", async () => {
+    const { west, east, flow, tile, tick, regionMass, assertConserved } =
+      await flowBoard();
+    const push = () =>
+      flow.issuePush(west, east.smallID(), 180000, tile(150, 40), 100)!;
+    const d = push();
+    tick(2);
+    for (let x = 0; x < 100; x++) east.conquer(tile(x, 100));
+    const south = () => regionMass(west, (_x, y) => y > 100);
+    const held = south();
+    const north = regionMass(west, (_x, y) => y < 100);
+    tick(3);
+    expect(south()).toBeCloseTo(held, 5);
+    expect(d.budgetRemaining).toBeLessThanOrEqual(north);
+    west.conquer(tile(40, 100));
+    expect(push().id).toBe(d.id);
+    expect(d.budgetRemaining).toBeGreaterThan(north);
+    assertConserved();
+  });
+
+  it("retreats an order with its front instead of losing it on a one-pixel counter", async () => {
+    const { west, east, flow, tile, tick, assertConserved } = await flowBoard();
+    const d = flow.issuePush(west, east.smallID(), 80000, tile(145, 80), 100)!;
+    const before = west.troops();
+    east.conquer(tile(99, 80));
+    tick(8);
+    expect(flow.activePushes(west.smallID()).map((p) => p.id)).toEqual([d.id]);
+    expect(d.budgetRemaining).toBeLessThan(80000);
+    expect(west.troops()).toBeLessThan(before);
+    assertConserved();
+  });
+
+  it("keeps a guard disk and its pull on the selected bank", async () => {
+    const { west, flow, tile, tick } = await flowBoard({
+      river: true,
+      westTroops: 199000,
+    });
+    const guard = flow.issueHold(west, tile(50, 98), 100000, 100, "quick")!;
+    expect(guard.tiles.has(tile(50, 101))).toBe(false);
+    tick(20);
+    expect(flow.field.tileDensity(tile(50, 101))).toBeCloseTo(10, 6);
+    expect(flow.field.tileDensity(tile(50, 98))).toBeGreaterThan(10);
+  });
+
+  it("follows the deeper aim of simultaneous same-lane clicks in either order", async () => {
+    const run = async (xs: number[]) => {
+      const { west, east, flow, tile, tick } = await flowBoard();
+      for (const x of xs)
+        flow.issuePush(
+          west,
+          east.smallID(),
+          120000 / xs.length,
+          tile(x, 100),
+          100,
+        );
+      tick(10);
+      expect(flow.activePushes(west.smallID())).toHaveLength(1);
+      return [west.numTilesOwned(), west.troops(), east.troops()];
+    };
+    const single = await run([152]);
+    expect(await run([130, 141, 152])).toEqual(single);
+    expect(await run([152, 141, 130])).toEqual(single);
+  });
+
+  it("ignores shoreline on the far side of a river, even with troops standing there", async () => {
+    const run = async (emptySouth: boolean) => {
+      const { west, flow, g, tile, tick, regionMass, assertConserved } =
+        await flowBoard({ river: true, empty: true, westTroops: 199000 });
+      if (emptySouth) {
+        west.tiles().forEach((t) => {
+          if (g.y(t) > 100) flow.field.addTileMass(t, west.smallID(), -10);
+        });
+        flow.field.syncToPlayerLedger(west);
+      }
+      const south = () => regionMass(west, (_x, y) => y > 100);
+      const start = south();
+      const order = flow.issuePush(west, 0, 5000, tile(125, 50), 0)!;
+      const gains = [];
+      for (let i = 0; i < 2; i++) {
+        tick(10);
+        gains.push(west.numTilesOwned() - 19900);
+        expect(south()).toBeCloseTo(start, 6);
+        expect(flow.field.tileDensity(tile(99, 140))).toBeCloseTo(
+          emptySouth ? 0 : 10,
+          6,
+        );
+        expect(order.budgetRemaining).toBeCloseTo(5000 - 16 * gains[i], 6);
+        assertConserved();
+      }
+      return gains;
+    };
+    expect(await run(true)).toEqual([180, 266]);
+    expect(await run(false)).toEqual([180, 266]);
+  });
+
+  it("separates nearby attacks across a one pixel river and caps each budget locally", async () => {
+    const { west, east, flow, tile, tick, assertConserved } = await flowBoard({
+      river: true,
+      westTroops: 199000,
+    });
+    const north = flow.issuePush(
+      west,
+      east.smallID(),
+      180000,
+      tile(112, 96),
+      100,
+    )!;
+    const south = flow.issuePush(
+      west,
+      east.smallID(),
+      180000,
+      tile(112, 104),
+      100,
+    )!;
+    expect(north.id).not.toBe(south.id);
+    expect(north.budgetRemaining).toBeCloseTo(100000);
+    expect(south.budgetRemaining).toBeCloseTo(99000);
+    tick(10);
+    expect(north.budgetRemaining).toBeLessThan(100000);
+    expect(south.budgetRemaining).toBeLessThan(99000);
+    assertConserved();
+  });
+
+  it("cannot create phantom spending or speed up a point order by clicking at the cap", async () => {
+    const run = async (repeat: boolean) => {
+      const { west, flow, tile, tick, assertConserved } = await flowBoard({
+        empty: true,
+        westTroops: 50000,
+      });
+      const push = () => flow.issuePush(west, 0, 50000, tile(145, 100), 100)!;
+      const a = push();
+      tick(5);
+      const spent = a.budgetInitial - a.budgetRemaining;
+      if (repeat) for (let n = 0; n < 5; n++) expect(push().id).toBe(a.id);
+      expect(a.budgetInitial - a.budgetRemaining).toBeCloseTo(spent, 6);
+      tick(10);
+      assertConserved();
+      return [west.numTilesOwned(), west.troops()];
+    };
+    expect(await run(true)).toEqual(await run(false));
+  });
+
+  it.each([50, 100])(
+    "reinforces the same advancing line at focus %i without swallowing a flank",
+    async (focus) => {
+      const run = async (offset: number) => {
+        const { west, east, flow, tile, tick, assertConserved } =
+          await flowBoard();
+        const push = (x: number, y: number) =>
+          flow.issuePush(west, east.smallID(), 40000, tile(x, y), focus)!;
+        const first = push(130, 100);
+        tick(2);
+        expect(push(130 + offset, 100).id).toBe(first.id);
+        tick(2);
+        expect(push(130 + 2 * offset, 100).id).toBe(first.id);
+        tick(6);
+        expect(flow.activePushes(west.smallID())).toHaveLength(1);
+        expect(first.budgetInitial).toBe(120000);
+        expect(push(152, 145).id).not.toBe(first.id);
+        assertConserved();
+        return west.numTilesOwned() - 20000;
+      };
+      const repeat = await run(0);
+      expect(Math.abs((await run(11)) - repeat)).toBeLessThanOrEqual(
+        repeat * 0.05,
+      );
+    },
+  );
+
   it("Invariant: 1-pixel river inside an 8x8 block never leaks troops across water", async () => {
     // y=100 cuts right through the middle of 8x8 block row 12 (y=96..103).
     const { west, flow, tick, order, regionMass, assertConserved } =
