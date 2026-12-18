@@ -44,6 +44,10 @@ export class FocusedAttackQueue {
     return this.origin;
   }
 
+  get approach(): Readonly<Uint32Array> | undefined {
+    return this.route;
+  }
+
   get frontRadius(): number {
     return this.radius;
   }

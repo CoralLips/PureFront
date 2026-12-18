@@ -27,6 +27,7 @@ import {
   type AttackLogicInput,
   garrisonContrast,
 } from "../configuration/EngineConfig";
+import { AttackImpl } from "../game/AttackImpl";
 import { Attack, Execution, Game, Player } from "../game/Game";
 import { retryQuickEnclosure, settleQuickGate } from "../game/QuickEnclosures";
 import { execSnapshotType } from "../snapshot/ExecutionSnapshot";
@@ -175,6 +176,7 @@ export class AttackExecution implements Execution {
     );
 
     if (front) flow?.register(this.attack, front);
+    if (this.attack instanceof AttackImpl) this.attack.bindLabelQueue(focus);
 
     if (this.sourceTile !== null) {
       this.addNeighbors(this.sourceTile);
@@ -678,6 +680,8 @@ export class AttackExecution implements Execution {
       this.targetSmallID = s.target;
     }
     this.attack = s.attack === null ? null : r.attack(s.attack);
+    if (this.active && this.attack instanceof AttackImpl)
+      this.attack.bindLabelQueue(focusedQueue(this.toConquer));
     // Scratch buffers, overwritten before every read.
     this.nbuf = [0, 0, 0, 0];
     this.nbuf2 = [0, 0, 0, 0];

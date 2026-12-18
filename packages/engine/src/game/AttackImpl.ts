@@ -16,10 +16,12 @@ import type {
 import { Attack, Player } from "./Game";
 import { GameImpl } from "./GameImpl";
 import { PlayerImpl } from "./PlayerImpl";
+import { type LabelQueue, quickFrontLabel } from "./QuickFrontLabel";
 
 export class AttackImpl implements Attack {
   private _isActive = true;
   private _borderSize = 0;
+  private labelQueue?: LabelQueue;
   public _retreating = false;
   public _retreated = false;
 
@@ -115,10 +117,25 @@ export class AttackImpl implements Attack {
     }
   }
 
+  // The execution owns the queue and rebinds this read-only view on restore.
+  bindLabelQueue(queue: LabelQueue | undefined) {
+    if (
+      queue?.focusStrength &&
+      this._mg.config().quickPlay &&
+      this._target.isPlayer()
+    )
+      this.labelQueue = queue;
+  }
+
   // Returns the top 2 clustered positions of the attack's border.
   // If the second cluster is too small, only returns the largest one.
   clusteredPositions(): TileRef[] {
-    const head = this._mg.troopFlow?.focusedPosition(this);
+    const flow = this._mg.troopFlow;
+    if (flow && this.labelQueue) {
+      const tile = quickFrontLabel(this._mg.map(), this, this.labelQueue, flow);
+      return tile === undefined ? [] : [tile];
+    }
+    const head = flow?.focusedPosition(this);
     if (head !== undefined) return [head];
     if (this._borderSize === 0) {
       const tile = this.sourceTile();

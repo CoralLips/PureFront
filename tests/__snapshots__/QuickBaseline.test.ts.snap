@@ -11,7 +11,7 @@ exports[`quick-play behavior at the refactor boundary > breakout 1`] = `
   "defender": 19134,
   "lastSnapshot": "599ff583400c962086fb12542eca673b6209774bbc56e80232c0766df82cfb49",
   "spent": 6688.8563232693095,
-  "trace": "451fe4d119771f6ada331aa822ca4a7e5f621ec7f0f5294ec28648d934287309",
+  "trace": "3b76042b648e721f7500f499b549d048adbe899ad353b5250fe8f3c664e114db",
 }
 `;
 
@@ -41,7 +41,7 @@ exports[`quick-play behavior at the refactor boundary > flank 1`] = `
   "defender": 19249.6,
   "lastSnapshot": "3bf33e441fed2334151ee9eb115e050d4e1c72e8853891a5b12cd0759139905c",
   "spent": 7113.266820268274,
-  "trace": "ed4685e50f9e8a03f200916a0af5889ea67d44151126fc27d24171bc8713b55d",
+  "trace": "206e64704642a82a6ee1908755f6abf94d5cfce8b8790e4e458fe2d28d66f955",
 }
 `;
 
@@ -56,7 +56,7 @@ exports[`quick-play behavior at the refactor boundary > focused 1`] = `
   "defender": 19169,
   "lastSnapshot": "406e2295560da6c155be34bd22f28867e9cb588dd99468b5e8e59fe95b44178e",
   "spent": 6667.383589521654,
-  "trace": "35bee70ca080fe595f9053724ec2a9ab775072dfd710e7703436c3057523d262",
+  "trace": "13d4c147dc74b18abc4d6b76e539d552db4fb7a7aef4dd48e0f527186bf375ba",
 }
 `;
 
@@ -71,7 +71,7 @@ exports[`quick-play behavior at the refactor boundary > held 1`] = `
   "defender": 19557.4,
   "lastSnapshot": "885a7a340ba5e0251b9bdce96502a24eb782acbab47bab8958b8ae0190c7fe6c",
   "spent": 6019.587534936322,
-  "trace": "f29794841b546181d4a49281fd6f8682135493f1b0faaf34ab7814f49b8dc3e2",
+  "trace": "a743aef7b5509c7596d78c4768fb2eb651988e703364a98403de80597ae61904",
 }
 `;
 
@@ -86,7 +86,7 @@ exports[`quick-play behavior at the refactor boundary > line 1`] = `
   "defender": 19504.8,
   "lastSnapshot": "9824397b9fca7004f7213381ab98d284966be385b530dbf2f3287a410d20b67a",
   "spent": 6159.80238438947,
-  "trace": "9f41e0e1d91ca9abfdda6668fdbc09e15f14e95cb30a35748a131696f101cef1",
+  "trace": "3c989c3287307562a96dec7f7a431724a758f27ef2a972d34d39e03224759945",
 }
 `;
 
@@ -101,7 +101,7 @@ exports[`quick-play behavior at the refactor boundary > live-slider 1`] = `
   "defender": 19169,
   "lastSnapshot": "bea19b3d16f9bc21cc147687d007f2477380c484573dcb24ece4e48ea9f1375f",
   "spent": 6667.383589521654,
-  "trace": "7733c789b7b3156be7fa9b07051652ff1d08ada7ca99775e79d1fe395cb8fe37",
+  "trace": "b9d2d250e0e4fe9208be095975ddb5ea1a67703f50f0f33d98fa1b70057a9172",
 }
 `;
 
@@ -131,7 +131,7 @@ exports[`quick-play behavior at the refactor boundary > split 1`] = `
   "defender": 19161,
   "lastSnapshot": "f68d35fda4dfa6f6f3fd6676dd5335dbb84e7b96b21072e9c552b40f1c16d54e",
   "spent": 6731.568622930489,
-  "trace": "27eac0ba2773ec13af5be364d9c4fee766d8bd91db846bfc7bd7401c52af7e09",
+  "trace": "7952a712704df7bfe646c8e654ec59b0e2d2e9ae2d51ea7db719a8dd62c13683",
 }
 `;
 

@@ -1,4 +1,5 @@
-import { Cell } from "@openfront/engine-api/game/GameTypes";
+import { Cell, PlayerType } from "@openfront/engine-api/game/GameTypes";
+import type { AttackUpdate } from "@openfront/engine-api/game/GameUpdates";
 import { renderTroops } from "@openfront/engine-lib/Format";
 import { EventBus } from "@openfront/shared/EventBus";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -94,16 +95,28 @@ describe("attack troop labels", () => {
 
   function setup(quickPlay = true) {
     const eventBus = new EventBus();
-    const attacks = [{ id: "push", targetID: 2, troops: 10_000 }];
+    const attacks: AttackUpdate[] = [
+      {
+        id: "push",
+        attackerID: 1,
+        targetID: 2,
+        troops: 10_000,
+        retreating: false,
+      },
+    ];
+    const incoming: AttackUpdate[] = [];
     const positions = vi.fn(async () => front(20));
     const game = {
       quickPlay,
       myPlayer: () => ({
         outgoingAttacks: () => attacks,
-        incomingAttacks: () => [],
+        incomingAttacks: () => incoming,
         attackClusteredPositions: positions,
       }),
-      playerBySmallID: () => ({ isPlayer: () => true }),
+      playerBySmallID: () => ({
+        isPlayer: () => true,
+        type: () => PlayerType.Human,
+      }),
     };
     const draw = vi.fn<(labels: AttackTroopLabel[]) => void>();
     const controller = new AttackingTroopsController(
@@ -113,7 +126,7 @@ describe("attack troop labels", () => {
       { setAttackTroopLabels: draw } as unknown as MapRenderer,
     );
     controller.init();
-    return { controller, attacks, positions, draw, eventBus };
+    return { controller, attacks, incoming, positions, draw, eventBus };
   }
 
   test("shows each quick-play contact immediately, even on opposite sides of a ring", async () => {
@@ -161,7 +174,7 @@ describe("attack troop labels", () => {
 
   test("removes just the finished push while the other position is pending", async () => {
     const { controller, attacks, positions, draw } = setup();
-    attacks.push({ id: "second", targetID: 2, troops: 800 });
+    attacks.push({ ...attacks[0], id: "second", troops: 800 });
     positions.mockResolvedValueOnce([
       ...front(20),
       { id: "second", positions: [new Cell(150, 30)] },
@@ -173,6 +186,39 @@ describe("attack troop labels", () => {
     controller.tick();
     expect(draw.mock.lastCall?.[0]).toMatchObject([{ x: 20, y: 90 }]);
     await flush();
+  });
+
+  test("hides both withdrawing sides immediately, including during a pending poll", async () => {
+    const { controller, attacks, incoming, positions, draw } = setup();
+    incoming.push({
+      id: "counter",
+      attackerID: 2,
+      targetID: 1,
+      troops: 800,
+      retreating: false,
+    });
+    const both = [
+      ...front(20),
+      { id: "counter", positions: [new Cell(150, 30)] },
+    ];
+    positions.mockResolvedValue(both);
+    controller.tick();
+    await flush();
+    expect(draw.mock.lastCall?.[0]).toHaveLength(2);
+
+    let reply!: (value: typeof both) => void;
+    positions.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+    controller.tick();
+    attacks[0].retreating = true;
+    controller.tick();
+    expect(draw.mock.lastCall?.[0]).toMatchObject([{ x: 150, y: 30 }]);
+    incoming[0].retreating = true;
+    controller.tick();
+    expect(draw).toHaveBeenLastCalledWith([]);
+    reply(both);
+    await flush();
+    expect(draw).toHaveBeenLastCalledWith([]);
+    expect(positions).toHaveBeenCalledTimes(2);
   });
 
   test("retains the 200 ms poll and smooth movement in classic games", async () => {

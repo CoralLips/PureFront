@@ -2,9 +2,9 @@
  * AttackingTroopsController — pushes attack troop labels to the WebGL
  * WorldTextPass. Replaces the DOM-based AttackingTroopsOverlay.
  *
- * Classic games interpolate between worker polls. In quick play the active
- * front can move between opposite sides of a ring in one tick, so show the
- * actual contact each tick without drawing a path across the interior.
+ * Classic games interpolate between worker polls. Quick play shows the
+ * worker's live contact directly so a change of front never draws a path
+ * across water or the interior of a ring.
  */
 import { Cell, PlayerType } from "@openfront/engine-api/game/GameTypes";
 import { renderTroops } from "@openfront/engine-lib/Format";
@@ -116,7 +116,8 @@ export class AttackingTroopsController implements Controller {
 
     // Outgoing: only label attacks targeting another player.
     for (const attack of myPlayer.outgoingAttacks()) {
-      if (!attack.targetID) continue;
+      if (!attack.targetID || (this.game.quickPlay && attack.retreating))
+        continue;
       const defender = this.game.playerBySmallID(attack.targetID);
       if (!defender || !defender.isPlayer()) continue;
       activeIDs.add(attack.id);
@@ -125,6 +126,7 @@ export class AttackingTroopsController implements Controller {
 
     // Incoming: only label attacks coming from another player; skip tribes.
     for (const attack of myPlayer.incomingAttacks()) {
+      if (this.game.quickPlay && attack.retreating) continue;
       const attacker = this.game.playerBySmallID(attack.attackerID);
       if (
         !attacker ||
