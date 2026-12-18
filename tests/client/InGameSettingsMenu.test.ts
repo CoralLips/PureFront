@@ -15,9 +15,11 @@ import {
   SettingsModal,
   ShowSettingsModalEvent,
 } from "../../src/client/hud/layers/SettingsModal";
+import { AlternateViewEvent } from "../../src/client/InputHandler";
 import { PauseGameIntentEvent } from "../../src/client/Transport";
 import "../../src/client/UserSettingModal";
 import type { UserSettingModal } from "../../src/client/UserSettingModal";
+import { UserSettings } from "../../src/client/UserSettings";
 import type { GameView } from "../../src/client/view";
 
 type TestMenu = SettingsModal & { updateComplete: Promise<unknown> };
@@ -268,7 +270,7 @@ describe("in-game menu opens the shared settings modal", () => {
     ]);
   });
 
-  it("omits unavailable controls only for the running quick game", async () => {
+  it("renders a minimalist flat-pixel quick-play menu while preserving classic modal handoff", async () => {
     const config = {
       ...publicFfa,
       gameType: GameType.Singleplayer,
@@ -283,45 +285,59 @@ describe("in-game menu opens the shared settings modal", () => {
         quickPlay,
         config: () => ({ gameConfig: () => config, isReplay: () => false }),
       }) as unknown as GameView;
+    const userSettings = new UserSettings();
+    const altViews: boolean[] = [];
+    eventBus.on(AlternateViewEvent, (e) => altViews.push(e.alternateView));
+
     menu.game = game(true);
     await openMenu();
+
+    expect(menu.querySelector("[data-quick-settings]")).not.toBeNull();
+    expect(menu.querySelector("[data-open-settings]")).toBeNull();
     expect(menu.querySelector("[data-game-modifiers]")).toBeNull();
     expect(menu.textContent).not.toContain("user_setting.development_only");
-    openSettingsRow()!.click();
-    await settle();
-    expect(settings.querySelector("#alert-frame-toggle")).not.toBeNull();
-    expect(settings.querySelector("#anonymous-names-toggle")).toBeNull();
-    expect(
-      settings.querySelector("#alert-frame-toggle[description]"),
-    ).toBeNull();
-    expect(settings.querySelector("#attack-ratio-slider")).not.toBeNull();
-    expect(
-      settings.querySelector("#attacking-troops-overlay-toggle"),
-    ).not.toBeNull();
-    expect(
-      settings.querySelector(
-        "#cursor_cost_label-toggle, #snap-build-preview-toggle, #left-click-toggle",
-      ),
-    ).toBeNull();
-    expect(
-      settings.querySelector(
-        '[label="user_setting.nuke_alliance_safety_label"]',
-      ),
-    ).toBeNull();
 
-    settings.setActiveTab("keybinds");
+    const volumeSlider = menu.querySelector<HTMLInputElement>(
+      "[data-quick-volume]",
+    )!;
+    expect(volumeSlider).not.toBeNull();
+    volumeSlider.value = "35";
+    volumeSlider.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
-    const bind = (action: string) =>
-      settings.querySelector(`setting-keybind[action="${action}"]`);
-    for (const action of [
-      "groundAttack",
-      "retaliateAttack",
-      "attackRatioUp",
-      "pauseGame",
-      "zoomIn",
-    ]) {
-      expect(bind(action)).not.toBeNull();
-    }
+    expect(userSettings.audioVolume("master")).toBeCloseTo(0.35, 5);
+
+    const muteBtn = menu.querySelector<HTMLButtonElement>("[data-quick-mute]")!;
+    muteBtn.click();
+    await settle();
+    expect(userSettings.audioVolume("master")).toBe(0);
+    muteBtn.click();
+    await settle();
+    expect(userSettings.audioVolume("master")).toBeCloseTo(0.35, 5);
+
+    menu.querySelector<HTMLButtonElement>("[data-quick-terrain]")!.click();
+    await settle();
+    expect(altViews).toEqual([true]);
+
+    const initialTroopsOverlay = userSettings.attackingTroopsOverlay();
+    menu
+      .querySelector<HTMLButtonElement>("[data-quick-troops-overlay]")!
+      .click();
+    await settle();
+    expect(userSettings.attackingTroopsOverlay()).toBe(!initialTroopsOverlay);
+
+    const initialFps = userSettings.performanceOverlay();
+    menu.querySelector<HTMLButtonElement>("[data-quick-fps]")!.click();
+    await settle();
+    expect(userSettings.performanceOverlay()).toBe(!initialFps);
+
+    const controlsSection = menu.querySelector("[data-quick-controls]");
+    expect(controlsSection).not.toBeNull();
+    expect(controlsSection!.textContent).toContain("quick_play.ctrl_focus_key");
+    expect(controlsSection!.textContent).toContain("quick_play.ctrl_ratio_key");
+    expect(menu.querySelector("[data-quick-exit]")!).not.toBeNull();
+
+    // Switching back to a classic game restores full modifiers, dev tools,
+    // and the 4-tab #game-settings modal handoff.
     const unavailable = [
       "buildCity",
       "buildMenuModifier",
@@ -331,21 +347,9 @@ describe("in-game menu opens the shared settings modal", () => {
       "requestAlliance",
       "quickChat",
     ];
-    for (const action of unavailable) expect(bind(action)).toBeNull();
-
-    settings.setActiveTab("graphics");
-    await settle();
-    expect(settings.querySelector("#hud-opacity-slider")).not.toBeNull();
-    expect(settings.querySelector("graphics-preset-selector")).not.toBeNull();
-    expect(settings.textContent).not.toContain(
-      "user_setting.graphics_preset_desc",
-    );
-    expect(settings.querySelector("#graphics-advanced-toggle")).toBeNull();
-    settings.close();
-    await settle();
-    expect(menu.querySelector("[data-game-modifiers]")).toBeNull();
     menu.game = game(false);
     await settle();
+    expect(menu.querySelector("[data-quick-settings]")).toBeNull();
     expect(menu.querySelector("[data-disabled-units]")).not.toBeNull();
     expect(menu.querySelector("[data-modifier-tags]")).not.toBeNull();
     expect(menu.querySelector("[data-host-cheats]")).not.toBeNull();
@@ -359,6 +363,8 @@ describe("in-game menu opens the shared settings modal", () => {
     ).not.toBeNull();
     settings.setActiveTab("keybinds");
     await settle();
+    const bind = (action: string) =>
+      settings.querySelector(`setting-keybind[action="${action}"]`);
     for (const action of unavailable) expect(bind(action)).not.toBeNull();
   });
 
