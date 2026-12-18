@@ -135,29 +135,35 @@ export class ControlPanel extends LitElement implements Controller {
       delete this.uiState.focusStrength;
     }
     this.onAttackRatioSettingChanged();
-    this.eventBus.on(TutorialHighlightEvent, (e) => {
-      this._tutorialHighlight = e.target;
-    });
-    this.eventBus.on(AttackRatioEvent, (event) => {
-      let newAttackRatio = this.attackRatio + event.attackRatio / 100;
-
-      if (newAttackRatio < 0.01) {
-        newAttackRatio = 0.01;
-      }
-
-      if (newAttackRatio > 1) {
-        newAttackRatio = 1;
-      }
-
-      if (newAttackRatio === 0.11 && this.attackRatio === 0.01) {
-        // If we're changing the ratio from 1%, then set it to 10% instead of 11% to keep a consistency
-        newAttackRatio = 0.1;
-      }
-
-      this.attackRatio = newAttackRatio;
-      this.onAttackRatioChange(this.attackRatio);
-    });
+    this.eventBus.off(TutorialHighlightEvent, this.onTutorialHighlight);
+    this.eventBus.off(AttackRatioEvent, this.onAttackRatio);
+    this.eventBus.on(TutorialHighlightEvent, this.onTutorialHighlight);
+    this.eventBus.on(AttackRatioEvent, this.onAttackRatio);
   }
+
+  private readonly onTutorialHighlight = (e: TutorialHighlightEvent) => {
+    this._tutorialHighlight = e.target;
+  };
+
+  private readonly onAttackRatio = (event: AttackRatioEvent) => {
+    let newAttackRatio = this.attackRatio + event.attackRatio / 100;
+
+    if (newAttackRatio < 0.01) {
+      newAttackRatio = 0.01;
+    }
+
+    if (newAttackRatio > 1) {
+      newAttackRatio = 1;
+    }
+
+    if (newAttackRatio === 0.11 && this.attackRatio === 0.01) {
+      // If we're changing the ratio from 1%, then set it to 10% instead of 11% to keep a consistency
+      newAttackRatio = 0.1;
+    }
+
+    this.attackRatio = newAttackRatio;
+    this.onAttackRatioChange(this.attackRatio);
+  };
 
   tick() {
     if (!this._isVisible && !this.game.inSpawnPhase()) {
@@ -365,6 +371,8 @@ export class ControlPanel extends LitElement implements Controller {
   disconnectedCallback() {
     super.disconnectedCallback();
     this.eventBus?.off(FocusStrengthEvent, this.onFocusStep);
+    this.eventBus?.off(TutorialHighlightEvent, this.onTutorialHighlight);
+    this.eventBus?.off(AttackRatioEvent, this.onAttackRatio);
     globalThis.removeEventListener(
       `${USER_SETTINGS_CHANGED_EVENT}:settings.attackRatio`,
       this.onAttackRatioSettingChanged,

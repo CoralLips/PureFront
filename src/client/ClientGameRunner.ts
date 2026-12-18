@@ -65,6 +65,7 @@ import {
   showGLGate,
   trackGLInit,
 } from "./render/gl";
+import { applyQuickPlayVisualStyle } from "./render/gl/QuickPlayVisualStyle";
 import { ALL_UNIT_TYPES, UnitState } from "./render/types";
 import { versionedPathForMismatchedGame } from "./ServerList";
 import { audioMixer, initAudioMixer } from "./sound/AudioMixer";
@@ -763,6 +764,9 @@ async function createClientGame(
     // right colors on the first build.
     const resolveRenderSettings = (): RenderSettings => {
       const settings = createRenderSettings();
+      if (config.quickPlay) {
+        applyQuickPlayVisualStyle(settings);
+      }
       applyGraphicsOverrides(settings, userSettings.graphicsOverrides());
       return settings;
     };

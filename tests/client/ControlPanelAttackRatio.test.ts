@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventBus } from "@openfront/shared/EventBus";
 import "../../src/client/hud/layers/ControlPanel";
 import type { ControlPanel } from "../../src/client/hud/layers/ControlPanel";
+import { AttackRatioEvent } from "../../src/client/InputHandler";
 import type { UIState } from "../../src/client/UIState";
 import { UserSettings } from "../../src/client/UserSettings";
 import type { GameView } from "../../src/client/view";
@@ -128,5 +129,13 @@ describe("control-panel attack ratio", () => {
     expect(() => fresh.onAttackRatioChange(0.3)).not.toThrow();
 
     fresh.remove();
+  });
+
+  it("does not duplicate AttackRatioEvent listeners when init() runs repeatedly", () => {
+    panel.init();
+
+    panel.eventBus.emit(new AttackRatioEvent(10));
+
+    expect(uiState.attackRatio).toBeCloseTo(0.3);
   });
 });

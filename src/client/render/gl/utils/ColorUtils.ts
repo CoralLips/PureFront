@@ -97,6 +97,7 @@ export interface TerrainColorOverrides {
   plainsColor?: readonly [number, number, number];
   highlandColor?: readonly [number, number, number];
   mountainColor?: readonly [number, number, number];
+  flat?: boolean;
 }
 
 export function encodeTerrainTile(
@@ -131,7 +132,32 @@ export function encodeTerrainTile(
   // Impassable terrain: render as the map background colour so it blends
   // with the area outside the map quad. Must match the clear colour in
   // Renderer.ts drawBaseLayer() (settings.terrain.backgroundColor).
-  if (isLand && magnitude === 31) {
+  if (colors?.flat === true) {
+    if (isLand && magnitude === 31) {
+      [r, g, b] = terrainColors.peak;
+    } else if (isLand && isShoreline) {
+      [r, g, b] = terrainColors.sand;
+    } else if (isLand) {
+      if (magnitude < 10) {
+        [r, g, b] = terrainColors.plains;
+      } else if (magnitude < 20) {
+        [r, g, b] = terrainColors.highland;
+      } else {
+        [r, g, b] = terrainColors.mountain;
+      }
+    } else if (isShoreline) {
+      const base = oceanColor ?? DEEP_WATER_BASE;
+      r = Math.round(0.75 * base[0] + 63.75);
+      g = Math.round(0.75 * base[1] + 63.75);
+      b = Math.round(0.75 * base[2] + 63.75);
+    } else {
+      const base = terrainColors.ocean;
+      const step = magnitude < 5 ? 0 : 12;
+      r = Math.max(0, base[0] - step);
+      g = Math.max(0, base[1] - step);
+      b = Math.max(0, base[2] - step);
+    }
+  } else if (isLand && magnitude === 31) {
     [r, g, b] = terrainColors.peak;
   } else if (isLand && isShoreline) {
     [r, g, b] = terrainColors.sand;
