@@ -153,6 +153,11 @@ export interface Attack {
   borderSize(): number;
   // Target tiles this attack is about to fight over.
   borderTiles(): ReadonlySet<TileRef>;
+  // Read-only deployment and pending cells of an aimed quick-play order.
+  readonly focusedQueue?: {
+    readonly source: TileRef | null;
+    forEachCandidate(visit: (tile: TileRef) => void): void;
+  };
   clusteredPositions(): TileRef[];
 }
 

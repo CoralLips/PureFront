@@ -127,6 +127,10 @@ export class AttackImpl implements Attack {
       this.labelQueue = queue;
   }
 
+  get focusedQueue() {
+    return this.labelQueue;
+  }
+
   // Returns the top 2 clustered positions of the attack's border.
   // If the second cluster is too small, only returns the largest one.
   clusteredPositions(): TileRef[] {

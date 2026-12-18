@@ -9,6 +9,12 @@ import type { QuickLandTraversal } from "./QuickLandTraversal";
 import { QuickLineIntercept } from "./QuickLineIntercept";
 import type { Front } from "./QuickTroopFlowSchema";
 
+// Cardinal travel on each side of the line, independent of zoom and force.
+const LOCAL_REACH = 10;
+// Retain the old correction window for a moving column leaving a small
+// enclave. It never applies to two fresh launches or separate fronts.
+const NARROW_EXIT_REACH = 2 * LOCAL_REACH - 1;
+
 // One anchor per active order. Front geometry owns no reserve or pacing data.
 export class QuickFrontTracker {
   readonly fronts = new Map<Attack, Front>();
@@ -17,6 +23,7 @@ export class QuickFrontTracker {
   private readonly survivors = new Map<Attack, Map<Attack, number>>();
   private readonly lines = new Map<Attack, QuickLineIntercept>();
   private readonly map: GameMap;
+  private readonly passable = (tile: TileRef) => !this.map.isImpassable(tile);
 
   constructor(
     private readonly game: Game,
@@ -113,7 +120,13 @@ export class QuickFrontTracker {
   // advance. For a delayed click, require a live contact within one step
   // of travel along friendly land. A point queue's border set alone can
   // include untouched contacts along the entire mainland.
-  reinforcement(owner: Player, target: number, tile: TileRef, payer?: Attack) {
+  reinforcement(
+    owner: Player,
+    target: number,
+    tile: TileRef,
+    strength: number,
+    payer?: Attack,
+  ) {
     let best = Infinity;
     let match: { attack: Attack; origin: TileRef } | undefined;
     for (const attack of payer ? [payer] : owner.outgoingAttacks()) {
@@ -126,14 +139,23 @@ export class QuickFrontTracker {
       )
         continue;
       const front = this.fronts.get(attack);
-      if (!front || !this.supplies(attack, tile)) continue;
+      const combat = attack.target().isPlayer();
+      if (
+        !front ||
+        (combat && front.strength !== strength) ||
+        !this.supplies(attack, tile)
+      )
+        continue;
       if (!payer) {
-        const reach = attack.target().isPlayer()
-          ? combatStride(attack.troops())
-          : MARCH_DISTANCE;
-        this.land.flood(owner.smallID(), tile, reach);
+        const reach = combat ? combatStride(attack.troops()) : MARCH_DISTANCE;
+        this.land.flood(
+          owner.smallID(),
+          tile,
+          reach,
+          combat ? this.passable : undefined,
+        );
         if (
-          front.strength === 100 &&
+          (combat ? front.strength > 0 : front.strength === 100) &&
           this.land.marks[front.origin] !== this.land.stamp
         )
           continue;
@@ -164,6 +186,78 @@ export class QuickFrontTracker {
     return match;
   }
 
+  // The traversal scratch is shared by both banks. Keep the bounded result
+  // while checking the approach from the other side.
+  private localDistances(player: Player, aim: TileRef, limit: number) {
+    const count = this.land.flood(player.smallID(), aim, limit, this.passable);
+    const distances = new Map<TileRef, number>();
+    for (let i = 0; i < count; i++) {
+      const tile = this.land.order[i];
+      distances.set(tile, this.land.distance[tile]);
+    }
+    return distances;
+  }
+
+  // A partial order queues even untouched flanks. Follow its supplied
+  // breakthrough forward from the captured aim. Bounded lateral drift
+  // excludes parallel orders without limiting how far the tip can move.
+  private contactDistance(
+    other: Attack,
+    old: Front,
+    aim: TileRef,
+    click: TileRef,
+    enemy: ReadonlyMap<TileRef, number>,
+    home: ReadonlyMap<TileRef, number>,
+  ) {
+    const { land, map } = this;
+    const queue = other.focusedQueue;
+    if (!queue || queue.source === null) return Infinity;
+    const partial = old.strength < 100;
+    if (partial) {
+      const origin = queue.source;
+      const dx = map.x(aim) - map.x(origin),
+        dy = map.y(aim) - map.y(origin);
+      const across = (tile: TileRef) =>
+        Math.abs(
+          (map.x(tile) - map.x(origin)) * dy -
+            (map.y(tile) - map.y(origin)) * dx,
+        );
+      const width = LOCAL_REACH * Math.sqrt(dx * dx + dy * dy);
+      if (across(click) > width) return Infinity;
+      land.flood(
+        other.attacker().smallID(),
+        aim,
+        map.manhattanDist(aim, click) + LOCAL_REACH,
+        (tile) =>
+          this.passable(tile) &&
+          across(tile) <= width &&
+          (map.x(tile) - map.x(origin)) * dx +
+            (map.y(tile) - map.y(origin)) * dy >
+            0,
+      );
+    }
+    let best = Infinity;
+    queue.forEachCandidate((tile) => {
+      const distance = enemy.get(tile);
+      if (
+        distance === undefined ||
+        distance > LOCAL_REACH ||
+        distance >= best ||
+        !other.borderTiles().has(tile)
+      )
+        return;
+      const n = map.neighbors4(tile, land.sides);
+      for (let i = 0; i < n; i++) {
+        const edge = land.sides[i];
+        if (!home.has(edge)) continue;
+        if (partial && land.marks[edge] !== land.stamp) continue;
+        best = distance;
+        break;
+      }
+    });
+    return best;
+  }
+
   // A new order can reinforce one local wave. Troop count never gives it
   // permission to redirect a different front or disband a third one.
   merge(attack: Attack, reinforcement?: Attack): Attack {
@@ -177,7 +271,18 @@ export class QuickFrontTracker {
     const target = attack.target();
     const funded = attack.troops() >= landOccupationCost(TerrainType.Plains);
     const reach = Math.max(4, front.width * (1.5 - front.strength / 100));
-    if (front.strength > 0) {
+    let local: ReadonlyMap<TileRef, number> | undefined;
+    let home: ReadonlyMap<TileRef, number> | undefined;
+    if (front.strength > 0 && front.aim !== undefined && target.isPlayer()) {
+      local = this.localDistances(
+        target,
+        front.aim,
+        front.strength === 100 && front.width < LOCAL_REACH
+          ? NARROW_EXIT_REACH
+          : LOCAL_REACH,
+      );
+      home = this.localDistances(owner, front.origin, LOCAL_REACH);
+    } else if (front.strength > 0) {
       // The last paid cell may be on either shoulder of the same wave.
       this.land.flood(owner.smallID(), front.origin, 2 * front.width);
     }
@@ -187,6 +292,7 @@ export class QuickFrontTracker {
       if (
         other === attack ||
         other.target() !== target ||
+        !other.isActive() ||
         other.retreating() ||
         other.retreated()
       )
@@ -204,18 +310,48 @@ export class QuickFrontTracker {
         return other;
       }
       if (front.aim === undefined || old.aim === undefined) continue;
+      // Repeating the same objective keeps the original paid push, even if
+      // the border moved since its launch. The supply check above still applies.
       if (front.aim === old.aim) {
         closest = other;
         break;
       }
+      if (local && home) {
+        let distance = local.get(old.aim);
+        if (distance !== undefined) {
+          if (!home.has(old.origin)) continue;
+          // Preserve long-range aim corrections through the same narrow exit.
+          // Parallel launches on a long frontier always have the fixed radius.
+          if (distance > LOCAL_REACH) {
+            if (!old.age || old.width >= LOCAL_REACH) continue;
+            const range = Math.min(
+              this.map.manhattanDist(front.origin, old.aim),
+              this.map.manhattanDist(front.origin, front.aim),
+            );
+            if (distance > range / 3) continue;
+          }
+        } else if (
+          this.map.ownerID(old.aim) === owner.smallID() &&
+          this.supplies(other, old.aim)
+        ) {
+          distance = this.contactDistance(
+            other,
+            old,
+            old.aim,
+            front.aim,
+            local,
+            home,
+          );
+        } else continue;
+        if (distance < best) {
+          best = distance;
+          closest = other;
+        }
+        continue;
+      }
       // Nearby corrections should keep the paid wave and its progress.
       // Collinear clicks across a cut can still be separate objectives.
-      if (
-        this.land.marks[old.origin] !== this.land.stamp ||
-        (target.isPlayer() &&
-          !this.land.links.connected(target, old.aim, front.aim))
-      )
-        continue;
+      if (this.land.marks[old.origin] !== this.land.stamp) continue;
       const a = Math.sqrt(this.map.euclideanDistSquared(front.origin, old.aim));
       const b = Math.sqrt(
         this.map.euclideanDistSquared(front.origin, front.aim),

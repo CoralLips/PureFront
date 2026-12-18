@@ -163,6 +163,7 @@ export class AttackExecution implements Execution {
             this._owner,
             this.targetSmallID,
             focus.focusTile,
+            focus.focusStrength,
           )
         : undefined;
     if ((!focus && this.paint === "start") || (stale && !reinforcement)) {

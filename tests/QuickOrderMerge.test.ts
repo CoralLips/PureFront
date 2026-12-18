@@ -6,7 +6,9 @@ import {
 import { AttackExecution } from "@openfront/engine/execution/AttackExecution";
 import { RetreatExecution } from "@openfront/engine/execution/RetreatExecution";
 import { describe, expect, it } from "vitest";
+import { quickBoard } from "./util/QuickBoard";
 import { playerInfo, setup } from "./util/Setup";
+import { expectSnapshotRoundTrip } from "./util/Snapshot";
 import { UseRealAttackLogic } from "./util/TestConfig";
 
 const north = 36;
@@ -83,6 +85,313 @@ async function pocketArena() {
 }
 
 describe("quick-play order merging", () => {
+  it.each([1, 20, 60, 80, 100])(
+    "pays and advances as one push for corrections within ten steps (focus %i)",
+    async (strength) => {
+      async function push(split: boolean) {
+        const { west, east, order, tick, g } = await quickBoard();
+        order(west, 100, 100, split ? 40_000 : 120_000, strength);
+        if (split) {
+          order(west, 100, 108, 40_000, strength);
+          order(west, 100, 110, 40_000, strength);
+        }
+        tick();
+        const deployed = west.outgoingAttacks().map((a) => a.troops());
+        tick(10);
+        const area = west.numTilesOwned() - 20_000;
+        const tip = Math.max(...[...west.tiles()].map((t) => g.x(t))) - 99;
+        return {
+          deployed,
+          area,
+          tip,
+          home: west.troops(),
+          defender: east.troops(),
+          field: west.outgoingAttacks().map((a) => a.troops()),
+        };
+      }
+      const whole = await push(false);
+      if (strength === 100) expect(whole).toMatchObject({ area: 381, tip: 16 });
+      expect(await push(true)).toEqual(whole);
+    },
+  );
+
+  it("reinforces only the nearest aim within ten land steps", async () => {
+    const { west, order, tick } = await quickBoard();
+    order(west, 100, 100, 40_000);
+    order(west, 100, 116, 40_000);
+    order(west, 100, 110, 30_000);
+    order(west, 100, 90, 20_000);
+    tick();
+    expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+      60_000, 70_000,
+    ]);
+  });
+
+  it.each([
+    [2, 109, 60],
+    [2, 109, 80],
+    [2, 109, 100],
+    [18, 120, 60],
+    [18, 120, 80],
+    [18, 120, 100],
+  ])(
+    "reinforces the live edge after taking the aim and retains its withdrawal ID (tick %i, x %i, focus %i)",
+    async (wait, x, strength) => {
+      const { west, east, order, tick, g, tile, flow } = await quickBoard();
+      order(west, 100, 100, 40_000, strength);
+      tick(wait);
+      const [kept] = west.outgoingAttacks();
+      const before = kept.troops();
+      expect(g.owner(tile(100, 100))).toBe(west);
+      order(west, x, 100, 80_000, strength);
+      await expectSnapshotRoundTrip(g, "big_plains", 1);
+      // The new click is still hostile at dispatch. No stale-click payment.
+      expect(g.owner(tile(x, 100))).toBe(east);
+      expect(west.troops()).toBe(80_000);
+      expect(west.outgoingAttacks().map((a) => a.id())).toEqual([kept.id()]);
+      const [receipt] = flow.attackFeedback(west);
+      expect(receipt).toMatchObject({ attackID: kept.id(), reason: "merged" });
+      expect(kept.troops()).toBeCloseTo(before - receipt.spentTroops + 80_000);
+      g.addExecution(new RetreatExecution(west, kept.id()));
+      tick();
+      expect(kept.retreating()).toBe(true);
+      await expectSnapshotRoundTrip(g, "big_plains", 3);
+    },
+  );
+
+  it.each([60, 80, 100])(
+    "keeps the original queue when near clicks arrive on successive turns (focus %i)",
+    async (strength) => {
+      const { west, order, tick, flow, g } = await quickBoard();
+      order(west, 100, 100, 40_000, strength);
+      tick();
+      const [original] = west.outgoingAttacks();
+      for (const y of [108, 110]) {
+        const before = original.troops();
+        order(west, 100, y, 40_000, strength);
+        tick();
+        const [receipt] = flow.attackFeedback(west);
+        expect(west.outgoingAttacks().map((a) => a.id())).toEqual([
+          original.id(),
+        ]);
+        expect(receipt.reason).toBe("merged");
+        expect(original.troops()).toBeCloseTo(
+          before + 40_000 - receipt.spentTroops,
+        );
+      }
+      await expectSnapshotRoundTrip(g, "big_plains", 6);
+    },
+  );
+
+  it.each([60, 80, 100])(
+    "matches the moving tip beyond the original aim's radius (focus %i)",
+    async (strength) => {
+      const { west, east, order, tick, g, tile } = await quickBoard();
+      order(west, 100, 100, 120_000, strength);
+      tick(11);
+      const [original] = west.outgoingAttacks();
+      let x = 100;
+      while (g.owner(tile(x, 100)) === west) x++;
+      expect(x - 100).toBeGreaterThan(10);
+      order(west, x + 5, 100, 40_000, strength);
+      tick();
+      expect(g.owner(tile(x + 5, 100))).toBe(east);
+      expect(west.outgoingAttacks().map((a) => a.id())).toEqual([
+        original.id(),
+      ]);
+    },
+  );
+
+  it("does not redirect a different focus to an order that just took the tile", async () => {
+    const { west, order, tick, flow, tile, g } = await quickBoard();
+    order(west, 170, 45, 100_000, 100);
+    tick();
+    order(west, 100, 45, 20_000, 80);
+    tick();
+    expect(g.owner(tile(100, 45))).toBe(west);
+    expect(west.troops()).toBe(100_000);
+    expect(flow.attackFeedback(west)).toContainEqual(
+      expect.objectContaining({
+        reason: "target_lost",
+        contactTile: tile(100, 45),
+      }),
+    );
+  });
+
+  it.each([60, 80, 100])(
+    "keeps distant aims distinct even when the old angular window is wide (focus %i)",
+    async (strength) => {
+      const { west, order, tick } = await quickBoard();
+      for (const row of [60, 76, 96]) order(west, 190, row, 40_000, strength);
+      tick();
+      expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+        40_000, 40_000, 40_000,
+      ]);
+    },
+  );
+
+  it.each([60, 80, 100])(
+    "does not confuse an untouched flank with an advancing head (focus %i)",
+    async (strength) => {
+      const { west, order, tick, g, tile } = await quickBoard();
+      order(west, 100, 100, 40_000, strength);
+      tick(4);
+      expect(g.owner(tile(100, 100))).toBe(west);
+      order(west, 105, 132, 40_000, strength);
+      tick();
+      expect(west.outgoingAttacks()).toHaveLength(2);
+    },
+  );
+
+  it.each([60, 80, 100])(
+    "does not absorb a separate flanking order sixteen rows away (focus %i)",
+    async (strength) => {
+      const { west, order, tick, g, tile, east } = await quickBoard();
+      order(west, 100, 100, 40_000, strength);
+      tick(2);
+      expect(g.owner(tile(100, 100))).toBe(west);
+      expect(g.owner(tile(100, 116))).toBe(east);
+      order(west, 100, 116, 40_000, strength);
+      tick();
+      expect(west.outgoingAttacks()).toHaveLength(2);
+    },
+  );
+
+  it.each([60, 80, 100])(
+    "does not reinforce an unrelated wave from a delayed click on the same shore (focus %i)",
+    async (strength) => {
+      const { west, order, tick, flow, tile } = await quickBoard();
+      order(west, 170, 20, 60_000, strength);
+      tick();
+      order(west, 100, 170, 20_000, strength);
+      west.conquer(tile(100, 170));
+      tick();
+      expect(west.troops()).toBe(140_000);
+      expect(flow.attackFeedback(west)).toContainEqual(
+        expect.objectContaining({
+          reason: "target_lost",
+          contactTile: tile(100, 170),
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ["mountain", 80],
+    ["mountain", 100],
+    ["broken bridge", 80],
+    ["broken bridge", 100],
+    ["island", 80],
+    ["island", 100],
+  ] as const)(
+    "does not join across a %s (focus %i)",
+    async (barrier, strength) => {
+      const { west, east, order, tick, g, tile } = await quickBoard();
+      const bridge = tile(101, 100);
+      for (let x = 100; x < 200; x++) {
+        const t = tile(x, 100);
+        if (barrier === "mountain") {
+          g.map().setMagnitude(t, 31);
+          continue;
+        }
+        if (barrier === "broken bridge" && t === bridge) continue;
+        east.relinquish(t);
+        g.setWater(t);
+      }
+      order(west, 101, 99, 40_000, strength);
+      if (barrier === "broken bridge") {
+        tick();
+        east.relinquish(bridge);
+        g.setWater(bridge);
+      }
+      order(west, 106, 101, 40_000, strength);
+      tick();
+      expect(west.outgoingAttacks()).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    [100, 0, 100],
+    [100, 2, 100],
+    [100, 2, 80],
+    [100, 2, 60],
+    [120, 0, 100],
+  ])(
+    "keeps adjacent channels separate despite a distant land bridge (x %i, wait %i, focus %i)",
+    async (aim, wait, strength) => {
+      const { west, east, order, tick, g, tile } = await quickBoard();
+      for (let x = 100; x < 150; x++) {
+        east.relinquish(tile(x, 100));
+        g.setWater(tile(x, 100));
+      }
+      order(west, aim, 99, 40_000, strength);
+      if (wait) tick(wait);
+      const next = wait ? 106 : aim;
+      expect(g.owner(tile(next, 101))).toBe(east);
+      order(west, next, 101, 80_000, strength);
+      tick();
+      expect(west.outgoingAttacks()).toHaveLength(2);
+      expect(west.outgoingAttacks()[1].troops()).toBe(80_000);
+    },
+  );
+
+  it("does not pull an untouched flank or a distant objective into an expanding wave", async () => {
+    const { west, order, tick } = await quickBoard();
+    order(west, 100, 100, 40_000);
+    tick(18);
+    order(west, 100, 130, 60_000);
+    order(west, 150, 100, 80_000);
+    tick();
+    expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+      expect.any(Number),
+      60_000,
+      80_000,
+    ]);
+  });
+
+  it("keeps close aims separate when the launching shores join only far inland", async () => {
+    const { west, order, tick, g, tile } = await quickBoard();
+    for (let x = 80; x < 100; x++) {
+      west.relinquish(tile(x, 100));
+      g.setWater(tile(x, 100));
+    }
+    order(west, 120, 99, 40_000);
+    order(west, 120, 101, 80_000);
+    tick();
+    expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+      40_000, 80_000,
+    ]);
+  });
+
+  it("keeps adjacent clicks against different opponents separate", async () => {
+    const { west, order, tick, g, tile } = await quickBoard();
+    const third = g.addPlayer(playerInfo("Third", PlayerType.Human));
+    third.conquer(tile(100, 101));
+    order(west, 100, 100, 40_000);
+    order(west, 100, 101, 80_000);
+    tick();
+    expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+      40_000, 80_000,
+    ]);
+  });
+
+  it.each([
+    [false, 95, 100],
+    [false, 60, 80],
+    [true, 100, 100],
+  ] as const)(
+    "leaves other nearby orders unchanged (vacant %s, focus %i and %i)",
+    async (empty, first, second) => {
+      const { west, order, tick } = await quickBoard({ empty });
+      order(west, 100, 100, 40_000, first);
+      order(west, 100, 101, 80_000, second);
+      tick();
+      expect(west.outgoingAttacks().map((a) => a.troops())).toEqual([
+        40_000, 80_000,
+      ]);
+    },
+  );
+
   it.each([0, 100])(
     "keeps enemy pockets across a one-tile wall separate only on directed orders (%i percent)",
     async (strength) => {

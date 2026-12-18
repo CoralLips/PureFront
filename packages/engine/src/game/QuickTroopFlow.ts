@@ -161,11 +161,17 @@ export class QuickTroopFlow {
     return this.tracker.preparedShare(attack, tile);
   }
 
-  reinforcement(owner: Player, target: number, tile: TileRef) {
+  reinforcement(
+    owner: Player,
+    target: number,
+    tile: TileRef,
+    strength: number,
+  ) {
     return this.tracker.reinforcement(
       owner,
       target,
       tile,
+      strength,
       this.occupation.capturedBy(tile),
     );
   }

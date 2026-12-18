@@ -47,7 +47,12 @@ export class QuickLandTraversal {
 
   // Use cardinal land paths, not straight-line circles. A one-cell bridge
   // taken between ticks stops a march on that very tick.
-  flood(id: number, from: TileRef, limit = Infinity) {
+  flood(
+    id: number,
+    from: TileRef,
+    limit = Infinity,
+    canEnter?: (tile: TileRef) => boolean,
+  ) {
     const { map } = this;
     const marks = this.#marks,
       order = this.#order,
@@ -57,7 +62,12 @@ export class QuickLandTraversal {
       marks.fill(0);
       this.#stamp = 1;
     }
-    if (map.ownerID(from) !== id || !map.isLand(from)) return 0;
+    if (
+      map.ownerID(from) !== id ||
+      !map.isLand(from) ||
+      (canEnter && !canEnter(from))
+    )
+      return 0;
     const stamp = this.#stamp;
     let tail = 1;
     order[0] = from;
@@ -73,7 +83,8 @@ export class QuickLandTraversal {
         if (
           marks[next] === stamp ||
           map.ownerID(next) !== id ||
-          !map.isLand(next)
+          !map.isLand(next) ||
+          (canEnter && !canEnter(next))
         )
           continue;
         marks[next] = stamp;
