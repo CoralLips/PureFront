@@ -10,7 +10,6 @@ import { render } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttacksDisplay } from "../../src/client/hud/layers/AttacksDisplay";
 import { renderTroopBar } from "../../src/client/hud/TroopBar";
-import { CancelAttackIntentEvent } from "../../src/client/Transport";
 import { GameView } from "../../src/client/view/GameView";
 import { setup } from "../util/Setup";
 import { UseRealAttackLogic } from "../util/TestConfig";
@@ -73,11 +72,8 @@ describe("FlowV2 push progress HUD & cancellation", () => {
     expect(bar?.style.transform).toBe("translateX(30%) scaleX(0.2)");
   });
 
-  it("renders FlowV2 push rows with cancel button and cancels via RetreatExecution with zero troop loss", async () => {
+  it("keeps AttacksDisplay free of discrete FlowV2 rows while RetreatExecution still cancels FlowV2 pushes cleanly", async () => {
     const bus = new EventBus();
-    const cancelled: string[] = [];
-    bus.on(CancelAttackIntentEvent, (ev) => cancelled.push(ev.attackID));
-
     const display = new AttacksDisplay();
     display.eventBus = bus;
     display.game = {
@@ -105,16 +101,9 @@ describe("FlowV2 push progress HUD & cancellation", () => {
     display.tick();
     await display.updateComplete;
 
-    const row = display.querySelector('[data-flow-push-order="flow:7"]');
-    expect(row).not.toBeNull();
-    expect(row?.textContent).toContain("Sardinia");
-    expect(row?.textContent).toContain("6.40K");
-    expect(row?.textContent).not.toContain("100%");
-
-    const cancelBtn = row?.querySelector("button");
-    expect(cancelBtn).not.toBeNull();
-    cancelBtn?.click();
-    expect(cancelled).toEqual(["flow:7"]);
+    // Pure water-flow HUD: no discrete per-click push rows above the control panel.
+    expect(display.querySelector("[data-flow-push-order]")).toBeNull();
+    expect(display.textContent?.trim()).toBe("");
 
     // Verify end-to-end cancellation inside FlowEngine via cancel_attack intent.
     const g = await setup(

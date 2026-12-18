@@ -6,7 +6,6 @@ import {
 import {
   AttackUpdate,
   GameUpdateType,
-  QuickPushOrderUpdate,
   UnitIncomingUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
 import { renderTroops } from "@openfront/engine-lib/Format";
@@ -47,7 +46,6 @@ export class AttacksDisplay extends LitElement implements Controller {
   @state() private incomingAttacks: AttackUpdate[] = [];
   @state() private outgoingAttacks: AttackUpdate[] = [];
   @state() private outgoingLandAttacks: AttackUpdate[] = [];
-  @state() private flowPushOrders: readonly QuickPushOrderUpdate[] = [];
   @state() private outgoingBoats: UnitView[] = [];
   @state() private incomingBoats: UnitView[] = [];
 
@@ -111,8 +109,6 @@ export class AttacksDisplay extends LitElement implements Controller {
     this.outgoingLandAttacks = myPlayer
       .outgoingAttacks()
       .filter((a) => a.targetID === 0);
-
-    this.flowPushOrders = this.game.quickPushOrders?.() ?? [];
 
     this.outgoingBoats = myPlayer
       .units()
@@ -458,55 +454,12 @@ export class AttacksDisplay extends LitElement implements Controller {
     );
   }
 
-  private renderFlowPushOrders() {
-    if (this.flowPushOrders.length === 0) return html``;
-
-    return this.flowPushOrders.map((order) => {
-      const targetName =
-        order.targetID === 0
-          ? translateText("help_modal.ui_wilderness")
-          : ((
-              this.game.playerBySmallID(order.targetID) as
-                | PlayerView
-                | undefined
-            )?.displayName() ?? "");
-      return html`
-        <div
-          data-flow-push-order=${order.id}
-          class="flex items-center gap-0.5 w-full bg-gray-800/92 backdrop-blur-sm sm:rounded-lg px-1.5 py-0.5 overflow-hidden"
-        >
-          <span
-            class="text-left text-aquarius inline-flex items-center gap-0.5 lg:gap-1 min-w-0"
-          >
-            <span class="inline-flex items-center shrink-0"
-              ><img
-                src="${soldierIcon}"
-                class="h-4 w-4"
-                style="filter: brightness(0) saturate(100%) invert(62%) sepia(80%) saturate(500%) hue-rotate(175deg) brightness(100%)"
-              />↑</span
-            ><span translate="no" class="ml-1 shrink-0"
-              >${renderTroops(order.remaining)}</span
-            >
-            <span class="truncate ml-1">${targetName}</span>
-          </span>
-          ${this.renderButton({
-            content: "❌",
-            onClick: () => this.emitCancelAttackIntent(order.id),
-            className: "ml-auto text-left shrink-0",
-            translate: false,
-          })}
-        </div>
-      `;
-    });
-  }
-
   render() {
     if (!this.active || !this._isVisible) {
       return html``;
     }
 
     const hasAnything =
-      this.flowPushOrders.length > 0 ||
       this.outgoingAttacks.length > 0 ||
       this.outgoingLandAttacks.length > 0 ||
       this.outgoingBoats.length > 0 ||
@@ -521,9 +474,9 @@ export class AttacksDisplay extends LitElement implements Controller {
       <div
         class="w-full mb-1 mt-1 sm:mt-0 pointer-events-auto grid grid-cols-2 gap-1 text-white text-sm lg:text-base max-h-[7rem] overflow-y-auto"
       >
-        ${this.renderFlowPushOrders()} ${this.renderOutgoingAttacks()}
-        ${this.renderOutgoingLandAttacks()} ${this.renderBoats()}
-        ${this.renderIncomingAttacks()} ${this.renderIncomingBoats()}
+        ${this.renderOutgoingAttacks()} ${this.renderOutgoingLandAttacks()}
+        ${this.renderBoats()} ${this.renderIncomingAttacks()}
+        ${this.renderIncomingBoats()}
       </div>
     `;
   }
