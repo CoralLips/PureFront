@@ -750,6 +750,56 @@ describe("InputHandler AutoUpgrade", () => {
           expect(tap).not.toHaveBeenCalled();
         },
       );
+
+      test("double-click own land immediately starts a quick fortified stroke without panning", () => {
+        down("mouse", 10);
+        vi.advanceTimersByTime(80);
+        up("mouse", 10);
+        expect(tap).toHaveBeenCalledOnce();
+        expect(paint).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(150);
+        down("mouse", 12);
+        expect(paint).toHaveBeenCalledExactlyOnceWith(12, "quick");
+
+        up("mouse", 12);
+        expect(tap).toHaveBeenCalledOnce();
+        expect(drag).not.toHaveBeenCalled();
+      });
+
+      test("double-click and drag paints a continuous defense line immediately", () => {
+        down("mouse", 10);
+        vi.advanceTimersByTime(60);
+        up("mouse", 10);
+
+        vi.advanceTimersByTime(120);
+        down("mouse", 10);
+        expect(paint).toHaveBeenCalledExactlyOnceWith(10, "quick");
+
+        move(35);
+        vi.advanceTimersByTime(100);
+        up("mouse", 50);
+
+        expect(paint.mock.calls).toEqual([
+          [10, "quick"],
+          [35, "move"],
+          [50, "move"],
+        ]);
+        expect(drag).not.toHaveBeenCalled();
+        expect(tap).toHaveBeenCalledOnce();
+      });
+
+      test("double-click outside own land emits normal taps and never paints", () => {
+        down("mouse", 120);
+        vi.advanceTimersByTime(60);
+        up("mouse", 120);
+        vi.advanceTimersByTime(120);
+        down("mouse", 120);
+        vi.advanceTimersByTime(60);
+        up("mouse", 120);
+        expect(paint).not.toHaveBeenCalled();
+        expect(tap).toHaveBeenCalledTimes(2);
+      });
     });
   });
 

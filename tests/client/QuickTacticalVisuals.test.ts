@@ -100,6 +100,14 @@ describe("QuickPlayTacticalOverlayController", () => {
     );
     eventBus.emit(
       new QuickTacticalVisualEvent({
+        kind: "guard_stroke",
+        tile: 18 as TileRef,
+        phase: "quick",
+        focusStrength: 100,
+      }),
+    );
+    eventBus.emit(
+      new QuickTacticalVisualEvent({
         kind: "callout",
         tile: 25 as TileRef,
         tone: "danger",
@@ -108,9 +116,10 @@ describe("QuickPlayTacticalOverlayController", () => {
     );
 
     const points = ctrl.getGuardPoints();
-    expect(points).toHaveLength(2);
+    expect(points).toHaveLength(3);
     expect(points[0].breakBefore).toBe(true);
     expect(points[1].breakBefore).toBe(false);
+    expect(points[2].breakBefore).toBe(true);
 
     const callouts = ctrl.getActiveCallouts();
     expect(callouts).toHaveLength(1);
