@@ -110,8 +110,10 @@ export class AttackExecution implements Execution {
 
   private reject(reason: QuickAttackReason, availableTroops?: number) {
     this.active = false;
-    if (this.paint === "start" || this.paint === "quick")
+    if (this.paint === "start" || this.paint === "quick") {
       this.mg.troopFlow?.interruptStroke(this._owner);
+      this.mg.flowV2?.interruptHoldStroke(this._owner);
+    }
     const tile = focusedQueue(this.toConquer)?.focusTile;
     if (tile !== undefined && !this.paint)
       this.mg.troopFlow?.feedback.reject(
@@ -142,6 +144,44 @@ export class AttackExecution implements Execution {
     this.targetSmallID = this.target.smallID();
 
     const focus = focusedQueue(this.toConquer);
+    // Spatial Flow V2: route all land push & defense orders directly into FlowEngine.
+    if (mg.flowV2 && this.sourceTile === null) {
+      if (this._owner === this.target) {
+        if (focus) {
+          const troops =
+            this.startTroops ?? mg.config().attackAmount(this._owner, this._owner);
+          mg.flowV2.issueHold(
+            this._owner,
+            focus.focusTile,
+            troops,
+            focus.focusStrength,
+            this.paint,
+          );
+        } else if (this.paint === "start" || this.paint === "quick") {
+          mg.flowV2.interruptHoldStroke(this._owner);
+        }
+        this.active = false;
+        return;
+      }
+      if (!this.canLaunch()) {
+        this.active = false;
+        return;
+      }
+      const budget =
+        this.startTroops ?? mg.config().attackAmount(this._owner, this.target);
+      const strength = focus?.focusStrength ?? 0;
+      const aim = focus?.focusTile;
+      mg.flowV2.issuePush(
+        this._owner,
+        this.targetSmallID,
+        budget,
+        aim,
+        strength,
+      );
+      this.updateRelation();
+      this.active = false;
+      return;
+    }
     if (
       focus &&
       !this.paint &&

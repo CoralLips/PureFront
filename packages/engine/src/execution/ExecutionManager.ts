@@ -71,7 +71,7 @@ export class Executor {
         const tile = intent.focusTile;
         if (
           player.type() !== PlayerType.Human ||
-          !this.mg.config().usesTroopFlow()
+          (!this.mg.config().usesTroopFlow() && !this.mg.config().usesFlowV2())
         ) {
           return intent.paint
             ? new NoOpExecution()

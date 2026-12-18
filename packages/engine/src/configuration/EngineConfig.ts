@@ -157,9 +157,10 @@ export class EngineConfig extends Config {
 
   private engineUnitInfoCache = new Map<UnitType, EngineUnitInfo>();
 
-  // This preset is local-only. Matching settings in an ordinary lobby must
-  // never change troop resolution or allow rallies in network games.
-  usesTroopFlow(): boolean {
+  /** Prototype toggle: route QuickPlay through the spatial FlowV2 kernel. */
+  flowV2 = true;
+
+  private isQuickSpatialPreset(): boolean {
     if (!this.quickPlay) return false;
     const config = this.gameConfig();
     return (
@@ -171,6 +172,16 @@ export class EngineConfig extends Config {
         config.disabledUnits?.includes(unit),
       )
     );
+  }
+
+  usesFlowV2(): boolean {
+    return this.flowV2 && this.isQuickSpatialPreset();
+  }
+
+  // This preset is local-only. Matching settings in an ordinary lobby must
+  // never change troop resolution or allow rallies in network games.
+  usesTroopFlow(): boolean {
+    return !this.flowV2 && this.isQuickSpatialPreset();
   }
 
   override disableAlliances(): boolean {

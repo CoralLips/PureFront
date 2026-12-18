@@ -87,6 +87,7 @@ import {
   Unit,
 } from "./Game";
 import { PlayerImpl } from "./PlayerImpl";
+import { FlowEngine } from "../flow/FlowEngine";
 import { settleQuickEnclosures } from "./QuickEnclosures";
 import {
   type QuickPlayRuntimeState,
@@ -149,6 +150,7 @@ export class GameImpl implements Game {
   private tileUpdatePairs: number[] = [];
   readonly quickRuntime: QuickPlayRuntimeState;
   troopFlow?: QuickTroopFlow;
+  flowV2?: FlowEngine;
   private viewResyncQueued = false;
   /** [smallID, tilesOwned, gold, troops] quads — see PlayerImpl.toUpdate. */
   private playerStatsQuads: number[] = [];
@@ -604,8 +606,11 @@ export class GameImpl implements Game {
     const firstChange = this.tileUpdatePairs.length;
     const checkEnclosures = this._config.quickPlay && !this.inSpawnPhase();
     if (checkEnclosures) {
-      if (!this.troopFlow && this._config.usesTroopFlow())
+      if (!this.flowV2 && this._config.usesFlowV2())
+        this.flowV2 = new FlowEngine(this);
+      else if (!this.troopFlow && this._config.usesTroopFlow())
         this.troopFlow = new QuickTroopFlow(this);
+      this.flowV2?.tick();
       this.troopFlow?.tick();
     }
     this.execs.forEach((e) => {
@@ -628,7 +633,8 @@ export class GameImpl implements Game {
     });
 
     if (checkEnclosures) {
-      if (this.troopFlow) this.troopFlow.finishTick();
+      if (this.flowV2) this.flowV2.finishTick();
+      else if (this.troopFlow) this.troopFlow.finishTick();
       else settleQuickEnclosures(this, this.tileUpdatePairs, firstChange);
     }
     this.removeInactiveExecutions();
@@ -890,6 +896,7 @@ export class GameImpl implements Game {
       throw Error(`cannot conquer impassable terrain`);
     }
     const previousOwner = this.owner(tile) as TerraNullius | PlayerImpl;
+    this.flowV2?.beforeTileChange(tile, previousOwner, owner);
     this.troopFlow?.beforeChange(tile, previousOwner, owner);
     if (previousOwner.isPlayer()) {
       previousOwner._lastTileChange = this._ticks;
@@ -902,6 +909,7 @@ export class GameImpl implements Game {
     owner._tiles.add(tile);
     owner._lastTileChange = this._ticks;
     owner._tileChangeVersion++;
+    this.flowV2?.afterTileChange(tile, previousOwner, owner);
     this.troopFlow?.changeOwner(tile, previousOwner, owner);
     this.updateBorders(tile);
     this._map.setFallout(tile, false);
@@ -917,6 +925,7 @@ export class GameImpl implements Game {
     }
 
     const previousOwner = this.owner(tile) as PlayerImpl;
+    this.flowV2?.beforeTileChange(tile, previousOwner);
     this.troopFlow?.beforeChange(tile, previousOwner);
     previousOwner._lastTileChange = this._ticks;
     previousOwner._tileChangeVersion++;
@@ -925,6 +934,7 @@ export class GameImpl implements Game {
 
     this._territoryVersion++;
     this._map.setOwnerID(tile, 0);
+    this.flowV2?.afterTileChange(tile, previousOwner);
     this.troopFlow?.changeOwner(tile, previousOwner);
     this.updateBorders(tile);
     this.recordTileUpdate(tile);

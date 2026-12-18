@@ -1,0 +1,36 @@
+import type { TileRef } from "@openfront/engine-api/game/GameMap";
+
+export interface PushDirective {
+  readonly id: number;
+  readonly ownerID: number;
+  readonly targetID: number; // 0 = TerraNullius, >0 = Player smallID
+  readonly aimTile: TileRef | undefined;
+  readonly aimX: number;
+  readonly aimY: number;
+  /** Locked concentration in [0, 1] at order issuance. */
+  readonly focus: number;
+  budgetInitial: number;
+  budgetRemaining: number;
+  /** True once aimTile is captured by ownerID; switches 100% orders to radial spill. */
+  arrived: boolean;
+  /** Consecutive ticks with zero eligible border contacts against targetID. */
+  idleTicks: number;
+  /** Anchored breach target for 100% focus before arrival. */
+  breachX: number;
+  breachY: number;
+  hasBreach: boolean;
+}
+
+export interface HoldDirective {
+  readonly id: number;
+  readonly ownerID: number;
+  anchorTile: TileRef;
+  readonly tiles: Set<TileRef>;
+  readonly cells: Set<number>;
+  /** Requested reserve share in (0, 0.7]. */
+  share: number;
+  age: number;
+  readonly holdTicks: number;
+  readonly kind: "guard" | "rally";
+  closed: boolean;
+}
