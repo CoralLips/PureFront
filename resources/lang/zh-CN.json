@@ -65,11 +65,9 @@
     "fb_heavy_defense": "撞上重兵防线",
     "fb_counter_clash": "遭敌反推拦截",
     "fb_cut_off": "补给已切断",
-    "fb_target_lost": "目标格已易主",
-    "fb_no_path": "此处无法直接进攻",
     "fb_breakthrough": "突破薄弱防线！",
     "fb_returned_troops": "{reason} · 退回 {troops} 兵",
-    "preview_interact_hint": "点击或拖动地图试划一笔"
+    "preview_interact_hint": "点涂陆地 · 实时势力推演"
   },
   "room_list": {
     "waiting": "等待房主开始",
