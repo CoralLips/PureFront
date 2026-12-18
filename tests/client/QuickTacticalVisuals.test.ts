@@ -206,6 +206,8 @@ describe("QuickPlayTacticalOverlayController", () => {
           { ...sample, reason: "completed", state: "ended" },
           { ...sample, reason: "merged" },
           { ...sample, reason: "advancing" },
+          { ...sample, reason: "target_lost" },
+          { ...sample, reason: "no_path" },
           { ...sample, reason: "heavy_defense", state: "ended" },
           { ...sample, reason: "breakthrough", advancedTiles: 0 },
           { ...sample, reason: "breakthrough", playerID: "enemy" },
@@ -242,7 +244,7 @@ describe("QuickPlayTacticalOverlayController", () => {
     ctrl.ingestViewData(
       {
         quickAttackFeedback: [
-          { ...sample, attackID: "fresh", contactTile: 58 as TileRef },
+          { ...sample, attackID: "fresh", contactTile: 70 as TileRef },
         ],
       },
       3100,
@@ -261,18 +263,18 @@ describe("QuickPlayTacticalOverlayController", () => {
     );
     expect(ctrl.getActiveCallouts(6199)).toHaveLength(0);
     ctrl.ingestViewData(
-      { quickAttackFeedback: [{ ...sample, contactTile: 10 as TileRef }] },
+      { quickAttackFeedback: [{ ...sample, contactTile: 6010 as TileRef }] },
       6200,
     );
     expect(ctrl.getActiveCallouts(6200)).toMatchObject([
-      { text: "quick_play.fb_heavy_defense", tile: 10 },
+      { text: "quick_play.fb_heavy_defense", tile: 6010 },
     ]);
     ctrl.destroy();
   });
 });
 
 describe("issueGroundOrder visual cue emission", () => {
-  it("sends a real attack without drawing a reticle and keeps guard, rally and rejection cues", async () => {
+  it("sends a real attack without drawing a reticle or rejection badge and keeps guard and rally cues", async () => {
     const quickBus = new EventBus();
     const orders: SendAttackIntentEvent[] = [];
     quickBus.on(SendAttackIntentEvent, (e) => orders.push(e));
@@ -347,7 +349,6 @@ describe("issueGroundOrder visual cue emission", () => {
     expect(events.map((e) => e.payload.kind)).toEqual([
       "guard_stroke",
       "rally_tap",
-      "callout",
     ]);
 
     // Classic mode emits zero QuickTacticalVisualEvent cues.

@@ -5,7 +5,6 @@ import type { GameRenderer } from "./hud/GameRenderer";
 import { QuickTacticalVisualEvent } from "./hud/QuickTacticalVisuals";
 import { modeCapabilities } from "./ModeCapabilities";
 import { SendAttackIntentEvent } from "./Transport";
-import { translateText } from "./Utils";
 import type { GameView, PlayerView } from "./view";
 
 export function guardTileAt(
@@ -98,19 +97,7 @@ export function issueGroundOrder(
     .actions(tile, null)
     .then((actions) => {
       if (!active()) return;
-      if (!actions.canAttack) {
-        if (selection && game.isLand(tile) && !game.isImpassable(tile)) {
-          eventBus.emit(
-            new QuickTacticalVisualEvent({
-              kind: "callout",
-              tile,
-              tone: "warn",
-              text: translateText("quick_play.fb_no_path"),
-            }),
-          );
-        }
-        return;
-      }
+      if (!actions.canAttack) return;
       const targetID = game.owner(tile).id();
       if (selection && selection.targetID !== targetID) return;
       sendOrder(targetID);

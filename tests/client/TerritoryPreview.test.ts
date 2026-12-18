@@ -80,7 +80,12 @@ describe("createPreviewSim", () => {
 
     // Valid passable land (6, 9)
     expect(sim.sparkAt(6, 9)).toBe(true);
-    expect(sim.owner[9 * sim.width + 6]).toBeGreaterThan(0);
+    const strokeFaction = sim.owner[9 * sim.width + 6];
+    expect(strokeFaction).toBeGreaterThan(0);
+
+    // Continuing a stroke across distant empty tiles keeps the same faction color.
+    expect(sim.sparkAt(18, 9, true)).toBe(true);
+    expect(sim.owner[9 * sim.width + 18]).toBe(strokeFaction);
   });
 
   it("restarts automatically when one faction dominates >82% of passable land", () => {

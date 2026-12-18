@@ -165,9 +165,9 @@ void main() {
       float armor = smoothstep(0.32, 0.78, d);
       int diag = (tc.x + tc.y) & 3;
       if (diag == 0) {
-        color.rgb *= 1.0 - 0.36 * armor;
+        color.rgb *= 1.0 - 0.26 * armor;
       } else if (diag == 2) {
-        color.rgb = mix(color.rgb, vec3(1.0, 0.96, 0.84), 0.24 * armor);
+        color.rgb = mix(color.rgb, vec3(1.0, 0.96, 0.84), 0.16 * armor);
       }
     }
 
@@ -175,7 +175,7 @@ void main() {
     if (d < -0.30) {
       float exposed = smoothstep(0.30, 0.78, -d);
       if ((tc.x & 1) == 0 && (tc.y & 1) == 0) {
-        color.rgb = mix(color.rgb, vec3(0.98, 0.99, 1.0), 0.42 * exposed);
+        color.rgb = mix(color.rgb, vec3(0.98, 0.99, 1.0), 0.30 * exposed);
       }
     }
   }

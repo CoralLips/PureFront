@@ -82,7 +82,7 @@ export interface PreviewSim {
   readonly height: number;
   readonly owner: Uint8Array;
   step(): void;
-  sparkAt(x: number, y: number): boolean;
+  sparkAt(x: number, y: number, continueStroke?: boolean): boolean;
   reset(nextSeed?: number): void;
   renderToImageData(out: Uint8ClampedArray): void;
 }
@@ -107,6 +107,7 @@ export function createPreviewSim(map: PreviewMapLike, seed = 1): PreviewSim {
   let currentSeed = seed;
   let stallTicks = 0;
   let clickCount = 0;
+  let strokeFaction = 0;
 
   const nextRand = () => {
     rng = (1664525 * rng + 1013904223) >>> 0;
@@ -119,6 +120,7 @@ export function createPreviewSim(map: PreviewMapLike, seed = 1): PreviewSim {
     owner.fill(0);
     counts.fill(0);
     stallTicks = 0;
+    strokeFaction = 0;
     for (let f = 1; f <= factions; f++) {
       frontiers[f].length = 0;
       boostQueue[f].length = 0;
@@ -261,14 +263,15 @@ export function createPreviewSim(map: PreviewMapLike, seed = 1): PreviewSim {
     stallTicks = anyProgress ? 0 : stallTicks + 1;
   };
 
-  const sparkAt = (x: number, y: number): boolean => {
+  const sparkAt = (x: number, y: number, continueStroke = false): boolean => {
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
     const center = y * w + x;
     if (!passable[center]) return false;
 
-    clickCount++;
-    // Pick the nearest existing faction if close, else cycle through palette.
-    let chosenFaction = owner[center];
+    // Keep one cohesive faction color across a single drag stroke;
+    // on a fresh click, pick the nearby owner or cycle the palette.
+    let chosenFaction =
+      continueStroke && strokeFaction > 0 ? strokeFaction : owner[center];
     if (chosenFaction === 0) {
       let bestDist = Infinity;
       for (let r = 1; r <= 6 && chosenFaction === 0; r++) {
@@ -291,8 +294,10 @@ export function createPreviewSim(map: PreviewMapLike, seed = 1): PreviewSim {
       }
     }
     if (chosenFaction === 0) {
+      clickCount++;
       chosenFaction = ((clickCount - 1) % factions) + 1;
     }
+    strokeFaction = chosenFaction;
 
     const radius = Math.max(2, Math.min(5, Math.round(Math.min(w, h) / 48)));
     for (let dy = -radius; dy <= radius; dy++) {
@@ -423,20 +428,20 @@ export class TerritoryPreview extends HTMLElement {
       };
 
       let dragging = false;
-      const handleSpark = (e: PointerEvent) => {
+      const handleSpark = (e: PointerEvent, continueStroke: boolean) => {
         const pt = pointToTile(e);
-        if (pt && sim.sparkAt(pt.x, pt.y)) {
+        if (pt && sim.sparkAt(pt.x, pt.y, continueStroke)) {
           paint();
         }
       };
       const onPointerDown = (e: PointerEvent) => {
         if (e.button !== 0) return;
         dragging = true;
-        handleSpark(e);
+        handleSpark(e, false);
       };
       const onPointerMove = (e: PointerEvent) => {
         if (!dragging || (e.buttons & 1) === 0) return;
-        handleSpark(e);
+        handleSpark(e, true);
       };
       const onPointerUp = () => {
         dragging = false;

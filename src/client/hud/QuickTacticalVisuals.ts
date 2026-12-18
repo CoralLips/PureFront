@@ -49,12 +49,12 @@ export interface TacticalCallout {
   createdAt: number;
 }
 
-const GUARD_LIFETIME_MS = 1300;
-const RALLY_LIFETIME_MS = 950;
+const GUARD_LIFETIME_MS = 520;
+const RALLY_LIFETIME_MS = 450;
 const CALLOUT_LIFETIME_MS = 1300;
 const CALLOUT_COOLDOWN_MS = 3000;
 const FRONT_QUIET_MS = 12_000;
-const FRONT_RADIUS = 8;
+const FRONT_RADIUS = 32;
 
 const TONE_COLOR: Record<CalloutTone, string> = {
   danger: "#f87171",
@@ -69,16 +69,14 @@ const REASON_CONFIG: Partial<
   heavy_defense: { key: "quick_play.fb_heavy_defense", tone: "danger" },
   counter_clash: { key: "quick_play.fb_counter_clash", tone: "warn" },
   cut_off: { key: "quick_play.fb_cut_off", tone: "danger" },
-  target_lost: { key: "quick_play.fb_target_lost", tone: "info" },
-  no_path: { key: "quick_play.fb_no_path", tone: "warn" },
   breakthrough: { key: "quick_play.fb_breakthrough", tone: "good" },
 };
 
 /**
- * Renders quick-play battlefield clarity cues on a dedicated viewport overlay:
- * - Immediate guard brush strokes and rallies
- * - Live guard/rally density anchors reported by the engine
- * - Floating reason badges when an attack stalls, gets cut off, or breaks through
+ * Renders restrained quick-play battlefield cues on a viewport overlay:
+ * - Brief guard brush strokes and rally pulse tints
+ * - High-signal floating callouts when fronts stall, get cut off, or break through
+ * Defense anchors remain stored for inspection without drawing map clutter.
  */
 export class QuickPlayTacticalOverlayController implements Controller {
   private canvas: HTMLCanvasElement | null = null;
@@ -207,7 +205,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
 
         const baseText = translateText(cfg.key);
         const text =
-          item.returnedTroops >= 10
+          item.reason === "cut_off" && item.returnedTroops >= 10
             ? translateText("quick_play.fb_returned_troops", {
                 reason: baseText,
                 troops: renderTroops(item.returnedTroops),
@@ -217,7 +215,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
       }
     }
 
-    if (this.anchors.length > 0 || this.callouts.length > 0) {
+    if (this.callouts.length > 0) {
       this.scheduleFrame();
     }
   }
@@ -297,8 +295,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
     const hasWork =
       this.guardPoints.length > 0 ||
       this.rallies.length > 0 ||
-      this.callouts.length > 0 ||
-      this.anchors.length > 0;
+      this.callouts.length > 0;
 
     if (!this.ctx || !this.canvas) return;
     if (!hasWork) {
@@ -325,7 +322,6 @@ export class QuickPlayTacticalOverlayController implements Controller {
     this.lastCleared = false;
 
     this.drawGuardStrokes(ctx, now);
-    this.drawAnchors(ctx);
     this.drawRallies(ctx, now);
     this.drawCallouts(ctx, now);
 
@@ -335,32 +331,21 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private drawGuardStrokes(ctx: CanvasRenderingContext2D, now: number) {
     if (!this.guardPoints.length) return;
     ctx.save();
-    ctx.lineCap = "square";
-    ctx.lineJoin = "miter";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     for (let i = 0; i < this.guardPoints.length; i++) {
       const pt = this.guardPoints[i];
       const alpha = Math.max(0, 1 - (now - pt.createdAt) / GUARD_LIFETIME_MS);
       const pos = this.worldToScreen(pt.tile);
-      const widthPx = 4 + ((100 - pt.strength) / 100) * 8;
+      const widthPx = 2.5 + ((100 - pt.strength) / 100) * 3.5;
       if (i > 0 && !pt.breakBefore) {
         const prev = this.worldToScreen(this.guardPoints[i - 1].tile);
-        ctx.strokeStyle = `rgba(251, 191, 36, ${(alpha * 0.72).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(251, 191, 36, ${(alpha * 0.48).toFixed(3)})`;
         ctx.lineWidth = widthPx;
         ctx.beginPath();
         ctx.moveTo(prev.x, prev.y);
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
-      }
-      if (i === this.guardPoints.length - 1) {
-        ctx.strokeStyle = `rgba(254, 243, 199, ${(alpha * 0.9).toFixed(3)})`;
-        ctx.lineWidth = 2;
-        const r = Math.max(6, widthPx * 0.9);
-        ctx.strokeRect(
-          Math.round(pos.x - r),
-          Math.round(pos.y - r),
-          Math.round(r * 2),
-          Math.round(r * 2),
-        );
       }
     }
     ctx.restore();
@@ -371,7 +356,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
     ctx.save();
     for (const rally of this.rallies) {
       const pos = this.worldToScreen(rally.tile);
-      const radius = 18;
+      const radius = 14;
       const tint = ctx.createRadialGradient(
         pos.x,
         pos.y,
@@ -380,34 +365,11 @@ export class QuickPlayTacticalOverlayController implements Controller {
         pos.y,
         radius,
       );
-      tint.addColorStop(0, "rgba(186, 230, 253, 0.45)");
+      tint.addColorStop(0, "rgba(186, 230, 253, 0.34)");
       tint.addColorStop(1, "rgba(186, 230, 253, 0)");
       ctx.globalAlpha = 1 - (now - rally.createdAt) / RALLY_LIFETIME_MS;
       ctx.fillStyle = tint;
       ctx.fillRect(pos.x - radius, pos.y - radius, radius * 2, radius * 2);
-    }
-    ctx.restore();
-  }
-  private drawAnchors(ctx: CanvasRenderingContext2D) {
-    if (!this.anchors.length) return;
-    ctx.save();
-    ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
-    ctx.textBaseline = "middle";
-    for (const anchor of this.anchors) {
-      const pos = this.worldToScreen(anchor.tile);
-      const isGuard = anchor.kind === "guard";
-      const accent = isGuard ? "#fbbf24" : "#38bdf8";
-      const label = `${isGuard ? "■" : "◆"} ${anchor.densityRatio.toFixed(1)}×`;
-      const width = Math.ceil(ctx.measureText(label).width) + 12;
-      const x = Math.round(pos.x - width / 2);
-      const y = Math.round(pos.y - 22);
-      ctx.fillStyle = "rgba(13, 27, 40, 0.92)";
-      ctx.fillRect(x, y, width, 18);
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x, y, width, 18);
-      ctx.fillStyle = accent;
-      ctx.fillText(label, x + 6, y + 9);
     }
     ctx.restore();
   }
