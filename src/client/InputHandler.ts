@@ -675,7 +675,6 @@ export class InputHandler {
       "wheel",
       (e) => {
         this.onScroll(e);
-        this.onShiftScroll(e);
         e.preventDefault();
       },
       { passive: false, signal },
@@ -806,7 +805,6 @@ export class InputHandler {
         if (isTextInput && e.code !== "Escape") {
           return;
         }
-        if (this.consumeFocusModifier(e)) return;
 
         // The emoji menu key works on keydown, unlike most keybinds, so a
         // favorite key typed right after it (before it is released) already
@@ -959,7 +957,6 @@ export class InputHandler {
         if (isTextInput && !this.activeKeys.has(e.code)) {
           return;
         }
-        if (this.consumeFocusModifier(e)) return;
 
         // When the meta (cmd) or ctrl key is released, any keys that were held
         // simultaneously will have had their keyup swallowed by the browser
@@ -1247,59 +1244,45 @@ export class InputHandler {
     }
   }
 
-  // Keep Windows browsers from focusing their menu on Alt release.
-  private consumeFocusModifier(event: KeyboardEvent): boolean {
-    if (
-      !this.gameView.quickPlay ||
-      (event.code !== "AltLeft" && event.code !== "AltRight") ||
-      event.ctrlKey ||
-      event.metaKey
-    ) {
-      return false;
-    }
-    event.preventDefault();
-    return true;
-  }
-
   private onScroll(event: WheelEvent) {
-    if (!event.shiftKey) {
+    // Trackpad pinches also set ctrlKey, but have no physical Ctrl keydown.
+    const realCtrl =
+      event.ctrlKey &&
+      (this.activeKeys.has("ControlLeft") ||
+        this.activeKeys.has("ControlRight"));
+    if (event.shiftKey || realCtrl) {
+      const delta = event.deltaY || event.deltaX;
       if (
         this.gameView.quickPlay &&
-        event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey
+        (!delta ||
+          (event.shiftKey && event.ctrlKey) ||
+          event.altKey ||
+          event.metaKey ||
+          this.quickDialogOpen() ||
+          this.isTextInputTarget(document.activeElement))
       ) {
-        const delta = event.deltaY || event.deltaX;
-        if (delta && !this.quickDialogOpen()) {
-          this.eventBus.emit(new FocusStrengthEvent(delta < 0 ? 1 : -1));
-        }
         return;
       }
-      const realCtrl =
-        this.activeKeys.has("ControlLeft") ||
-        this.activeKeys.has("ControlRight");
-      if (event.ctrlKey) {
-        if (!realCtrl) {
-          // Pinch-to-zoom gesture (trackpad): small deltas, amplify.
-          // Ignore large deltas — those are browser zoom shortcuts (cmd+/cmd-)
-          // which fire synthetic wheel events we don't want to handle.
-          if (Math.abs(event.deltaY) <= 10) {
-            this.eventBus.emit(
-              new ZoomEvent(event.x, event.y, event.deltaY * 10),
-            );
-          }
-        }
-        // Always return when ctrlKey is set — whether it's a real ctrl scroll,
-        // a pinch gesture, or a browser zoom event, none should reach the
-        // regular scroll path below.
-        return;
+      const direction = delta > 0 ? -1 : 1;
+      if (event.shiftKey) {
+        const increment = this.userSettings.attackRatioIncrement();
+        this.eventBus.emit(new AttackRatioEvent(direction * increment));
+      } else if (this.gameView.quickPlay) {
+        this.eventBus.emit(new FocusStrengthEvent(direction));
       }
-      // Regular scroll wheel: ignore tiny residual momentum events that macOS
-      // keeps sending after a gesture ends (especially after browser zoom changes
-      // devicePixelRatio, which can cause these to accumulate into runaway zoom).
-      if (Math.abs(event.deltaY) < 2) return;
-      this.eventBus.emit(new ZoomEvent(event.x, event.y, event.deltaY));
+      return;
     }
+
+    if (event.ctrlKey) {
+      // Amplify trackpad pinches, ignoring large synthetic browser zoom events.
+      if (Math.abs(event.deltaY) <= 10) {
+        this.eventBus.emit(new ZoomEvent(event.x, event.y, event.deltaY * 10));
+      }
+      return;
+    }
+    // Ignore the tiny residual momentum events macOS sends after a gesture.
+    if (Math.abs(event.deltaY) < 2) return;
+    this.eventBus.emit(new ZoomEvent(event.x, event.y, event.deltaY));
   }
 
   /**
@@ -1323,15 +1306,6 @@ export class InputHandler {
     const delta = ZOOM_DELTA_DIVISOR * (1 / ratio - 1);
     if (delta === 0) return;
     this.eventBus.emit(new ZoomEvent(event.clientX, event.clientY, delta));
-  }
-
-  private onShiftScroll(event: WheelEvent) {
-    if (event.shiftKey) {
-      const scrollValue = event.deltaY === 0 ? event.deltaX : event.deltaY;
-      const increment = this.userSettings.attackRatioIncrement();
-      const ratio = scrollValue > 0 ? -increment : increment;
-      this.eventBus.emit(new AttackRatioEvent(ratio));
-    }
   }
 
   private onPointerMove(event: PointerEvent) {

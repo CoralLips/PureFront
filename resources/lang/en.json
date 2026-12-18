@@ -2120,7 +2120,7 @@
     "focus_point": "Pinpoint",
     "focus_strength": "Focus",
     "focus_strong": "Strong",
-    "focus_tooltip": "Tap your land to rally or hold and drag to guard. Darker areas have more troops. Higher focus narrows defensive lines and concentrates attacks. Use Alt + wheel to adjust focus.",
+    "focus_tooltip": "Tap your land to rally or hold and drag to guard. Darker areas have more troops. Higher focus narrows defensive lines and concentrates attacks. Shift + wheel sets troop share. Ctrl + wheel sets focus. Changes apply to new orders only.",
     "goal": "Face {count, plural, one {# rival} other {# rivals}}. Be the last one standing to win.",
     "next": "New map",
     "next_map": "Next map",

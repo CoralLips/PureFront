@@ -137,13 +137,28 @@ describe("InputHandler AutoUpgrade", () => {
     inputHandler.destroy();
   });
 
-  test("Alt+wheel keeps zooming in classic games", () => {
+  function wheel(options: WheelEventInit) {
+    const event = new WheelEvent("wheel", { ...options, cancelable: true });
+    mockCanvas.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  }
+
+  test("classic games keep Alt zoom, Shift ratio and ignore physical Ctrl+wheel", () => {
     inputHandler.initialize();
     const emit = vi.spyOn(eventBus, "emit");
-    mockCanvas.dispatchEvent(
-      new WheelEvent("wheel", { altKey: true, deltaY: -100 }),
+    wheel({ altKey: true, deltaY: -100 });
+    wheel({ shiftKey: true, deltaY: 100 });
+    wheel({ ctrlKey: true, deltaY: 3 });
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "ControlLeft", ctrlKey: true }),
     );
-    expect(emit).toHaveBeenCalledExactlyOnceWith(new ZoomEvent(0, 0, -100));
+    wheel({ ctrlKey: true, deltaY: -100 });
+    wheel({ ctrlKey: true, deltaY: 3 });
+    expect(emit.mock.calls.map(([event]) => event)).toEqual([
+      new ZoomEvent(0, 0, -100),
+      new AttackRatioEvent(-testSettings.attackRatioIncrement()),
+      new ZoomEvent(0, 0, 30),
+    ]);
   });
 
   describe("Quick play", () => {
@@ -153,40 +168,99 @@ describe("InputHandler AutoUpgrade", () => {
       inputHandler.initialize();
     });
 
-    test.each(["AltLeft", "AltRight"])(
+    test.each(["ControlLeft", "ControlRight"])(
       "%s+wheel changes focus only and releases back to ordinary zoom",
       (code) => {
         const emit = vi.spyOn(eventBus, "emit");
-        const alt = (type: string) => {
-          const event = new KeyboardEvent(type, {
-            code,
-            altKey: type === "keydown",
-            cancelable: true,
-          });
-          window.dispatchEvent(event);
-          expect(event.defaultPrevented).toBe(true);
-        };
-        const wheel = (options: WheelEventInit) => {
-          const event = new WheelEvent("wheel", {
-            ...options,
-            cancelable: true,
-          });
-          mockCanvas.dispatchEvent(event);
-          expect(event.defaultPrevented).toBe(true);
-        };
-        alt("keydown");
-        wheel({ altKey: true, deltaY: -100 });
-        wheel({ altKey: true, deltaX: 100 });
-        wheel({ altKey: true, deltaY: 0 });
-        alt("keyup");
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code, ctrlKey: true }),
+        );
+        wheel({ ctrlKey: true, deltaY: -100 });
+        wheel({ ctrlKey: true, deltaX: 100 });
+        wheel({ ctrlKey: true, deltaY: -2 });
+        wheel({ ctrlKey: true, deltaY: 0 });
+        window.dispatchEvent(new KeyboardEvent("keyup", { code }));
         wheel({ deltaY: 100 });
+        wheel({ ctrlKey: true, deltaY: -2 });
         expect(emit.mock.calls.map(([event]) => event)).toEqual([
           new FocusStrengthEvent(1),
           new FocusStrengthEvent(-1),
+          new FocusStrengthEvent(1),
           new ZoomEvent(0, 0, 100),
+          new ZoomEvent(0, 0, -20),
         ]);
       },
     );
+
+    test("Shift alone changes the ratio by the configured step on either axis", () => {
+      const emit = vi.spyOn(eventBus, "emit");
+      vi.spyOn(
+        inputHandler["userSettings"],
+        "attackRatioIncrement",
+      ).mockReturnValue(7);
+      wheel({ shiftKey: true, deltaY: -100 });
+      wheel({ shiftKey: true, deltaX: 100 });
+      wheel({ shiftKey: true, deltaY: 0 });
+      wheel({ shiftKey: true, altKey: true, deltaY: 100 });
+      wheel({ shiftKey: true, metaKey: true, deltaY: 100 });
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "ControlLeft", ctrlKey: true }),
+      );
+      wheel({ ctrlKey: true, shiftKey: true, deltaY: 100 });
+      wheel({ ctrlKey: true, altKey: true, deltaY: 100 });
+      wheel({ ctrlKey: true, metaKey: true, deltaY: 100 });
+      expect(emit.mock.calls.map(([event]) => event)).toEqual([
+        new AttackRatioEvent(7),
+        new AttackRatioEvent(-7),
+      ]);
+    });
+
+    test("Alt is no longer captured and Alt+wheel zooms normally", () => {
+      const emit = vi.spyOn(eventBus, "emit");
+      for (const type of ["keydown", "keyup"]) {
+        const event = new KeyboardEvent(type, {
+          code: "AltLeft",
+          altKey: type === "keydown",
+          cancelable: true,
+        });
+        window.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+        if (type === "keydown") wheel({ altKey: true, deltaY: -100 });
+      }
+      expect(emit).toHaveBeenCalledExactlyOnceWith(new ZoomEvent(0, 0, -100));
+    });
+
+    test("a pinch after blur still zooms and synthetic browser zoom is ignored", () => {
+      const emit = vi.spyOn(eventBus, "emit");
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "ControlRight", ctrlKey: true }),
+      );
+      window.dispatchEvent(new Event("blur"));
+      wheel({ ctrlKey: true, clientX: 20, clientY: 30, deltaY: 3 });
+      wheel({ ctrlKey: true, deltaY: 100 });
+      expect(emit).toHaveBeenCalledExactlyOnceWith(new ZoomEvent(20, 30, 30));
+    });
+
+    test("a focused text field blocks both wheel shortcuts even if Ctrl was held", () => {
+      const input = document.createElement("input");
+      document.body.append(input);
+      try {
+        const emit = vi.spyOn(eventBus, "emit");
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code: "ControlLeft", ctrlKey: true }),
+        );
+        input.focus();
+        wheel({ ctrlKey: true, deltaY: -100 });
+        input.dispatchEvent(
+          new KeyboardEvent("keyup", { code: "ControlLeft", bubbles: true }),
+        );
+        wheel({ shiftKey: true, deltaY: 100 });
+        expect(emit).not.toHaveBeenCalled();
+        expect(inputHandler["activeKeys"].has("ControlLeft")).toBe(false);
+      } finally {
+        input.remove();
+      }
+    });
 
     test("dialogs own the keyboard without leaving a held map key stuck", () => {
       const sidebar = Object.assign(
@@ -199,12 +273,14 @@ describe("InputHandler AutoUpgrade", () => {
         window.dispatchEvent(
           new KeyboardEvent("keydown", { code: "ArrowRight" }),
         );
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code: "ControlLeft", ctrlKey: true }),
+        );
         expect(inputHandler["activeKeys"].has("ArrowRight")).toBe(true);
         sidebar.quickDialogOpen = true;
         const emit = vi.spyOn(eventBus, "emit");
-        mockCanvas.dispatchEvent(
-          new WheelEvent("wheel", { altKey: true, deltaY: -100 }),
-        );
+        wheel({ ctrlKey: true, deltaY: -100 });
+        wheel({ shiftKey: true, deltaY: 100 });
         for (const code of [
           "ArrowRight",
           "KeyG",

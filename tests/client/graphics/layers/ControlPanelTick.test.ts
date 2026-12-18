@@ -168,7 +168,9 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
         );
         expect(uiState.attackRatio).toBe(0.2);
       }
-      expect(slider.title).toContain("Alt +");
+      expect(slider.title).toContain("Shift +");
+      expect(slider.title).toContain("Ctrl +");
+      expect(slider.title).not.toContain("Alt +");
       selector.remove();
     },
   );
