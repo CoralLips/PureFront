@@ -1,0 +1,221 @@
+import type { Player } from "@openfront/engine/game/Game";
+import { describe, expect, it } from "vitest";
+import { quickBoard } from "./util/QuickBoard";
+import { expectSnapshotRoundTrip } from "./util/Snapshot";
+
+const marching = (p: Player) =>
+  p.outgoingAttacks().reduce((total, a) => total + a.troops(), 0);
+
+async function duel(
+  strength = 100,
+  lineStrength = 0,
+  reverse = false,
+  sent = 100_000,
+  lineRow = 100,
+) {
+  const b = await quickBoard();
+  const { west, east, order, tick } = b;
+  if (!reverse) order(west, 170, 100, sent, strength);
+  order(east, 30, lineRow, 100_000, lineStrength);
+  if (reverse) order(west, 170, 100, sent, strength);
+  tick();
+  return b;
+}
+
+describe("a concentrated attack against a wider push", () => {
+  it.each([false, true])(
+    "breaks through the centre while the other flank keeps advancing (reverse: %s)",
+    async (reverse) => {
+      const { west, east, tick, g, tile } = await duel(100, 0, reverse);
+      // Each side loses the same troops at the shared section. The wide
+      // attack's arbitrary click must not cancel or block the whole column.
+      expect(marching(west)).toBeGreaterThan(50_000);
+      expect(marching(west)).toBeLessThan(90_000);
+      expect(marching(west)).toEqual(marching(east));
+      expect(east.troops()).toBe(100_000);
+      expect(west.troops()).toBe(100_000);
+      tick(10);
+      expect(g.owner(tile(115, 100))).toBe(west);
+      expect([...east.tiles()].some((t) => g.x(t) < 100 && g.y(t) < 50)).toBe(
+        true,
+      );
+      expect(marching(west)).toBeGreaterThan(0);
+      expect(marching(east)).toBeGreaterThan(0);
+      await expectSnapshotRoundTrip(g, "big_plains", 5);
+    },
+  );
+  it("does not use the click of a zero-focus order as a wall", async () => {
+    const push = async (row: number) => {
+      const { west, east, tick } = await duel(100, 0, false, 100_000, row);
+      tick(10);
+      return [marching(west), marching(east), [...west.tiles()].slice(20_000)];
+    };
+    const centred = await push(100);
+    expect(centred).toEqual(await push(1));
+    expect(centred).toEqual(await push(199));
+  });
+  it.each([false, true])(
+    "a small force is stopped outright by the local share (reverse: %s)",
+    async (reverse) => {
+      const { west, east, tick } = await duel(100, 0, reverse, 5_000);
+      expect(west.outgoingAttacks()).toHaveLength(0);
+      expect(marching(east)).toBe(95_000);
+      tick(5);
+      expect(east.numTilesOwned()).toBeGreaterThan(20_000);
+    },
+  );
+  it("keeps full cancellation on matched heads and makes partial interception gradual", async () => {
+    const available = async (a: number, b: number) => {
+      const { west, east } = await duel(a, b);
+      expect(marching(east)).toBeCloseTo(marching(west));
+      return marching(west);
+    };
+    expect(await available(0, 0)).toBe(0);
+    expect(await available(100, 100)).toBe(0);
+    const full = await available(100, 0);
+    expect(full).toBeGreaterThan(0);
+    expect(await available(100, 1)).toBeGreaterThan(full * 0.95);
+    const mid = await available(50, 0);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(full);
+    expect(await available(100, 75)).toBeLessThan(mid);
+  });
+  it("does not spend the same intercept twice on repeated, overlapping or deeper clicks", async () => {
+    async function send(points: number[][], lineFirst: boolean, parts = 1) {
+      const { west, east, tick, order } = await quickBoard();
+      const line = () => {
+        for (let i = 0; i < parts; i++)
+          order(east, 30, 100, 100_000 / parts, 0);
+      };
+      if (lineFirst) line();
+      for (const [x, y, size, f = 100] of points) order(west, x, y, size, f);
+      if (!lineFirst) line();
+      tick();
+      return [marching(west), marching(east)];
+    }
+    const expected = await send([[180, 100, 100_000]], true);
+    expect(expected[0]).toBeGreaterThan(50_000);
+    for (const first of [true, false]) {
+      for (const points of [
+        [
+          [180, 100, 50_000],
+          [180, 100, 50_000],
+        ],
+        [
+          [180, 100, 50_000],
+          [110, 100, 50_000],
+        ],
+        [
+          [180, 100, 5_000],
+          [180, 100, 95_000],
+        ],
+      ]) {
+        const result = await send(points, first);
+        result.forEach((n, i) => expect(n).toBeCloseTo(expected[i], 5));
+      }
+      const separate = await send(
+        [
+          [180, 45, 50_000],
+          [180, 155, 50_000],
+        ],
+        first,
+      );
+      expect(separate[0]).toBeCloseTo(2 * expected[0] - 100_000, 4);
+      expect(separate[0]).toBeCloseTo(separate[1]);
+      const split = await send(
+        [
+          [180, 45, 50_000],
+          [180, 155, 50_000],
+        ],
+        first,
+        4,
+      );
+      split.forEach((n, i) => expect(n).toBeCloseTo(separate[i], 4));
+    }
+  });
+  it("spends only fresh reinforcements when a previous contact survived a tick", async () => {
+    for (const who of ["same", "line", "far"]) {
+      const { west, east, order, tick } = await duel();
+      const { west: refWest, east: refEast, tick: refTick } = await duel();
+      tick(2);
+      refTick(3);
+      if (who === "line") order(east, 30, 100, 10_000, 0);
+      else order(west, 170, who === "far" ? 20 : 100, 10_000, 100);
+      tick();
+      const w =
+        marching(refWest) + (who === "line" ? 0 : 10_000) - marching(west);
+      const e =
+        marching(refEast) + (who === "line" ? 10_000 : 0) - marching(east);
+      expect(w).toBeCloseTo(e);
+      if (who === "same") expect(w).toBeCloseTo(0);
+      if (who === "line") {
+        expect(w).toBeGreaterThan(0);
+        expect(w).toBeLessThan(5000);
+      }
+      if (who === "far") expect(w).toBeGreaterThan(5000);
+    }
+  });
+  it("mixed orders never charge the detached part of a one-sided crossing", async () => {
+    const { west, east, g, tile, order, tick } = await quickBoard();
+    for (let x = 0; x < 100; x++) {
+      west.relinquish(tile(x, 100));
+      g.setWater(tile(x, 100));
+    }
+    order(east, 30, 160, 100_000, 0);
+    order(west, 170, 50, 90_000, 50);
+    tick();
+    const lost = 100_000 - marching(east);
+    expect(lost).toBeCloseTo(90_000 - marching(west));
+    expect(lost).toBeGreaterThan(0);
+    expect(lost).toBeLessThanOrEqual((100_000 * 100) / 199);
+  });
+  it("keeps the old two-wide trajectory on a river that splits just one army", async () => {
+    const { west, east, g, tile, order, tick } = await quickBoard();
+    for (let x = 0; x < 100; x++) {
+      west.relinquish(tile(x, 100));
+      g.setWater(tile(x, 100));
+    }
+    order(east, 30, 160, 100_000, 0);
+    order(west, 170, 50, 90_000, 0);
+    tick(6);
+    expect([...west.tiles()].filter((t) => g.x(t) >= 100)).toHaveLength(232);
+    expect([...east.tiles()].filter((t) => g.x(t) < 100)).toHaveLength(472);
+  });
+  it("does not drop the common wide share when the two sliders happen to match", async () => {
+    const survivors = async (strength: number) => {
+      const { west } = await duel(50, strength, false, 100_000, 0);
+      return marching(west);
+    };
+    const same = await survivors(50);
+    expect(same).toBeLessThan(60_000);
+    for (const value of [49, 51])
+      expect(Math.abs((await survivors(value)) - same)).toBeLessThanOrEqual(
+        1000,
+      );
+  });
+  it("retains a full clash in a one-tile pass", async () => {
+    const { west, east, tick, order, g, tile } = await quickBoard();
+    for (let y = 0; y < 200; y++)
+      if (y !== 100) {
+        east.relinquish(tile(100, y));
+        g.setWater(tile(100, y));
+      }
+    order(east, 30, 100, 90_000, 0);
+    order(west, 170, 100, 100_000, 100);
+    tick();
+    expect(marching(west)).toBe(10_000);
+    expect(marching(east)).toBe(0);
+  });
+  it.each([true, false])(
+    "keeps the opposite bank out of the fight (reverse: %s)",
+    async (reverse) => {
+      const { west, east, order, tick } = await quickBoard({ river: true });
+      if (reverse) order(east, 30, 101, 60_000, 0);
+      order(west, 170, 99, 60_000, 100);
+      if (!reverse) order(east, 30, 101, 60_000, 0);
+      tick();
+      expect(marching(west)).toBe(60_000);
+      expect(marching(east)).toBe(60_000);
+    },
+  );
+});

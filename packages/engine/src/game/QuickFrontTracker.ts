@@ -4,6 +4,7 @@ import { landOccupationCost } from "../configuration/EngineConfig";
 import type { Attack, Game, Player } from "./Game";
 import { wildernessPath } from "./QuickLandLinks";
 import type { QuickLandTraversal } from "./QuickLandTraversal";
+import { QuickLineIntercept } from "./QuickLineIntercept";
 import type { Front } from "./QuickTroopFlowSchema";
 
 // One anchor per active order. Front geometry owns no reserve or pacing data.
@@ -12,6 +13,7 @@ export class QuickFrontTracker {
   // During order initialization an army can meet several columns in sequence.
   // Remember the survivors at each contact until all orders have been issued.
   private readonly survivors = new Map<Attack, Map<Attack, number>>();
+  private readonly lines = new Map<Attack, QuickLineIntercept>();
   private readonly map: GameMap;
 
   constructor(
@@ -35,6 +37,7 @@ export class QuickFrontTracker {
 
   finishTick() {
     this.survivors.clear();
+    this.lines.clear();
     for (const [attack, front] of this.fronts) {
       if (!attack.isActive()) {
         this.fronts.delete(attack);
@@ -242,7 +245,7 @@ export class QuickFrontTracker {
     return undefined;
   }
 
-  // This is the contact shown on the map, never the attacker's intended goal.
+  // Simulation contact used by counters and AI, never the hidden destination.
   visibleFront(attack: Attack): TileRef | undefined {
     const front = this.fronts.get(attack);
     return front && attack.isActive() && front.strength > 0
@@ -250,8 +253,60 @@ export class QuickFrontTracker {
       : undefined;
   }
 
+  private lineFor(order: Attack, wide: Front, enemy: Player, arriving: number) {
+    const existing = this.lines.get(order);
+    if (existing) return existing;
+    const line = new QuickLineIntercept(this.land, order, wide, enemy);
+    this.lines.set(order, line);
+    const carried = order.troops() - arriving;
+    if (wide.age && carried > 0) {
+      for (const old of enemy.outgoingAttacks()) {
+        const front = this.fronts.get(old);
+        if (
+          !front?.age ||
+          front.strength <= wide.strength ||
+          old.target() !== order.attacker() ||
+          !old.isActive() ||
+          old.retreating() ||
+          old.retreated()
+        )
+          continue;
+        this.track(old);
+        line.reserve(front, this.overlap(order, wide, old, front), carried);
+      }
+    }
+    return line;
+  }
+
   clashLoss(attack: Attack, other: Attack, arriving: number) {
-    const contact = this.collide(attack, other);
+    const a = this.fronts.get(attack),
+      b = this.fronts.get(other);
+    if (a && b) this.track(other);
+    const heads = a && b ? this.overlap(attack, a, other, b) : 1;
+    if (a && b && a.strength !== b.strength) {
+      const wider = a.strength < b.strength;
+      const line = wider
+        ? this.lineFor(attack, a, other.attacker(), arriving)
+        : this.lineFor(other, b, attack.attacker(), 0);
+      return line.intercept(
+        wider ? b : a,
+        heads,
+        Math.min(arriving, other.troops()),
+      );
+    }
+    // Equal partial orders have both an aimed and a common spread part.
+    // The spread portion cannot cross a cut on either shore.
+    let contact = heads;
+    if (
+      a &&
+      b &&
+      a.strength > 0 &&
+      a.strength < 100 &&
+      heads < 1 &&
+      this.touches(attack.attacker(), a, b) &&
+      this.touches(other.attacker(), b, a)
+    )
+      contact = 1 - ((1 - heads) * a.strength) / 100;
     if (contact === 0) return 0;
     let contacts = this.survivors.get(attack);
     if (!contacts) {
@@ -267,30 +322,20 @@ export class QuickFrontTracker {
     return loss;
   }
 
-  // Contact is geometric: a counterpush right at the head of the invasion
-  // still uses the original one-for-one cancellation. Distant fronts can
-  // exist concurrently. A wider order has a wider interception zone.
-  collide(attack: Attack, other: Attack): number {
-    const a = this.fronts.get(attack),
-      b = this.fronts.get(other);
-    if (!a || !b) return 1;
-    this.track(other);
-    // A full-line force meets a push anywhere on the same supplied line.
-    // Its display origin is not the only defended point on that line.
-    const fullA = a.strength === 0;
-    if (fullA || b.strength === 0) {
-      const defender = fullA ? attack.attacker() : other.attacker();
-      const wide = fullA ? a : b;
-      const point = fullA ? b : a;
-      const n = this.map.neighbors4(point.origin, this.land.sides);
-      for (let i = 0; i < n; i++) {
-        if (
-          this.land.links.connected(defender, wide.origin, this.land.sides[i])
-        )
-          return 1;
-      }
-      return 0;
-    }
+  private touches(owner: Player, home: Front, away: Front) {
+    const n = this.map.neighbors4(away.origin, this.land.sides);
+    for (let i = 0; i < n; i++)
+      if (this.land.links.connected(owner, home.origin, this.land.sides[i]))
+        return true;
+    return false;
+  }
+
+  private overlap(attack: Attack, a: Front, other: Attack, b: Front): number {
+    // Keep the original two-wide contact and head-to-head cancellation.
+    if (!a.strength || !b.strength)
+      return a.strength === b.strength && this.touches(attack.attacker(), a, b)
+        ? 1
+        : 0;
     const distance = Math.sqrt(
       this.map.euclideanDistSquared(a.origin, b.origin),
     );
@@ -341,7 +386,9 @@ export class QuickFrontTracker {
         continue;
       const other = this.fronts.get(counter);
       if (
-        other &&
+        // Different widths have already paid for their shared frontage.
+        // The wider order's arbitrary anchor must not veto a paid step.
+        other?.strength === front.strength &&
         this.map.euclideanDistSquared(tile, other.origin) < d2 &&
         this.land.links.connected(target, other.origin, tile)
       )

@@ -272,7 +272,7 @@ describe("quick-play troop flow", () => {
   );
 
   it.each([0, 100, 199])(
-    "intercepts an invading head anywhere on a full line (y=%i)",
+    "only intercepts the paid local share of a full line (y=%i)",
     async (y) => {
       for (const first of [true, false]) {
         const { west, east, order, advance } = await arena();
@@ -280,8 +280,15 @@ describe("quick-play troop flow", () => {
         order(east, 69, 100, 60_000, 0);
         if (!first) order(west, 130, y, 120_000, 100);
         advance();
-        expect(east.outgoingAttacks()).toHaveLength(0);
-        expect(west.outgoingAttacks()[0].troops()).toBe(60_000);
+        const remaining = east.outgoingAttacks()[0].troops();
+        expect(remaining).toBeGreaterThan(0);
+        expect(remaining).toBeLessThan(60_000);
+        expect(west.outgoingAttacks()[0].troops()).toBeCloseTo(
+          60_000 + remaining,
+        );
+        advance();
+        expect(west.outgoingAttacks()).toHaveLength(1);
+        expect(east.outgoingAttacks()).toHaveLength(1);
       }
     },
   );
