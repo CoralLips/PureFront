@@ -122,6 +122,8 @@ export type UnitParams<T extends UnitType> = UnitParamsMap[T];
 export type AllUnitParams = UnitParamsMap[keyof UnitParamsMap];
 
 export interface Execution {
+  /** One-shot spatial inputs queued before the FlowV2 simulation step. */
+  isFlowOrder?(): boolean;
   isActive(): boolean;
   activeDuringSpawnPhase(): boolean;
   init(mg: Game, ticks: number): void;

@@ -104,6 +104,10 @@ export class AttackExecution implements Execution {
     return this._targetID;
   }
 
+  isFlowOrder(): boolean {
+    return this.sourceTile === null;
+  }
+
   activeDuringSpawnPhase(): boolean {
     return false;
   }

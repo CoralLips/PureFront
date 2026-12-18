@@ -116,6 +116,77 @@ async function flowBoard({
 }
 
 describe("FlowV2 spatial troop flow engine", () => {
+  it("spends on the issuing tick and stops before any further capture on cancellation", async () => {
+    const { g, west, flow, order, tick, assertConserved } = await flowBoard({
+      empty: true,
+    });
+    const start = west.numTilesOwned();
+    const initial = west.troops();
+    order(west, 128, 100, 40000, 0);
+    tick();
+    const gained = west.numTilesOwned() - start;
+    expect(gained).toBeGreaterThan(0);
+    expect(flow.pushOrders(west)).toHaveLength(1);
+    const [d] = flow.pushOrders(west);
+    expect(d.remaining).toBe(40000 - 16 * gained);
+    expect(west.troops()).toBe(initial - 16 * gained);
+    const exe = new Executor(g, "flow0001", "client01");
+    g.addExecution(
+      exe.createExec({
+        type: "cancel_attack",
+        clientID: "client01",
+        attackID: d.id,
+      }),
+    );
+    tick();
+    expect(flow.pushOrders(west)).toHaveLength(0);
+    expect(west.numTilesOwned()).toBe(start + gained);
+    expect(west.troops()).toBe(initial - 16 * gained);
+    assertConserved();
+  });
+
+  it("cancels an active duel before the next combat charge", async () => {
+    const { g, west, east, flow, order, tick } = await flowBoard();
+    order(west, 150, 100, 80000);
+    tick(3);
+    const before = [west.troops(), east.troops(), west.numTilesOwned()];
+    const [d] = flow.pushOrders(west);
+    const exe = new Executor(g, "flow0001", "client01");
+    g.addExecution(
+      exe.createExec({
+        type: "cancel_attack",
+        clientID: "client01",
+        attackID: d.id,
+      }),
+    );
+    tick();
+    expect(flow.pushOrders(west)).toHaveLength(0);
+    expect([west.troops(), east.troops(), west.numTilesOwned()]).toEqual(
+      before,
+    );
+  });
+
+  it("applies both players' new attacks simultaneously with no extra turn", async () => {
+    const { west, east, order, tick, assertConserved } = await flowBoard();
+    order(west, 140, 100, 100000);
+    order(east, 59, 100, 100000);
+    tick();
+    expect(west.troops()).toBeLessThan(200000);
+    expect(west.troops()).toBe(east.troops());
+    expect(west.numTilesOwned()).toBe(20000);
+    assertConserved();
+  });
+
+  it("pulls toward a newly issued guard immediately", async () => {
+    const { west, flow, order, tick, assertConserved } = await flowBoard();
+    order(west, 90, 100, 120000, 100, "quick");
+    tick();
+    const [h] = flow.activeHolds(west.smallID());
+    expect(h.age).toBe(1);
+    expect([...h.tiles].some((t) => flow.field.tileDensity(t) > 10)).toBe(true);
+    assertConserved();
+  });
+
   it("cuts off the rear mid-order and restores access when the bridge reopens", async () => {
     const { west, east, flow, tile, tick, regionMass, assertConserved } =
       await flowBoard();
@@ -380,7 +451,9 @@ describe("FlowV2 spatial troop flow engine", () => {
   it("Scenario 3: 3:1 and 5:1 local superiority steamrolls decisively faster than 1:1", async () => {
     const even = await flowBoard({ westTroops: 200_000, eastTroops: 200_000 });
     even.order(even.west, 130, 100, 160_000, 0);
-    even.tick(20);
+    // Before same-turn dispatch, a 20-tick sample included one idle tick.
+    // Preserve the original 19 combat steps and also check the full two seconds.
+    even.tick(19);
     const evenGained = even.west.numTilesOwned() - 20_000;
 
     const threeToOne = await flowBoard({
@@ -388,7 +461,7 @@ describe("FlowV2 spatial troop flow engine", () => {
       eastTroops: 200_000,
     });
     threeToOne.order(threeToOne.west, 130, 100, 480_000, 0);
-    threeToOne.tick(20);
+    threeToOne.tick(19);
     const threeGained = threeToOne.west.numTilesOwned() - 20_000;
 
     const fiveToOne = await flowBoard({
@@ -396,11 +469,15 @@ describe("FlowV2 spatial troop flow engine", () => {
       eastTroops: 200_000,
     });
     fiveToOne.order(fiveToOne.west, 130, 100, 800_000, 0);
-    fiveToOne.tick(20);
+    fiveToOne.tick(19);
     const fiveGained = fiveToOne.west.numTilesOwned() - 20_000;
 
     expect(threeGained).toBeGreaterThan(evenGained * 2.5);
     expect(fiveGained).toBeGreaterThan(threeGained * 1.15);
+    for (const board of [even, threeToOne, fiveToOne]) board.tick();
+    expect(even.west.numTilesOwned() - 20000).toBe(1200);
+    expect(threeToOne.west.numTilesOwned() - 20000).toBe(2999);
+    expect(fiveToOne.west.numTilesOwned() - 20000).toBeGreaterThan(2999 * 1.15);
     even.assertConserved();
     threeToOne.assertConserved();
     fiveToOne.assertConserved();

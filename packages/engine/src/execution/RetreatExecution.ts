@@ -20,12 +20,16 @@ export class RetreatExecution implements Execution {
     private attackID: string,
   ) {}
 
+  isFlowOrder(): boolean {
+    return this.attackID.startsWith("flow:");
+  }
+
   init(mg: Game, ticks: number): void {
     this.mg = mg;
     this.startTick = mg.ticks();
     // FlowV2 spatial push directives cancel cleanly with zero troop penalty:
     // troops stay on the map and relax naturally via diffusion.
-    if (mg.flowV2 && this.attackID.startsWith("flow:")) {
+    if (mg.flowV2 && this.isFlowOrder()) {
       mg.flowV2.cancelPush(this.player, this.attackID);
       this.active = false;
       return;

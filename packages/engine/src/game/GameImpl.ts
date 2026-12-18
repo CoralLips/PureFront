@@ -610,7 +610,19 @@ export class GameImpl implements Game {
         this.flowV2 = new FlowEngine(this);
       else if (!this.troopFlow && this._config.usesTroopFlow())
         this.troopFlow = new QuickTroopFlow(this);
-      this.flowV2?.tick();
+      if (this.flowV2) {
+        // Consume this turn's spatial inputs in submission order before
+        // resolving either side. Leave spawning, income, AI ticks and
+        // non-spatial executions in their usual phases.
+        if (this.unInitExecs.length) {
+          this.unInitExecs = this.unInitExecs.filter((e) => {
+            if (!e.isFlowOrder?.()) return true;
+            e.init(this, this._ticks);
+            return false;
+          });
+        }
+        this.flowV2.tick();
+      }
       this.troopFlow?.tick();
     }
     this.execs.forEach((e) => {
