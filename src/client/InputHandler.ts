@@ -1327,6 +1327,13 @@ export class InputHandler {
       return;
     }
 
+    const quickMouse = this.gameView.quickPlay && event.pointerType === "mouse";
+    // A release outside the window can leave a tracked mouse with no button down.
+    if (quickMouse && (event.buttons & 1) === 0) {
+      this.resetPointerState();
+      return;
+    }
+
     const passThroughOrigin = this.passThroughPointers.get(event.pointerId);
     if (passThroughOrigin) {
       const distance =
@@ -1346,15 +1353,24 @@ export class InputHandler {
         this.hold.move(event.clientX, event.clientY);
         return;
       }
-      const deltaX = event.clientX - this.lastPointerX;
-      const deltaY = event.clientY - this.lastPointerY;
+      let deltaX = event.clientX - this.lastPointerX;
+      let deltaY = event.clientY - this.lastPointerY;
 
-      // Cancel long-press if finger moved significantly before timer fires
-      if (this.hold.pending || this.gameView.quickPlay) {
-        const moveDist =
-          Math.abs(event.clientX - this.lastPointerDownX) +
-          Math.abs(event.clientY - this.lastPointerDownY);
-        if (moveDist >= this.DRAG_THRESHOLD_PX) this.hold.drag();
+      if (
+        !this.hold.dragging &&
+        (this.hold.pending || this.gameView.quickPlay)
+      ) {
+        const dx = event.clientX - this.lastPointerDownX;
+        const dy = event.clientY - this.lastPointerDownY;
+        if (Math.abs(dx) + Math.abs(dy) >= this.DRAG_THRESHOLD_PX) {
+          this.hold.drag();
+          // Catch up with the press origin once. Until now, mouse jitter only
+          // updated the pending brush position and never moved the camera.
+          if (quickMouse) {
+            deltaX = dx;
+            deltaY = dy;
+          }
+        }
       }
 
       // If shift is held OR touch long-press is active OR selection box already
@@ -1373,7 +1389,7 @@ export class InputHandler {
             event.clientY,
           ),
         );
-      } else {
+      } else if (!quickMouse || this.hold.dragging) {
         this.eventBus.emit(new DragEvent(deltaX, deltaY));
       }
 

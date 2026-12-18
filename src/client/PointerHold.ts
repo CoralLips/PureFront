@@ -18,6 +18,7 @@ export class PointerHold {
   private stroke?: QuickGuardStroke;
   private map?: QuickGuardMap;
   selecting = false;
+  dragging = false;
   suppressTap = false;
 
   constructor(private readonly context: HoldContext) {}
@@ -39,6 +40,7 @@ export class PointerHold {
   }
 
   arm(event: PointerEvent, passThrough: boolean) {
+    this.dragging = false;
     // Check ownership both when the hold starts and when it matures.
     const map = this.map;
     const canPaint =
@@ -76,6 +78,7 @@ export class PointerHold {
   }
 
   finish(event: PointerEvent) {
+    this.dragging = false;
     if (!this.stroke) return false;
     event.preventDefault();
     this.stroke.finish(event.clientX, event.clientY);
@@ -84,6 +87,7 @@ export class PointerHold {
   }
 
   drag() {
+    this.dragging = true;
     if (this.context.quickPlay()) this.suppressTap = true;
     this.disarm();
   }
@@ -96,6 +100,7 @@ export class PointerHold {
   }
 
   cancel() {
+    this.dragging = false;
     this.stroke?.cancel();
     this.stroke = undefined;
     this.disarm();

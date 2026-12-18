@@ -72,10 +72,12 @@ function dispatchDomPointer(
   y: number,
   pointerId = 1,
   pointerType = "mouse",
+  buttons = type === "pointerdown" || type === "pointermove" ? 1 : 0,
 ): void {
   const event = new Event(type, { bubbles: true, composed: true });
   Object.assign(event, {
-    button: 0,
+    button: type === "pointermove" ? -1 : 0,
+    buttons,
     clientX: x,
     clientY: y,
     x,
@@ -159,6 +161,15 @@ describe("InputHandler AutoUpgrade", () => {
       new AttackRatioEvent(-testSettings.attackRatioIncrement()),
       new ZoomEvent(0, 0, 30),
     ]);
+  });
+
+  test("classic mouse panning still starts on the first move", () => {
+    inputHandler.initialize();
+    const drag = vi.fn();
+    eventBus.on(DragEvent, drag);
+    dispatchDomPointer(mockCanvas, "pointerdown", 10, 20);
+    dispatchDomPointer(window, "pointermove", 12, 21);
+    expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(2, 1));
   });
 
   describe("Quick play", () => {
@@ -543,15 +554,68 @@ describe("InputHandler AutoUpgrade", () => {
         expect(tap).toHaveBeenCalledOnce();
       });
 
-      test("pans immediately, never arms after dragging back or starting outside", () => {
+      test("jitter before a guard hold updates the brush origin without panning", () => {
         down();
+        move(4);
+        vi.advanceTimersByTime(400);
+        up("mouse", 4);
+        expect(paint).toHaveBeenCalledExactlyOnceWith(4, "start");
+        expect(drag).not.toHaveBeenCalled();
+        expect(tap).not.toHaveBeenCalled();
+      });
+
+      test.each([0, 2])(
+        "losing the primary mouse button (buttons=%i) abandons the press",
+        (buttons) => {
+          down();
+          dispatchDomPointer(
+            window,
+            "pointermove",
+            15,
+            20,
+            1,
+            "mouse",
+            buttons,
+          );
+          vi.advanceTimersByTime(500);
+          up();
+          expect(drag).not.toHaveBeenCalled();
+          expect(paint).not.toHaveBeenCalled();
+          expect(tap).not.toHaveBeenCalled();
+          down();
+          up();
+          expect(tap).toHaveBeenCalledOnce();
+        },
+      );
+
+      test("pans at 10px and keeps panning back to the origin without arming a hold", () => {
+        down();
+        move(9);
+        expect(drag).not.toHaveBeenCalled();
         move(10);
         expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(10, 0));
+        move(7);
         move(0);
+        expect(drag.mock.calls).toEqual([
+          [new DragEvent(10, 0)],
+          [new DragEvent(-3, 0)],
+          [new DragEvent(-7, 0)],
+        ]);
         vi.advanceTimersByTime(500);
         up();
+        expect(paint).not.toHaveBeenCalled();
+        expect(tap).not.toHaveBeenCalled();
+        down();
+        move(2);
+        up("mouse", 2);
+        expect(tap).toHaveBeenCalledExactlyOnceWith(new MouseUpEvent(2, 20));
+        expect(drag).toHaveBeenCalledTimes(3);
+      });
+
+      test("a touch starting outside cannot arm a guard hold by moving onto land", () => {
         down("touch", 101);
-        move(99);
+        dispatchDomPointer(window, "pointermove", 99, 20, 1, "touch");
+        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(-2, 0));
         vi.advanceTimersByTime(900);
         up("touch", 99);
         expect(paint).not.toHaveBeenCalled();

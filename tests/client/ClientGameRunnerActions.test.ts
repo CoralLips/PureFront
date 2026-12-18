@@ -241,7 +241,7 @@ describe("left click", () => {
 });
 
 describe("quick play", () => {
-  it("keeps a quick tap, a map drag and a guard stroke distinct from pointer to order", async () => {
+  it("keeps repeated clicks, a map drag and a guard stroke distinct from pointer to order", async () => {
     vi.useFakeTimers();
     const canvas = document.createElement("canvas");
     const { runner, eventBus, gameView, myPlayer, uiState } = makeRunner({
@@ -260,7 +260,8 @@ describe("quick play", () => {
     ) {
       const event = new Event(type, { bubbles: true, cancelable: true });
       Object.assign(event, {
-        button: 0,
+        button: type === "pointermove" ? -1 : 0,
+        buttons: type === "pointerup" ? 0 : 1,
         pointerType: "mouse",
         pointerId: 1,
         x,
@@ -272,15 +273,19 @@ describe("quick play", () => {
     }
     try {
       uiState.focusStrength = 0;
-      pointer("pointerdown", 120);
+      pointer("pointerdown", 118);
+      pointer("pointermove", 120);
       pointer("pointerup", 120);
       uiState.focusStrength = 100;
-      pointer("pointerdown", 160);
-      pointer("pointerup", 160);
+      pointer("pointerdown", 120);
+      pointer("pointermove", 121);
+      pointer("pointerup", 121);
+      canvas.dispatchEvent(new MouseEvent("dblclick", { detail: 2 }));
       await vi.advanceTimersByTimeAsync(0);
+      expect(drag).not.toHaveBeenCalled();
       expect(orders).toEqual([
         new SendAttackIntentEvent("enemy1", 50, 120 as TileRef, 0),
-        new SendAttackIntentEvent("enemy1", 50, 160 as TileRef, 100),
+        new SendAttackIntentEvent("enemy1", 50, 121 as TileRef, 100),
       ]);
       gameView.myPlayer = () => myPlayer;
       gameView.owner = () => myPlayer;
