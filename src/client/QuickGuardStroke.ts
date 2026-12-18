@@ -22,9 +22,17 @@ export class QuickGuardStroke {
     private x: number,
     private y: number,
     initialTile: TileRef,
+    private readonly initialPhase: "start" | "quick" = "start",
   ) {
     this.paint(initialTile);
+    if (this.initialPhase === "quick") {
+      this.samples = Math.max(this.samples, 10);
+    }
     this.timer = setInterval(() => this.sample(), GUARD_SAMPLE_MS);
+  }
+
+  get chargeRatio(): number {
+    return Math.min(1, this.samples / GUARD_FULL_SAMPLES);
   }
 
   move(x: number, y: number) {
@@ -58,7 +66,11 @@ export class QuickGuardStroke {
 
   private paint(tile: TileRef) {
     const phase =
-      this.samples === 0 ? "start" : this.lastTile === null ? "resume" : "move";
+      this.samples === 0
+        ? this.initialPhase
+        : this.lastTile === null
+          ? "resume"
+          : "move";
     this.map.paint(tile, phase);
     this.lastTile = tile;
     this.idle = 0;

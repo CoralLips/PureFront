@@ -1201,6 +1201,7 @@ export class InputHandler {
       // normally opens the radial menu with the primary button.
       if (event.pointerType === "touch") event.preventDefault();
       if (!this.hold.suppressTap && dist < this.DRAG_THRESHOLD_PX) {
+        this.hold.recordOwnTap(event);
         this.eventBus.emit(new MouseUpEvent(event.x, event.y));
       }
       return;
