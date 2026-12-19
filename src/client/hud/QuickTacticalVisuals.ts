@@ -4,6 +4,8 @@ import type {
   GameUpdateViewData,
   QuickAttackReason,
   QuickDefenseAnchorUpdate,
+  QuickHighlightEvent,
+  QuickHighlightKind,
 } from "@openfront/engine-api/game/GameUpdates";
 import {
   GUARD_FULL_SAMPLES,
@@ -12,6 +14,7 @@ import {
 import { renderTroops } from "@openfront/engine-lib/Format";
 import type { EventBus } from "@openfront/shared/EventBus";
 import type { Controller } from "../Controller";
+import { PlaySoundEffectEvent, type SoundEffect } from "../sound/Sounds";
 import type { TransformHandler } from "../TransformHandler";
 import { translateText } from "../Utils";
 import type { GameView } from "../view";
@@ -52,6 +55,13 @@ export interface TacticalCallout {
   createdAt: number;
 }
 
+interface TimedHighlight {
+  kind: QuickHighlightKind;
+  tile: TileRef;
+  tone: CalloutTone;
+  createdAt: number;
+}
+
 const GUARD_LIFETIME_MS = 520;
 const QUICK_CHARGE_DURATION_MS = 1000;
 const QUICK_CHARGE_FADE_MS = 260;
@@ -59,10 +69,34 @@ const QUICK_CHARGE_LIFETIME_MS =
   QUICK_CHARGE_DURATION_MS + QUICK_CHARGE_FADE_MS;
 const FULL_HOLD_GRACE_MS = 1150;
 const RALLY_LIFETIME_MS = 450;
+const HIGHLIGHT_PULSE_MS = 320;
+const HIGHLIGHT_GLOBAL_COOLDOWN_MS = 1800;
+const HIGHLIGHT_KIND_COOLDOWN_MS = 3500;
 const CALLOUT_LIFETIME_MS = 1300;
 const CALLOUT_COOLDOWN_MS = 3000;
 const FRONT_QUIET_MS = 12_000;
 const FRONT_RADIUS = 32;
+
+const HIGHLIGHT_CONFIG: Record<
+  QuickHighlightKind,
+  { key: string; tone: CalloutTone; sound: SoundEffect }
+> = {
+  split: {
+    key: "quick_play.hl_split",
+    tone: "info",
+    sound: "click-3",
+  },
+  swallow: {
+    key: "quick_play.hl_swallow",
+    tone: "good",
+    sound: "ka-ching",
+  },
+  hold_stop: {
+    key: "quick_play.hl_hold_stop",
+    tone: "warn",
+    sound: "build-defense-post",
+  },
+};
 
 const TONE_COLOR: Record<CalloutTone, string> = {
   danger: "#f87171",
@@ -98,9 +132,12 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private quickCharges: { tile: TileRef; createdAt: number }[] = [];
   private activeGuardSamples = 0;
   private rallies: TimedRally[] = [];
+  private highlights: TimedHighlight[] = [];
   private callouts: TacticalCallout[] = [];
   private anchors: QuickDefenseAnchorUpdate[] = [];
   private lastCalloutAt = -Infinity;
+  private lastHighlightAt = -Infinity;
+  private lastHighlightByKind = new Map<QuickHighlightKind, number>();
   private fronts: {
     tile: TileRef;
     reason: QuickAttackReason;
@@ -212,7 +249,10 @@ export class QuickPlayTacticalOverlayController implements Controller {
   ingestViewData(
     view: Pick<
       GameUpdateViewData,
-      "quickAttackFeedback" | "quickDefenseAnchors" | "quickFronts"
+      | "quickAttackFeedback"
+      | "quickDefenseAnchors"
+      | "quickFronts"
+      | "quickHighlights"
     >,
     now = performance.now(),
   ) {
@@ -224,6 +264,10 @@ export class QuickPlayTacticalOverlayController implements Controller {
       this.anchors = view.quickDefenseAnchors.filter(
         (anchor) => anchor.playerID === myID && anchor.remainingTicks > 0,
       );
+    }
+
+    if (view.quickHighlights?.length) {
+      this.ingestHighlights(view.quickHighlights, now);
     }
 
     if (view.quickAttackFeedback) {
@@ -253,8 +297,41 @@ export class QuickPlayTacticalOverlayController implements Controller {
       }
     }
 
-    if (this.callouts.length > 0) {
+    if (this.callouts.length > 0 || this.highlights.length > 0) {
       this.scheduleFrame();
+    }
+  }
+
+  private ingestHighlights(
+    events: readonly QuickHighlightEvent[],
+    now: number,
+  ) {
+    // Prioritize pocket swallow > split > defensive hold if multiple trigger together.
+    const priority: QuickHighlightKind[] = ["swallow", "split", "hold_stop"];
+    const ordered = [...events].sort(
+      (a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind),
+    );
+    for (const ev of ordered) {
+      if (now - this.lastHighlightAt < HIGHLIGHT_GLOBAL_COOLDOWN_MS) break;
+      const lastKind = this.lastHighlightByKind.get(ev.kind) ?? -Infinity;
+      if (now - lastKind < HIGHLIGHT_KIND_COOLDOWN_MS) continue;
+      const cfg = HIGHLIGHT_CONFIG[ev.kind];
+      this.lastHighlightAt = now;
+      this.lastHighlightByKind.set(ev.kind, now);
+      this.highlights.push({
+        kind: ev.kind,
+        tile: ev.tile,
+        tone: cfg.tone,
+        createdAt: now,
+      });
+      const text =
+        ev.kind === "swallow" && ev.magnitude >= 100
+          ? translateText(cfg.key, { troops: renderTroops(ev.magnitude) })
+          : translateText(cfg.key);
+      this.lastCalloutAt = now;
+      this.callouts = [{ tile: ev.tile, tone: cfg.tone, text, createdAt: now }];
+      this.eventBus.emit(new PlaySoundEffectEvent(cfg.sound));
+      break;
     }
   }
 
@@ -318,6 +395,9 @@ export class QuickPlayTacticalOverlayController implements Controller {
     this.rallies = this.rallies.filter(
       (m) => now - m.createdAt < RALLY_LIFETIME_MS,
     );
+    this.highlights = this.highlights.filter(
+      (h) => now - h.createdAt < HIGHLIGHT_PULSE_MS,
+    );
     this.callouts = this.callouts.filter(
       (c) => now - c.createdAt < CALLOUT_LIFETIME_MS,
     );
@@ -338,6 +418,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
       this.guardPoints.length > 0 ||
       this.quickCharges.length > 0 ||
       this.rallies.length > 0 ||
+      this.highlights.length > 0 ||
       this.callouts.length > 0;
 
     if (!this.ctx || !this.canvas) return;
@@ -365,6 +446,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
     this.drawGuardStrokes(ctx, now);
     this.drawQuickCharges(ctx, now);
     this.drawRallies(ctx, now);
+    this.drawHighlights(ctx, now);
     this.drawCallouts(ctx, now);
 
     this.lastCleared = !hasOtherWork;
@@ -384,6 +466,29 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private drawRallies(_ctx: CanvasRenderingContext2D, _now: number) {
     // QuickPlay relies on subtle natural territory shading instead of pale-blue smudges.
     return;
+  }
+
+  private drawHighlights(ctx: CanvasRenderingContext2D, now: number) {
+    if (!this.highlights.length) return;
+    ctx.save();
+    for (const h of this.highlights) {
+      const t = Math.max(
+        0,
+        Math.min(1, (now - h.createdAt) / HIGHLIGHT_PULSE_MS),
+      );
+      const ease = 1 - (1 - t) * (1 - t);
+      const pos = this.worldToScreen(h.tile);
+      // Pocket swallow contracts inward crisply; split/hold pulse gently outward.
+      const radius = h.kind === "swallow" ? 24 - 19 * ease : 5 + 17 * ease;
+      const alpha = (1 - t) * 0.85;
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = TONE_COLOR[h.tone];
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawCallouts(ctx: CanvasRenderingContext2D, now: number) {

@@ -1451,4 +1451,163 @@ describe("FlowV2 spatial troop flow engine", () => {
     expect(ring3).toBeGreaterThan(rear);
     assertConserved();
   });
+
+  it("collapses an O-ring encirclement inward from all four sides at 100% focus", async () => {
+    const { g, west, east, flow, tile, tick, assertConserved } =
+      await flowBoard({ westTroops: 300_000, eastTroops: 40_000 });
+    // Surround a 40x40 enemy pocket centered at (100, 100) with a single connected West ring.
+    g.forEachTile((t) => {
+      const dx = Math.abs(g.x(t) - 100);
+      const dy = Math.abs(g.y(t) - 100);
+      if (dx <= 20 && dy <= 20) east.conquer(t);
+      else west.conquer(t);
+    });
+    west.setTroops(300_000);
+    east.setTroops(40_000);
+    tick();
+
+    const push = flow.issuePush(
+      west,
+      east.smallID(),
+      180_000,
+      tile(100, 100),
+      100,
+    )!;
+    const front = flow.field
+      .projection(west.smallID(), push.sourceTile!)
+      .fronts.get(push)!;
+    let northForce = 0;
+    let southForce = 0;
+    let westForce = 0;
+    let eastForce = 0;
+    for (const ct of front.line) {
+      const x = g.x(ct.dstTile);
+      const y = g.y(ct.dstTile);
+      if (y === 80) northForce += ct.force;
+      if (y === 120) southForce += ct.force;
+      if (x === 80) westForce += ct.force;
+      if (x === 120) eastForce += ct.force;
+    }
+    expect(northForce).toBeGreaterThan(10_000);
+    expect(southForce).toBeGreaterThan(10_000);
+    expect(westForce).toBeGreaterThan(10_000);
+    expect(eastForce).toBeGreaterThan(10_000);
+
+    tick(10);
+    // All four sides visibly collapse inward around the center.
+    expect(g.ownerID(tile(100, 80))).toBe(west.smallID());
+    expect(g.ownerID(tile(100, 120))).toBe(west.smallID());
+    expect(g.ownerID(tile(80, 100))).toBe(west.smallID());
+    expect(g.ownerID(tile(120, 100))).toBe(west.smallID());
+    assertConserved();
+  });
+
+  it("engages both opposing disconnected banks on a bridge-center click without leaking across cuts", async () => {
+    const { g, west, east, flow, tile, tick, assertConserved } =
+      await flowBoard({ westTroops: 200_000, eastTroops: 80_000 });
+    // West holds Left (x < 80) and Right (x >= 120), completely disconnected by East (80..119).
+    g.forEachTile((t) => {
+      const x = g.x(t);
+      if (x >= 80 && x < 120) east.conquer(t);
+      else west.conquer(t);
+    });
+    west.setTroops(200_000);
+    east.setTroops(80_000);
+    flow.field.initializePlayers([west, east]);
+    tick();
+
+    const id = west.smallID();
+    const leftBefore = flow.field.freeMass(id, tile(20, 100));
+    const rightBefore = flow.field.freeMass(id, tile(180, 100));
+    expect(leftBefore).toBeGreaterThan(80_000);
+    expect(rightBefore).toBeGreaterThan(80_000);
+
+    // Single human-slider click in the middle of the corridor engages BOTH disconnected banks.
+    flow.issuePush(west, east.smallID(), 100_000, tile(100, 100), 100, 0.5);
+    const active = flow.activePushes(id);
+    expect(active).toHaveLength(2);
+    const xs = active.map((d) => g.x(d.sourceTile!)).sort((a, b) => a - b);
+    expect(xs[0]).toBe(79);
+    expect(xs[1]).toBe(120);
+    // Each bank only spent half of its own local reserve (zero cross-cut transfer).
+    expect(flow.field.freeMass(id, tile(20, 100))).toBeCloseTo(
+      leftBefore * 0.5,
+      4,
+    );
+    expect(flow.field.freeMass(id, tile(180, 100))).toBeCloseTo(
+      rightBefore * 0.5,
+      4,
+    );
+
+    tick(8);
+    expect(g.ownerID(tile(80, 100))).toBe(id);
+    expect(g.ownerID(tile(119, 100))).toBe(id);
+    assertConserved();
+  });
+
+  it("emits split, swallow, and hold_stop tactical highlights for human players", async () => {
+    // 1. Split & Swallow: severing an enemy into >= 80 detached tiles emits "split",
+    //    and crushing the last tile of an isolated pocket emits "swallow".
+    const { west, east, flow, tile, tick } = await flowBoard({
+      westTroops: 300_000,
+      eastTroops: 200_000,
+    });
+    // Ensure east is indexed in QuickLandLinks (just as active combat guarantees).
+    flow.field.supply.track(east);
+    // Cut east horizontally across y=100 (x=100..199), leaving only tile(199, 100) connecting north/south.
+    for (let x = 100; x < 199; x++) west.conquer(tile(x, 100));
+    tick();
+    expect(flow.highlights(west)).toHaveLength(0);
+
+    // Capturing the final bridge tile (199, 100) detaches the ~9,900-tile south half.
+    west.conquer(tile(199, 100));
+    const splitEvents = flow.highlights(west);
+    expect(
+      splitEvents.some((e) => e.kind === "split" && e.magnitude >= 80),
+    ).toBe(true);
+
+    // Build an isolated 1-tile enemy pocket with 5,000 trapped troops at (50, 50)
+    // while east still owns territory elsewhere, then swallow it.
+    east.conquer(tile(50, 50));
+    flow.field.addTileMass(tile(50, 50), east.smallID(), 5_000);
+    flow.field.syncToPlayerLedger(east);
+    tick();
+    west.conquer(tile(50, 50));
+    const swallowEvents = flow.highlights(west);
+    expect(
+      swallowEvents.some((e) => e.kind === "swallow" && e.magnitude >= 1_000),
+    ).toBe(true);
+
+    // 2. Hold Stop: a human fortified hold absorbing substantial enemy casualties emits "hold_stop".
+    const hBoard = await flowBoard({
+      westTroops: 120_000,
+      eastTroops: 120_000,
+    });
+    hBoard.flow.issueHold(
+      hBoard.west,
+      hBoard.tile(96, 100),
+      84_000,
+      100,
+      "quick",
+    );
+    hBoard.tick(6);
+    hBoard.flow.issuePush(
+      hBoard.east,
+      hBoard.west.smallID(),
+      40_000,
+      hBoard.tile(96, 100),
+      100,
+    );
+    let sawHoldStop = false;
+    for (let i = 0; i < 30; i++) {
+      hBoard.tick();
+      if (
+        hBoard.flow.highlights(hBoard.west).some((e) => e.kind === "hold_stop")
+      ) {
+        sawHoldStop = true;
+        break;
+      }
+    }
+    expect(sawHoldStop).toBe(true);
+  });
 });

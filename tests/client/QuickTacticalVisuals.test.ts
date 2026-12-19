@@ -18,6 +18,7 @@ import {
   QuickTacticalVisualEvent,
 } from "../../src/client/hud/QuickTacticalVisuals";
 import { VIEW_DATA_ROUTING } from "../../src/client/replay/codec/FrameNormalizer";
+import { PlaySoundEffectEvent } from "../../src/client/sound/Sounds";
 import type { TransformHandler } from "../../src/client/TransformHandler";
 import { SendAttackIntentEvent } from "../../src/client/Transport";
 import * as Utils from "../../src/client/Utils";
@@ -621,5 +622,94 @@ describe("issueGroundOrder visual cue emission", () => {
     );
     await Promise.resolve();
     expect(classicEvents).toHaveLength(0);
+  });
+
+  it("plays restrained tactile audio and callouts for highlights and quick ground taps", async () => {
+    const bus = new EventBus();
+    const sounds: string[] = [];
+    bus.on(PlaySoundEffectEvent, (e) => sounds.push(e.effect));
+
+    const game = mockGame(true, "me");
+    const ctrl = new QuickPlayTacticalOverlayController(
+      game,
+      bus,
+      mockTransform,
+    );
+    ctrl.init();
+
+    // When both split and swallow arrive on the same tick, swallow wins priority.
+    ctrl.ingestViewData(
+      {
+        quickHighlights: [
+          { kind: "split", tile: 10 as TileRef, magnitude: 300 },
+          { kind: "swallow", tile: 20 as TileRef, magnitude: 4500 },
+        ],
+      },
+      1000,
+    );
+    expect(sounds).toEqual(["ka-ching"]);
+    expect(ctrl.getActiveCallouts(1000)).toHaveLength(1);
+
+    // Cooldown suppresses immediate spam.
+    ctrl.ingestViewData(
+      {
+        quickHighlights: [
+          { kind: "hold_stop", tile: 30 as TileRef, magnitude: 3000 },
+        ],
+      },
+      1500,
+    );
+    expect(sounds).toEqual(["ka-ching"]);
+
+    // After global cooldown, a different kind fires its dedicated restrained cue.
+    ctrl.ingestViewData(
+      {
+        quickHighlights: [
+          { kind: "hold_stop", tile: 30 as TileRef, magnitude: 3000 },
+        ],
+      },
+      3200,
+    );
+    expect(sounds).toEqual(["ka-ching", "build-defense-post"]);
+
+    // Ground order micro-tactile clicks fire only in QuickPlay (not Classic).
+    const renderer = {
+      uiState: { attackRatio: 0.25, focusStrength: 100 },
+    } as never;
+    const me = {
+      id: () => "me",
+      isAlive: () => true,
+      troops: () => 5000,
+      actions: vi.fn().mockResolvedValue({ canAttack: true }),
+    } as unknown as PlayerView;
+    const ownGame = {
+      ...mockGame(true, "me"),
+      owner: () => ({ id: () => "me" }),
+    } as unknown as GameView;
+    issueGroundOrder(ownGame, renderer, bus, me, () => true, 12 as TileRef);
+    issueGroundOrder(game, renderer, bus, me, () => true, 14 as TileRef);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sounds).toEqual([
+      "ka-ching",
+      "build-defense-post",
+      "click-2",
+      "click-1",
+    ]);
+
+    const classicBus = new EventBus();
+    const classicSounds: string[] = [];
+    classicBus.on(PlaySoundEffectEvent, (e) => classicSounds.push(e.effect));
+    issueGroundOrder(
+      mockGame(false, "me"),
+      renderer,
+      classicBus,
+      me,
+      () => true,
+      16 as TileRef,
+    );
+    await Promise.resolve();
+    expect(classicSounds).toEqual([]);
+    ctrl.destroy();
   });
 });

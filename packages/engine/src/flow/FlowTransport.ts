@@ -92,19 +92,25 @@ export function contacts(
   }
 
   const result: Contact[] = [];
-  let anchorX = dir.aimX;
-  let anchorY = dir.aimY;
   const focus = dir.aimTile === undefined ? 0 : dir.focus;
   const nearest = raw.find((c) => c.dist === minDist)!;
+  const nearX = map.x(nearest.dst);
+  const nearY = map.y(nearest.dst);
+  const nearDx = nearX - dir.aimX;
+  const nearDy = nearY - dir.aimY;
+  const hasDirection = focus > 0 && !dir.arrived && minDist > 0.5;
+  const nearUx = hasDirection ? nearDx / minDist : 0;
+  const nearUy = hasDirection ? nearDy / minDist : 0;
 
-  if (focus && !dir.arrived) {
-    anchorX = map.x(nearest.dst);
-    anchorY = map.y(nearest.dst);
-  }
-
-  // Concentration selects a continuous band of the real frontier. For enemy
-  // combat, 100% focus forms a razor-sharp spearhead (5-12px half-width);
-  // 0% sweeps evenly across the entire shared border.
+  // Concentration selects a continuous gravity-weighted band of the frontier.
+  // - Outside the supporting tangent hyperplane at the closest contact
+  //   (flat straight borders, convex fronts, advancing spearheads): proj >= minDist,
+  //   so separation equals exact Euclidean distance from the closest contact,
+  //   keeping 100% focus a razor-sharp 5-12px spearhead invariant to click depth.
+  // - Inside the tangent hyperplane (concave bays, C-shapes, O-ring encirclements
+  //   wrapping around the click): proj < minDist, smoothly switching separation
+  //   to scaled radial gap (d - minDist) so all surrounding sides collapse inward
+  //   simultaneously toward the clicked center like a gravity well.
   const reach = targetID
     ? Math.max(5, Math.min(12, Math.sqrt(dir.budgetInitial / 1500)))
     : Math.max(8, Math.min(24, Math.sqrt(dir.budgetInitial / 600))) *
@@ -112,13 +118,28 @@ export function contacts(
   // Compute the distance once, using only deterministic arithmetic.
   let span = reach;
   for (const c of raw) {
-    c.dist = !focus
-      ? 0
-      : dir.arrived
-        ? c.dist - minDist
-        : Math.sqrt(
-            (map.x(c.dst) - anchorX) ** 2 + (map.y(c.dst) - anchorY) ** 2,
-          );
+    if (!focus) {
+      c.dist = 0;
+    } else if (dir.arrived || !hasDirection) {
+      c.dist = Math.max(0, c.dist - minDist);
+    } else {
+      const cx = map.x(c.dst);
+      const cy = map.y(c.dst);
+      const proj = (cx - dir.aimX) * nearUx + (cy - dir.aimY) * nearUy;
+      if (proj >= minDist) {
+        c.dist = Math.sqrt((cx - nearX) ** 2 + (cy - nearY) ** 2);
+      } else {
+        const radialGap = Math.max(0, c.dist - minDist);
+        const wrap = Math.min(1, (minDist - proj) / Math.max(1, minDist * 0.5));
+        const smooth = wrap * wrap * (3 - 2 * wrap);
+        if (smooth >= 1) {
+          c.dist = radialGap * 0.75;
+        } else {
+          const nearDist = Math.sqrt((cx - nearX) ** 2 + (cy - nearY) ** 2);
+          c.dist = nearDist + smooth * (radialGap * 0.75 - nearDist);
+        }
+      }
+    }
     span = Math.max(span, c.dist);
   }
   const spread = 1 - focus;

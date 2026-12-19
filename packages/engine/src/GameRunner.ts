@@ -310,6 +310,9 @@ export class GameRunner {
     const packedNukeImpacts =
       nukeImpactTiles.length > 0 ? new Uint32Array(nukeImpactTiles) : undefined;
 
+    const flowV2Highlights =
+      flowV2 && viewer ? flowV2.highlights(viewer) : undefined;
+
     this.callBack({
       tick: this.game.ticks(),
       packedTileUpdates,
@@ -318,6 +321,9 @@ export class GameRunner {
         viewer && {
           quickDefenseAnchors: flowV2.defenseAnchors(viewer),
           quickFronts: flowV2.frontVisuals(viewer),
+          ...(flowV2Highlights?.length
+            ? { quickHighlights: flowV2Highlights }
+            : {}),
           quickPushOrders: flowV2.pushOrders(viewer),
           quickIncomingOrders: flowV2.incomingOrders(viewer),
           quickWarPairs: flowV2.warPairs(),

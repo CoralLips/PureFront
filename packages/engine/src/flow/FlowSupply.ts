@@ -30,8 +30,8 @@ export class FlowSupply {
 
   constructor(private readonly field: FlowField) {}
 
-  change(tile: TileRef, oldID: number, newID: number): void {
-    this.links?.change(tile, oldID, newID);
+  change(tile: TileRef, oldID: number, newID: number) {
+    return this.links?.change(tile, oldID, newID);
   }
 
   // Allocate the pixel index only for a match with spatial commands.
@@ -102,6 +102,80 @@ export class FlowSupply {
     shareReserve(pushes, total);
   }
 
+  /**
+   * Return the closest departure shore plus any opposing/flanking own banks
+   * within gravitational pull of `aim`. Enables simultaneous multi-bank pincer
+   * attacks (e.g. both ends of a bridge or disconnected islands surrounding a
+   * pocket) while keeping parallel banks across a river independent and never
+   * transferring troops across water or cuts.
+   */
+  departures(
+    owner: Player,
+    target: number,
+    aim: TileRef,
+    focus: number,
+    budgetTroops: number,
+  ): TileRef[] {
+    const labels = this.track(owner);
+    if (!labels) {
+      const single = this.departure(owner, target, aim);
+      return single !== undefined ? [single] : [];
+    }
+    const { map, topo } = this.field;
+    const byBank = new Map<number, { src: TileRef; distSq: number }>();
+    owner.borderTiles().forEach((src) => {
+      const d = map.euclideanDistSquared(aim, src);
+      const bank = labels[src];
+      const cur = byBank.get(bank);
+      if (cur && (d > cur.distSq || (d === cur.distSq && src >= cur.src)))
+        return;
+      const n = map.neighbors4(src, this.sides);
+      for (let i = 0; i < n; i++) {
+        const dst = this.sides[i];
+        if (topo.tileToCell[dst] < 0 || map.ownerID(dst) !== target) continue;
+        byBank.set(bank, { src, distSq: d });
+        break;
+      }
+    });
+    if (byBank.size <= 1) {
+      const only = byBank.values().next().value;
+      return only ? [only.src] : [];
+    }
+    const sorted = Array.from(byBank.values()).sort(
+      (a, b) => a.distSq - b.distSq || a.src - b.src,
+    );
+    const primary = sorted[0];
+    const minDist = Math.sqrt(primary.distSq);
+    const reach = target
+      ? Math.max(5, Math.min(12, Math.sqrt(Math.max(1, budgetTroops) / 1500)))
+      : Math.max(8, Math.min(24, Math.sqrt(Math.max(1, budgetTroops) / 600)));
+    const maxGap = focus
+      ? Math.max(18, reach * 2 + (1 - focus) * 36)
+      : Infinity;
+    const aimX = map.x(aim);
+    const aimY = map.y(aim);
+    const pDx = map.x(primary.src) - aimX;
+    const pDy = map.y(primary.src) - aimY;
+    const out: TileRef[] = [primary.src];
+    for (let i = 1; i < sorted.length; i++) {
+      const cand = sorted[i];
+      const dist = Math.sqrt(cand.distSq);
+      if (dist - minDist > maxGap) continue;
+      if (dist > minDist * 2.2 + 4) continue;
+      if (minDist > 0.5 && dist > 0.5) {
+        const cDx = map.x(cand.src) - aimX;
+        const cDy = map.y(cand.src) - aimY;
+        const cosTheta = (pDx * cDx + pDy * cDy) / (minDist * dist);
+        // Only engage additional disconnected banks when they truly flank or
+        // oppose the primary bank around the click (angle >= ~78°). Parallel
+        // banks separated by a river remain strictly independent.
+        if (cosTheta > 0.2) continue;
+      }
+      out.push(cand.src);
+    }
+    return out;
+  }
+
   /** A world-space aim locks to a real departure shore, even at zero focus. */
   departure(owner: Player, target: number, aim: TileRef) {
     const { map, topo } = this.field;
@@ -169,7 +243,7 @@ export class FlowSupply {
       dy = map.y(aim) - map.y(source);
     const dot = x * dx + y * dy;
     // At most 15 degrees from the current line of advance.
-    if (dot <= 0) return false;
+    if (dot <= 0) return near;
     if (Math.abs(x * dy - y * dx) > 0.268 * dot) return near;
     if (
       map.euclideanDistSquared(previous, aim) >

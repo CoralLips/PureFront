@@ -131,4 +131,65 @@ describe("Quick Play starting territory", () => {
       expect(player.numTilesOwned()).toBe(13);
     },
   );
+
+  it("rewards larger QuickPlay empires without altering Classic troop formulas", async () => {
+    const quick = (await board(GameType.Singleplayer, true)).config();
+    const classic = (await board(GameType.Singleplayer, false)).config();
+    const mockPlayer = (tiles: number, troops: number) => ({
+      id: () => "mock",
+      smallID: () => 1,
+      isPlayer: () => true as const,
+      isLobbyCreator: () => false,
+      gold: () => 0n,
+      numTilesOwned: () => tiles,
+      troops: () => troops,
+      type: () => PlayerType.Human,
+      units: () => [],
+      clientID: () => null,
+    });
+
+    // QuickPlay: base floor ~7K displayed (70_000 engine units), and 80K tiles
+    // (~2x two 20K rivals combined) commands a real ~1.44x troop cap advantage.
+    expect(quick.maxTroops(mockPlayer(0, 0))).toBe(70_000);
+    const rival20k = quick.maxTroops(mockPlayer(20_000, 0));
+    const equal40k = quick.maxTroops(mockPlayer(40_000, 0));
+    const double80k = quick.maxTroops(mockPlayer(80_000, 0));
+    expect(equal40k / (2 * rival20k)).toBeGreaterThan(0.82);
+    expect(equal40k / (2 * rival20k)).toBeLessThan(0.88);
+    expect(double80k / (2 * rival20k)).toBeGreaterThan(1.4);
+    expect(double80k / (2 * rival20k)).toBeLessThan(1.5);
+
+    // QuickPlay regen: owning 2x the combined land of two 20K rivals (80K vs 2x20K)
+    // out-regenerates both rivals combined at equal 50% cap fill (Classic inverted this).
+    const bigRate = quick.troopIncreaseRate(
+      mockPlayer(80_000, Math.round(double80k * 0.5)),
+    );
+    const rivalRate = quick.troopIncreaseRate(
+      mockPlayer(20_000, Math.round(rival20k * 0.5)),
+    );
+    const classicBigMax = classic.maxTroops(mockPlayer(80_000, 0));
+    const classicRivalMax = classic.maxTroops(mockPlayer(20_000, 0));
+    const classicBigRate = classic.troopIncreaseRate(
+      mockPlayer(80_000, Math.round(classicBigMax * 0.5)),
+    );
+    const classicRivalRate = classic.troopIncreaseRate(
+      mockPlayer(20_000, Math.round(classicRivalMax * 0.5)),
+    );
+    expect(bigRate / (2 * rivalRate)).toBeGreaterThan(1.15);
+    expect(bigRate / (2 * rivalRate)).toBeGreaterThan(
+      classicBigRate / (2 * classicRivalRate) + 0.25,
+    );
+
+    // Classic mode formulas remain untouched.
+    expect(classic.maxTroops(mockPlayer(0, 0))).toBe(100_000);
+    expect(classic.maxTroops(mockPlayer(10_000, 0))).toBeCloseTo(
+      2 * (Math.pow(10_000, 0.6) * 1000 + 50_000),
+      0,
+    );
+    const classicMax = classic.maxTroops(mockPlayer(10_000, 200_000));
+    expect(classic.troopIncreaseRate(mockPlayer(10_000, 200_000))).toBeCloseTo(
+      (10 + Math.pow(200_000, 0.73) / 4) * (1 - 200_000 / classicMax),
+      2,
+    );
+  });
 });

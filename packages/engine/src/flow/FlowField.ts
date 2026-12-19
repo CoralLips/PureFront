@@ -497,11 +497,12 @@ export class FlowField {
    * Retreats any surviving defenders on `tile` into adjacent same-owner 4-neighbors
    * (or eliminates them cleanly if completely surrounded).
    */
-  beforeTileOwnerChange(tile: TileRef, oldID: number, newID: number): void {
-    if (oldID === newID) return;
+  beforeTileOwnerChange(tile: TileRef, oldID: number, newID: number): number {
+    if (oldID === newID) return 0;
     const c = this.topo.tileToCell[tile];
-    if (c < 0) return;
+    if (c < 0) return 0;
 
+    let trapped = 0;
     this.checkpoint(oldID);
     this.checkpoint(newID);
     if (this.cellOwner[c] !== MIXED_OWNER) {
@@ -547,6 +548,7 @@ export class FlowField {
           }
         } else {
           // Completely encircled with no friendly 4-neighbor: trapped troops perish.
+          trapped = survivors;
           this.freeByPlayer.set(
             oldID,
             Math.max(0, (this.freeByPlayer.get(oldID) ?? 0) - survivors),
@@ -555,13 +557,14 @@ export class FlowField {
       }
     }
     this.dirtyView = true;
+    return trapped;
   }
 
   /**
    * Called right AFTER `map.setOwnerID(tile, newID)` has taken effect.
    */
-  afterTileOwnerChange(tile: TileRef, oldID: number, newID: number): void {
-    if (oldID === newID) return;
+  afterTileOwnerChange(tile: TileRef, oldID: number, newID: number) {
+    if (oldID === newID) return undefined;
     this.borders.get(newID)?.add(tile);
     const previous = this.borders.get(oldID);
     if (previous) {
@@ -572,14 +575,15 @@ export class FlowField {
         if (this.map.ownerID(t) === oldID) previous.add(t);
       }
     }
-    this.supply.change(tile, oldID, newID);
+    const landChange = this.supply.change(tile, oldID, newID);
     const c = this.topo.tileToCell[tile];
-    if (c < 0) return;
+    if (c < 0) return landChange;
     if (newID > 0) {
       this.getOrCreateCells(newID).add(c);
     }
     this.repackIfHomogeneous(c, oldID > 0 ? oldID : undefined);
     this.dirtyView = true;
+    return landChange;
   }
 
   /** Independent integration of the projected density, including every lock once. */

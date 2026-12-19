@@ -108,6 +108,7 @@ export const VIEW_DATA_ROUTING: Record<
   quickAttackFeedback: "dropped",
   quickDefenseAnchors: "dropped",
   quickFronts: "dropped",
+  quickHighlights: "dropped",
   quickPushOrders: "dropped",
   quickIncomingOrders: "dropped",
   quickWarPairs: "dropped",

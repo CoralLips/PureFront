@@ -41,4 +41,8 @@ export interface HoldDirective {
   readonly holdTicks: number;
   readonly kind: "guard" | "rally";
   closed: boolean;
+  /** Cumulative enemy losses inflicted while this fortified position held. */
+  absorbedLoss?: number;
+  /** Tick when a hold_stop highlight was last emitted for this directive. */
+  lastHoldCueTick?: number;
 }

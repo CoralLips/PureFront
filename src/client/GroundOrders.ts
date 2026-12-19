@@ -4,6 +4,7 @@ import type { EventBus } from "@openfront/shared/EventBus";
 import type { GameRenderer } from "./hud/GameRenderer";
 import { QuickTacticalVisualEvent } from "./hud/QuickTacticalVisuals";
 import { modeCapabilities } from "./ModeCapabilities";
+import { PlaySoundEffectEvent } from "./sound/Sounds";
 import { SendAttackIntentEvent } from "./Transport";
 import type { GameView, PlayerView } from "./view";
 
@@ -74,6 +75,9 @@ export function issueGroundOrder(
             focusStrength: strength,
           }),
         );
+        eventBus.emit(new PlaySoundEffectEvent("click-2"));
+      } else {
+        eventBus.emit(new PlaySoundEffectEvent("click-1"));
       }
     }
     eventBus.emit(

@@ -462,6 +462,15 @@ export class FlowCombat {
           // A stationary defense must also keep its tile to count.
           if (next < 1 || counter > 0)
             this.fronts.resisted(ct, loss, next < 1 && guarded);
+          if (next < 1 && guarded && holdLine > 0) {
+            for (const h of holds) {
+              if (!h.tiles.has(dst)) continue;
+              const hLine =
+                (h.reserve * 4.0) / Math.max(4, Math.sqrt(h.tiles.size));
+              h.absorbedLoss =
+                (h.absorbedLoss ?? 0) + loss * (hLine / holdLine);
+            }
+          }
           // If payment fails, each contender sees only its own losses.
           if (next >= 1 && (!counter || guarded)) {
             if (ct === primary) resistedLoss = loss;

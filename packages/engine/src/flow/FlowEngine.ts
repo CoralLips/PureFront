@@ -8,6 +8,8 @@ import {
   type GameUpdateViewData,
   type QuickDefenseAnchorUpdate,
   type QuickFrontVisual,
+  type QuickHighlightEvent,
+  type QuickHighlightKind,
   type QuickIncomingOrderUpdate,
   type QuickPushOrderUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
@@ -24,6 +26,10 @@ const RALLY_HOLD_TICKS = 45; // 4.5s at 10Hz for AI tactical anchor refreshes
 const PLAYER_RALLY_HOLD_TICKS = 150; // 15s at 10Hz for human single-click rally
 const MAX_HOLDS_PER_PLAYER = 6;
 const MAX_PUSHES_PER_PLAYER = 12;
+const HIGHLIGHT_MIN_SPLIT_TILES = 80;
+const HIGHLIGHT_MIN_SWALLOW_TROOPS = 1_000;
+const HIGHLIGHT_MIN_HOLD_ABSORBED = 2_000;
+const HIGHLIGHT_HOLD_COOLDOWN_TICKS = 50;
 
 export interface IncomingPressure {
   enemyID: number;
@@ -44,6 +50,10 @@ export class FlowEngine {
   private initialized = false;
   private nextDirectiveId = 1;
   private territoryChanged = false;
+  private readonly tickHighlights = new Map<
+    number,
+    Map<QuickHighlightKind, QuickHighlightEvent>
+  >();
 
   constructor(
     private readonly game: Game,
@@ -66,6 +76,7 @@ export class FlowEngine {
    */
   tick(): void {
     this.ensureInitialized();
+    this.tickHighlights.clear();
     this.field.beginTick();
     const players = this.game.players();
 
@@ -92,7 +103,8 @@ export class FlowEngine {
       this.field.syncToPlayerLedger(p);
     }
 
-    // 6. Emit lightweight local rally status for HUD readout.
+    // 6. Emit lightweight local rally status and tactical highlights.
+    this.detectHoldHighlights(players);
     this.emitLocalRallyHint(players);
   }
 
@@ -121,37 +133,92 @@ export class FlowEngine {
     this.field.syncFromPlayerLedger(owner);
     this.reconcileBanks();
 
-    const plan = this.planPush(
-      owner,
-      targetID,
-      budgetTroops,
-      aimTile,
-      focusStrength,
-      sliderRatio,
-    );
-    if (!plan) return;
-    const { budget, fraction, sourceTile, holdIds, directive } = plan;
-    const list = this.field.pushes.get(ownerID) ?? [];
-    const existing = list.find((d) => d.id === directive.id);
-    if (!budget) return existing;
+    const map = this.game.map();
+    const validAim =
+      aimTile !== undefined &&
+      map.isValidRef(aimTile) &&
+      this.topo.tileToCell[aimTile] >= 0;
+    if (aimTile !== undefined && !validAim) return;
 
-    const bank = this.field.region(ownerID, sourceTile);
-    this.field.adjustFree(ownerID, bank, -bank.mass * fraction);
-    for (const h of this.field.holds.get(ownerID) ?? []) {
-      if (!holdIds.includes(h.id)) continue;
-      h.reserve *= 1 - fraction;
-      h.targetReserve *= 1 - fraction;
+    const focus = Math.max(0, Math.min(1, focusStrength / 100));
+    const sources = validAim
+      ? owner.type() === PlayerType.Human
+        ? this.field.supply.departures(
+            owner,
+            targetID,
+            aimTile,
+            focus,
+            budgetTroops,
+          )
+        : (() => {
+            const single = this.field.supply.departure(
+              owner,
+              targetID,
+              aimTile,
+            );
+            return single !== undefined ? [single] : [];
+          })()
+      : [undefined];
+    if (!sources.length) return;
+
+    let totalQualifyingMass = 0;
+    if (sliderRatio === undefined && sources.length > 1) {
+      for (const src of sources) {
+        if (src !== undefined)
+          totalQualifyingMass += this.field.freeMass(ownerID, src);
+      }
     }
-    directive.budgetInitial += budget;
-    directive.budgetRemaining += budget;
-    directive.idleTicks = 0;
-    if (existing) return Object.assign(existing, directive);
-    this.nextDirectiveId++;
-    list.push(directive);
-    this.field.pushes.set(ownerID, list);
-    if (list.length > MAX_PUSHES_PER_PLAYER)
-      this.field.releasePush(list.shift()!);
-    return directive;
+
+    let primary: PushDirective | undefined;
+    for (const src of sources) {
+      const bankBudget =
+        sliderRatio === undefined && sources.length > 1 && src !== undefined
+          ? totalQualifyingMass > 0
+            ? (budgetTroops * this.field.freeMass(ownerID, src)) /
+              totalQualifyingMass
+            : 0
+          : budgetTroops;
+      if (!(bankBudget > 0)) continue;
+      const plan = this.planPush(
+        owner,
+        targetID,
+        bankBudget,
+        aimTile,
+        focusStrength,
+        sliderRatio,
+        src,
+      );
+      if (!plan) continue;
+      const { budget, fraction, sourceTile, holdIds, directive } = plan;
+      const list = this.field.pushes.get(ownerID) ?? [];
+      const existing = list.find((d) => d.id === directive.id);
+      if (!budget) {
+        primary ??= existing;
+        continue;
+      }
+      const bank = this.field.region(ownerID, sourceTile);
+      this.field.adjustFree(ownerID, bank, -bank.mass * fraction);
+      for (const h of this.field.holds.get(ownerID) ?? []) {
+        if (!holdIds.includes(h.id)) continue;
+        h.reserve *= 1 - fraction;
+        h.targetReserve *= 1 - fraction;
+      }
+      directive.budgetInitial += budget;
+      directive.budgetRemaining += budget;
+      directive.idleTicks = 0;
+      if (existing) {
+        const updated = Object.assign(existing, directive);
+        primary ??= updated;
+        continue;
+      }
+      this.nextDirectiveId++;
+      list.push(directive);
+      this.field.pushes.set(ownerID, list);
+      if (list.length > MAX_PUSHES_PER_PLAYER)
+        this.field.releasePush(list.shift()!);
+      primary ??= directive;
+    }
+    return primary;
   }
 
   /** Quote against the synchronized ledger. Never reserve troops, extend a
@@ -163,6 +230,7 @@ export class FlowEngine {
     aimTile?: TileRef,
     focusStrength = 0,
     sliderRatio?: number,
+    sourceOverride?: TileRef,
   ) {
     if (!this.initialized || !owner.isAlive() || !(budgetTroops > 0)) return;
     const ownerID = owner.smallID();
@@ -176,29 +244,31 @@ export class FlowEngine {
     const aimY = aimTile === undefined ? 0 : map.y(aimTile);
     const focus = Math.max(0, Math.min(1, focusStrength / 100));
     const { supply } = this.field;
-    let sourceTile: TileRef | undefined;
-    if (aimTile !== undefined)
-      sourceTile = supply.departure(owner, targetID, aimTile);
-    else {
-      // AI orders have no aim but still spend from a single reachable shore.
-      const sides = [0, 0, 0, 0];
-      let best = -1;
-      this.field.borderSources(owner).forEach((t) => {
-        const count = map.neighbors4(t, sides);
-        for (let i = 0; i < count; i++) {
-          if (
-            map.ownerID(sides[i]) !== targetID ||
-            this.topo.tileToCell[sides[i]] < 0
-          )
-            continue;
-          const available = this.field.freeMass(ownerID, t);
-          if (available > best || (available === best && t < sourceTile!)) {
-            best = available;
-            sourceTile = t;
+    let sourceTile: TileRef | undefined = sourceOverride;
+    if (sourceTile === undefined) {
+      if (aimTile !== undefined)
+        sourceTile = supply.departure(owner, targetID, aimTile);
+      else {
+        // AI orders have no aim but still spend from a single reachable shore.
+        const sides = [0, 0, 0, 0];
+        let best = -1;
+        this.field.borderSources(owner).forEach((t) => {
+          const count = map.neighbors4(t, sides);
+          for (let i = 0; i < count; i++) {
+            if (
+              map.ownerID(sides[i]) !== targetID ||
+              this.topo.tileToCell[sides[i]] < 0
+            )
+              continue;
+            const available = this.field.freeMass(ownerID, t);
+            if (available > best || (available === best && t < sourceTile!)) {
+              best = available;
+              sourceTile = t;
+            }
+            break;
           }
-          break;
-        }
-      });
+        });
+      }
     }
     if (sourceTile === undefined) return;
     const bank = this.field.region(ownerID, sourceTile);
@@ -510,7 +580,17 @@ export class FlowEngine {
     const oldID = previous.isPlayer() ? previous.smallID() : 0;
     const newID = owner ? owner.smallID() : 0;
     this.combat.clearTileProgress(tile);
-    this.field.beforeTileOwnerChange(tile, oldID, newID);
+    const trapped = this.field.beforeTileOwnerChange(tile, oldID, newID);
+    if (
+      oldID > 0 &&
+      newID > 0 &&
+      owner?.type() === PlayerType.Human &&
+      trapped >= HIGHLIGHT_MIN_SWALLOW_TROOPS &&
+      previous.isPlayer() &&
+      previous.numTilesOwned() > 1
+    ) {
+      this.recordHighlight(newID, "swallow", tile, Math.round(trapped));
+    }
   }
 
   afterTileChange(
@@ -523,7 +603,21 @@ export class FlowEngine {
     const newID = owner ? owner.smallID() : 0;
     if (oldID === newID) return;
     this.territoryChanged = true;
-    this.field.afterTileOwnerChange(tile, oldID, newID);
+    const landChange = this.field.afterTileOwnerChange(tile, oldID, newID);
+    if (
+      oldID > 0 &&
+      newID > 0 &&
+      owner?.type() === PlayerType.Human &&
+      landChange?.split
+    ) {
+      let maxDetached = 0;
+      for (const piece of landChange.split.detached.values()) {
+        if (piece.length > maxDetached) maxDetached = piece.length;
+      }
+      if (maxDetached >= HIGHLIGHT_MIN_SPLIT_TILES) {
+        this.recordHighlight(newID, "split", tile, maxDetached);
+      }
+    }
     if (oldID > 0) {
       const pushes = this.field.pushes.get(oldID);
       if (pushes)
@@ -669,6 +763,61 @@ export class FlowEngine {
 
   frontVisuals(viewer: Player): QuickFrontVisual[] {
     return viewer.isAlive() ? this.combat.frontVisuals(viewer.smallID()) : [];
+  }
+
+  highlights(viewer: Player): QuickHighlightEvent[] {
+    if (!viewer.isAlive()) return [];
+    const perKind = this.tickHighlights.get(viewer.smallID());
+    return perKind ? Array.from(perKind.values()) : [];
+  }
+
+  private recordHighlight(
+    ownerID: number,
+    kind: QuickHighlightKind,
+    tile: TileRef,
+    magnitude: number,
+  ): void {
+    let perKind = this.tickHighlights.get(ownerID);
+    if (!perKind) {
+      perKind = new Map();
+      this.tickHighlights.set(ownerID, perKind);
+    }
+    const existing = perKind.get(kind);
+    if (!existing || magnitude > existing.magnitude) {
+      perKind.set(kind, { kind, tile, magnitude });
+    }
+  }
+
+  private detectHoldHighlights(players: readonly Player[]): void {
+    const nowTick = this.game.ticks();
+    for (const p of players) {
+      if (p.type() !== PlayerType.Human || !p.isAlive()) continue;
+      const ownerID = p.smallID();
+      const holds = this.field.holds.get(ownerID);
+      if (!holds?.length) continue;
+      const threshold = Math.max(
+        HIGHLIGHT_MIN_HOLD_ABSORBED,
+        this.field.totalMass(ownerID) * 0.04,
+      );
+      for (const h of holds) {
+        if (h.reserve <= 0 || h.tiles.size === 0) continue;
+        const absorbed = h.absorbedLoss ?? 0;
+        if (
+          absorbed >= threshold &&
+          nowTick - (h.lastHoldCueTick ?? -HIGHLIGHT_HOLD_COOLDOWN_TICKS) >=
+            HIGHLIGHT_HOLD_COOLDOWN_TICKS
+        ) {
+          this.recordHighlight(
+            ownerID,
+            "hold_stop",
+            h.anchorTile,
+            Math.round(absorbed),
+          );
+          h.absorbedLoss = 0;
+          h.lastHoldCueTick = nowTick;
+        }
+      }
+    }
   }
 
   /** Read active directives (for tests / diagnostics). */

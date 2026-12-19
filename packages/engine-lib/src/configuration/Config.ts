@@ -362,8 +362,9 @@ export class Config {
     ) {
       return 1_000_000_000;
     }
-    const maxTroops =
-      2 * (pow(player.numTilesOwned(), 0.6) * 1000 + 50000) + cityTroops;
+    const maxTroops = this.quickPlay
+      ? 2 * (pow(player.numTilesOwned(), 0.8) * 160 + 35000) + cityTroops
+      : 2 * (pow(player.numTilesOwned(), 0.6) * 1000 + 50000) + cityTroops;
 
     if (this.quickPlay || player.type() === PlayerType.Human) {
       return maxTroops;
@@ -390,7 +391,9 @@ export class Config {
   troopIncreaseRate(player: PlayerLike): number {
     const max = this.maxTroops(player);
 
-    let toAdd = 10 + pow(player.troops(), 0.73) / 4;
+    let toAdd = this.quickPlay
+      ? 25 + pow(player.troops(), 0.84) / 14
+      : 10 + pow(player.troops(), 0.73) / 4;
 
     const ratio = 1 - player.troops() / max;
     toAdd *= ratio;

@@ -82,6 +82,16 @@ export interface QuickIncomingOrderUpdate {
   contact: TileRef;
 }
 
+export type QuickHighlightKind = "split" | "swallow" | "hold_stop";
+
+/** High-signal FlowV2 tactical moment for restrained audio and micro-visual feedback. */
+export interface QuickHighlightEvent {
+  kind: QuickHighlightKind;
+  tile: TileRef;
+  /** Detached tiles (split), trapped troops crushed (swallow), or enemy losses absorbed (hold_stop). */
+  magnitude: number;
+}
+
 /** A resolved contact involving the local player. Direction is always
  * attacker to defender, including when the viewer is defending. */
 export interface QuickFrontVisual {
@@ -113,6 +123,8 @@ export interface GameUpdateViewData {
   quickDefenseAnchors?: QuickDefenseAnchorUpdate[];
   /** This tick's combat cues only. The live overlay owns their animation. */
   quickFronts?: QuickFrontVisual[];
+  /** High-signal FlowV2 tactical moments for the local viewer (omitted when none). */
+  quickHighlights?: QuickHighlightEvent[];
   /** Active FlowV2 push directives for the local viewer (empty clears). */
   quickPushOrders?: QuickPushOrderUpdate[];
   /** Active FlowV3 enemy attacks threatening the local viewer (empty clears). */

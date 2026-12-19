@@ -2165,6 +2165,9 @@
     "fb_cut_off": "Supply cut off",
     "fb_breakthrough": "Breakthrough!",
     "fb_returned_troops": "{reason} · {troops} returned",
+    "hl_split": "Cut off!",
+    "hl_swallow": "Pocket crushed · {troops}",
+    "hl_hold_stop": "Line held",
     "preview_interact_hint": "Paint land · live skirmish"
   },
   "radial_menu": {
