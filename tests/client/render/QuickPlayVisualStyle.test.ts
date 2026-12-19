@@ -111,11 +111,12 @@ describe("quick-play flat pixel visual style", () => {
     expect(settings.passEnabled.territoryPatterns).toBe(false);
     expect(settings.mapOverlay.territorySaturation).toBe(1.0);
     expect(settings.mapOverlay.territoryAlpha).toBe(0.84);
-    expect(settings.mapOverlay.quickTroopDarken).toBe(0.56);
-    expect(settings.mapOverlay.quickTroopLighten).toBe(0.52);
+    expect(settings.mapOverlay.embargoTintRatio).toBe(0.85);
+    expect(settings.mapOverlay.quickTroopDarken).toBe(0.42);
+    expect(settings.mapOverlay.quickTroopLighten).toBe(0.28);
     expect(settings.mapOverlay.quickTroopBlendMs).toBe(190);
     expect(settings.theme.borderDarken).toBe(0.24);
-    expect(settings.theme.focusedBorderColor).toBe("#ffffff");
+    expect(settings.theme.focusedBorderColor).toBe("#1e293b");
 
     applyGraphicsOverrides(settings, {
       terrain: { oceanColor: "#112233" },
@@ -136,7 +137,7 @@ describe("quick-play flat pixel visual style", () => {
     expect(themeSettings.humanColors).toEqual([...QUICK_PLAY_HUMAN_COLORS]);
     expect(themeSettings.nationColors).toEqual([...QUICK_PLAY_NATION_COLORS]);
     expect(themeSettings.borderDarken).toBe(0.24);
-    expect(themeSettings.focusedBorderColor).toBe("#ffffff");
+    expect(themeSettings.focusedBorderColor).toBe("#1e293b");
 
     const humanPlayer = {
       id: () => "human-1",
@@ -161,7 +162,7 @@ describe("quick-play flat pixel visual style", () => {
     expect(QUICK_PLAY_HUMAN_COLORS).toContain(quickHumanHex);
     expect(QUICK_PLAY_NATION_COLORS).toContain(quickNationHex);
     expect(themeProvider.current().focusedBorderColor().toHex()).toBe(
-      "#ffffff",
+      "#1e293b",
     );
 
     themeProvider.reset();

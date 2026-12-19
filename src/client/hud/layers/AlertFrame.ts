@@ -14,6 +14,7 @@ const ALERT_SPEED = 1.6;
 const ALERT_COUNT = 2;
 const RETALIATION_WINDOW_TICKS = 15 * 10; // 15 seconds
 const ALERT_COOLDOWN_TICKS = 15 * 10; // 15 seconds
+const QUICK_ALERT_COOLDOWN_TICKS = 8 * 10; // 8 seconds
 
 @customElement("alert-frame")
 export class AlertFrame extends LitElement implements Controller {
@@ -50,7 +51,8 @@ export class AlertFrame extends LitElement implements Controller {
     }
 
     .alert-border.land-attack {
-      border-color: #ffa500;
+      border: none;
+      box-shadow: inset 0 0 72px 18px rgba(220, 38, 38, 0.72);
     }
 
     .alert-border.animate {
@@ -167,6 +169,20 @@ export class AlertFrame extends LitElement implements Controller {
       }
     }
 
+    if (this.game.quickPlay) {
+      for (const order of this.game.quickPushOrders?.() ?? []) {
+        if (order.targetID !== 0) {
+          const existingTick = this.outgoingAttackTicks.get(order.targetID);
+          if (
+            existingTick === undefined ||
+            currentTick - existingTick >= RETALIATION_WINDOW_TICKS
+          ) {
+            this.outgoingAttackTicks.set(order.targetID, currentTick);
+          }
+        }
+      }
+    }
+
     // Clean up old entries (older than retaliation window)
     for (const [playerID, tick] of this.outgoingAttackTicks.entries()) {
       if (currentTick - tick > RETALIATION_WINDOW_TICKS) {
@@ -228,6 +244,22 @@ export class AlertFrame extends LitElement implements Controller {
 
     // Clean up IDs for attacks that are no longer active (retreating or completed)
     const activeAttackIds = new Set(incomingAttacks.map((a) => a.id));
+
+    if (this.game.quickPlay) {
+      const flowIncoming = this.game.quickIncomingOrders?.() ?? [];
+      const quickCooldown =
+        this.lastAlertTick !== -1 &&
+        currentTick - this.lastAlertTick < QUICK_ALERT_COOLDOWN_TICKS;
+      const quickMinThreshold = playerTroops * 0.05;
+      for (const order of flowIncoming) {
+        activeAttackIds.add(order.id);
+        if (this.seenAttackIds.has(order.id)) continue;
+        this.seenAttackIds.add(order.id);
+        if (quickCooldown || order.troops < quickMinThreshold) continue;
+        this.alertType = "land-attack";
+        this.activateAlert();
+      }
+    }
 
     // Remove IDs for attacks that are no longer in the incoming attacks list
     for (const attackId of this.seenAttackIds) {

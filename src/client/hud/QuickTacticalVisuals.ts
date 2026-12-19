@@ -62,8 +62,6 @@ const QUICK_CHARGE_DURATION_MS = 1000;
 const QUICK_CHARGE_FADE_MS = 260;
 const QUICK_CHARGE_LIFETIME_MS =
   QUICK_CHARGE_DURATION_MS + QUICK_CHARGE_FADE_MS;
-const QUICK_INITIAL_RATIO = 10 / GUARD_FULL_SAMPLES;
-const ACTIVE_HOLD_GRACE_MS = 220;
 const FULL_HOLD_GRACE_MS = 1150;
 const RALLY_LIFETIME_MS = 450;
 const CALLOUT_LIFETIME_MS = 1300;
@@ -506,125 +504,19 @@ export class QuickPlayTacticalOverlayController implements Controller {
     return drawn.length > 0;
   }
 
-  private drawGuardStrokes(ctx: CanvasRenderingContext2D, now: number) {
-    if (!this.guardPoints.length) return;
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (let i = 0; i < this.guardPoints.length; i++) {
-      const pt = this.guardPoints[i];
-      const alpha = Math.max(0, 1 - (now - pt.createdAt) / GUARD_LIFETIME_MS);
-      const pos = this.worldToScreen(pt.tile);
-      const widthPx = 2.5 + ((100 - pt.strength) / 100) * 3.5;
-      if (i > 0 && !pt.breakBefore) {
-        const prev = this.worldToScreen(this.guardPoints[i - 1].tile);
-        ctx.strokeStyle = `rgba(251, 191, 36, ${(alpha * 0.48).toFixed(3)})`;
-        ctx.lineWidth = widthPx;
-        ctx.beginPath();
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-      }
-    }
-    const latest = this.guardPoints[this.guardPoints.length - 1];
-    const holdGrace =
-      this.activeGuardSamples >= GUARD_FULL_SAMPLES
-        ? FULL_HOLD_GRACE_MS
-        : ACTIVE_HOLD_GRACE_MS;
-    const coveredByQuick = this.quickCharges.some(
-      (q) => q.tile === latest.tile,
-    );
-    if (!coveredByQuick && now - latest.createdAt < holdGrace) {
-      const pos = this.worldToScreen(latest.tile);
-      const ratio = Math.max(
-        0.04,
-        Math.min(1, this.activeGuardSamples / GUARD_FULL_SAMPLES),
-      );
-      const radius = 12;
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.22)";
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle =
-        ratio >= 1 ? "rgba(254, 240, 138, 0.9)" : "rgba(251, 191, 36, 0.85)";
-      ctx.beginPath();
-      ctx.arc(
-        pos.x,
-        pos.y,
-        radius,
-        -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * ratio,
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
+  private drawGuardStrokes(_ctx: CanvasRenderingContext2D, _now: number) {
+    // QuickPlay removed long-press charge rings and guard brush circles.
+    return;
   }
 
-  private drawQuickCharges(ctx: CanvasRenderingContext2D, now: number) {
-    if (!this.quickCharges.length) return;
-    ctx.save();
-    ctx.lineCap = "round";
-    for (const charge of this.quickCharges) {
-      const elapsed = Math.max(0, now - charge.createdAt);
-      const pos = this.worldToScreen(charge.tile);
-      const radius = 13;
-      if (elapsed < QUICK_CHARGE_DURATION_MS) {
-        const ratio =
-          QUICK_INITIAL_RATIO +
-          (1 - QUICK_INITIAL_RATIO) * (elapsed / QUICK_CHARGE_DURATION_MS);
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.24)";
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.88)";
-        ctx.beginPath();
-        ctx.arc(
-          pos.x,
-          pos.y,
-          radius,
-          -Math.PI / 2,
-          -Math.PI / 2 + Math.PI * 2 * ratio,
-        );
-        ctx.stroke();
-      } else {
-        const fade = Math.min(
-          1,
-          (elapsed - QUICK_CHARGE_DURATION_MS) / QUICK_CHARGE_FADE_MS,
-        );
-        const alpha = (1 - fade) * 0.88;
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = `rgba(254, 240, 138, ${alpha.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, radius + fade * 4, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
+  private drawQuickCharges(_ctx: CanvasRenderingContext2D, _now: number) {
+    // QuickPlay removed double-click charge rings.
+    return;
   }
 
-  private drawRallies(ctx: CanvasRenderingContext2D, now: number) {
-    if (!this.rallies.length) return;
-    ctx.save();
-    for (const rally of this.rallies) {
-      const pos = this.worldToScreen(rally.tile);
-      const radius = 14;
-      const tint = ctx.createRadialGradient(
-        pos.x,
-        pos.y,
-        0,
-        pos.x,
-        pos.y,
-        radius,
-      );
-      tint.addColorStop(0, "rgba(186, 230, 253, 0.34)");
-      tint.addColorStop(1, "rgba(186, 230, 253, 0)");
-      ctx.globalAlpha = 1 - (now - rally.createdAt) / RALLY_LIFETIME_MS;
-      ctx.fillStyle = tint;
-      ctx.fillRect(pos.x - radius, pos.y - radius, radius * 2, radius * 2);
-    }
-    ctx.restore();
+  private drawRallies(_ctx: CanvasRenderingContext2D, _now: number) {
+    // QuickPlay relies on subtle natural territory shading instead of pale-blue smudges.
+    return;
   }
 
   private drawCallouts(ctx: CanvasRenderingContext2D, now: number) {

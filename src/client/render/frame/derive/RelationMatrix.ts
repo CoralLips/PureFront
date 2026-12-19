@@ -23,6 +23,7 @@ export interface RelationMatrixResult {
 export function buildRelationMatrix(
   players: ReadonlyMap<number, PlayerState>,
   teams?: ReadonlyMap<number, string>,
+  warPairs?: readonly number[],
 ): RelationMatrixResult {
   matrix.fill(RELATION_NEUTRAL);
 
@@ -72,6 +73,17 @@ export function buildRelationMatrix(
           matrix[sid * RELATION_SIZE + eID] = RELATION_EMBARGO;
           matrix[eID * RELATION_SIZE + sid] = RELATION_EMBARGO;
         }
+      }
+    }
+  }
+
+  if (warPairs && warPairs.length >= 2) {
+    for (let i = 0; i + 1 < warPairs.length; i += 2) {
+      const a = warPairs[i]!;
+      const b = warPairs[i + 1]!;
+      if (a > 0 && a < RELATION_SIZE && b > 0 && b < RELATION_SIZE) {
+        matrix[a * RELATION_SIZE + b] = RELATION_EMBARGO;
+        matrix[b * RELATION_SIZE + a] = RELATION_EMBARGO;
       }
     }
   }

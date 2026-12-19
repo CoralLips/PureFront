@@ -1,3 +1,4 @@
+import type { TileRef } from "@openfront/engine-api/game/GameMap";
 import {
   MessageType,
   PlayerType,
@@ -6,6 +7,7 @@ import {
 import {
   AttackUpdate,
   GameUpdateType,
+  QuickIncomingOrderUpdate,
   UnitIncomingUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
 import { renderTroops } from "@openfront/engine-lib/Format";
@@ -46,6 +48,18 @@ export class AttacksDisplay extends LitElement implements Controller {
   @state() private incomingAttacks: AttackUpdate[] = [];
   @state() private outgoingAttacks: AttackUpdate[] = [];
   @state() private outgoingLandAttacks: AttackUpdate[] = [];
+  @state() private flowOutgoingEnemies: {
+    targetID: number;
+    troops: number;
+    ids: string[];
+    contact?: TileRef;
+  }[] = [];
+  @state() private flowOutgoingWilderness: {
+    troops: number;
+    ids: string[];
+    contact?: TileRef;
+  } | null = null;
+  @state() private flowIncoming: QuickIncomingOrderUpdate[] = [];
   @state() private outgoingBoats: UnitView[] = [];
   @state() private incomingBoats: UnitView[] = [];
 
@@ -110,6 +124,48 @@ export class AttacksDisplay extends LitElement implements Controller {
       .outgoingAttacks()
       .filter((a) => a.targetID === 0);
 
+    if (this.game.quickPlay) {
+      const flowOut = this.game.quickPushOrders?.() ?? [];
+      const byTarget = new Map<
+        number,
+        { targetID: number; troops: number; ids: string[]; contact?: TileRef }
+      >();
+      let wildTroops = 0;
+      const wildIDs: string[] = [];
+      let wildContact: TileRef | undefined;
+      for (const order of flowOut) {
+        if (order.targetID === 0) {
+          wildTroops += order.remaining;
+          wildIDs.push(order.id);
+          wildContact ??= order.contact;
+          continue;
+        }
+        const group = byTarget.get(order.targetID);
+        if (group) {
+          group.troops += order.remaining;
+          group.ids.push(order.id);
+          group.contact ??= order.contact;
+        } else {
+          byTarget.set(order.targetID, {
+            targetID: order.targetID,
+            troops: order.remaining,
+            ids: [order.id],
+            contact: order.contact,
+          });
+        }
+      }
+      this.flowOutgoingEnemies = Array.from(byTarget.values());
+      this.flowOutgoingWilderness =
+        wildIDs.length > 0
+          ? { troops: wildTroops, ids: wildIDs, contact: wildContact }
+          : null;
+      this.flowIncoming = [...(this.game.quickIncomingOrders?.() ?? [])];
+    } else {
+      this.flowOutgoingEnemies = [];
+      this.flowOutgoingWilderness = null;
+      this.flowIncoming = [];
+    }
+
     this.outgoingBoats = myPlayer
       .units()
       .filter((u) => u.type() === UnitType.TransportShip);
@@ -147,6 +203,159 @@ export class AttacksDisplay extends LitElement implements Controller {
       >
         ${content}
       </button>
+    `;
+  }
+
+  private emitCancelAttackIntents(ids: readonly string[]) {
+    const myPlayer = this.game.myPlayer();
+    if (!myPlayer) return;
+    for (const id of ids) {
+      this.eventBus.emit(new CancelAttackIntentEvent(id));
+    }
+  }
+
+  private jumpToContact(contact?: TileRef, fallbackPlayerID?: number) {
+    if (contact !== undefined) {
+      this.eventBus.emit(
+        new GoToPositionEvent(this.game.x(contact), this.game.y(contact)),
+      );
+      return;
+    }
+    if (fallbackPlayerID !== undefined) {
+      this.emitGoToPlayerEvent(fallbackPlayerID);
+    }
+  }
+
+  private handleFlowRetaliate(order: QuickIncomingOrderUpdate) {
+    const attacker = this.game.playerBySmallID(order.attackerID) as PlayerView;
+    if (!attacker) return;
+    const myPlayer = this.game.myPlayer();
+    if (!myPlayer) return;
+    const counterTroops = counterAttackTroops(
+      order.troops,
+      this.uiState.attackRatio * myPlayer.troops(),
+    );
+    this.eventBus.emit(
+      new SendAttackIntentEvent(
+        attacker.id(),
+        counterTroops,
+        order.contact,
+        this.uiState.focusStrength ?? 0,
+      ),
+    );
+  }
+
+  private renderFlowIncomingAttacks() {
+    if (this.flowIncoming.length === 0) return html``;
+
+    return this.flowIncoming.map(
+      (order) => html`
+        <div
+          data-flow-incoming-chip
+          class="flex items-center gap-0.5 w-full bg-gray-800/92 backdrop-blur-sm sm:rounded-lg px-1.5 py-0.5 overflow-hidden"
+        >
+          ${this.renderButton({
+            content: html`<span class="inline-flex items-center"
+                ><img
+                  src="${soldierIcon}"
+                  class="h-4 w-4"
+                  style="filter: brightness(0) saturate(100%) invert(27%) sepia(91%) saturate(4551%) hue-rotate(348deg) brightness(89%) contrast(97%)"
+                />↓</span
+              ><span class="ml-1">${renderTroops(order.troops)}</span>
+              <span class="truncate ml-1"
+                >${(
+                  this.game.playerBySmallID(order.attackerID) as PlayerView
+                )?.displayName()}</span
+              >`,
+            onClick: () => this.jumpToContact(order.contact, order.attackerID),
+            className:
+              "text-left text-red-400 inline-flex items-center gap-0.5 lg:gap-1 min-w-0",
+            translate: false,
+          })}
+          ${this.renderButton({
+            content: html`<img
+              src="${swordIcon}"
+              class="h-4 w-4"
+              style="filter: brightness(0) saturate(100%) invert(27%) sepia(91%) saturate(4551%) hue-rotate(348deg) brightness(89%) contrast(97%)"
+            />`,
+            onClick: () => this.handleFlowRetaliate(order),
+            className:
+              "ml-auto inline-flex items-center justify-center cursor-pointer bg-red-900/50 hover:bg-red-800/70 sm:rounded-lg px-1.5 py-1 border border-red-700/50",
+            translate: false,
+          })}
+        </div>
+      `,
+    );
+  }
+
+  private renderFlowOutgoingAttacks() {
+    if (this.flowOutgoingEnemies.length === 0) return html``;
+
+    return this.flowOutgoingEnemies.map(
+      (group) => html`
+        <div
+          data-flow-outgoing-enemy-chip
+          class="flex items-center gap-0.5 w-full bg-gray-800/92 backdrop-blur-sm sm:rounded-lg px-1.5 py-0.5 overflow-hidden"
+        >
+          ${this.renderButton({
+            content: html`<span class="inline-flex items-center"
+                ><img
+                  src="${soldierIcon}"
+                  class="h-4 w-4"
+                  style="filter: brightness(0) saturate(100%) invert(62%) sepia(80%) saturate(500%) hue-rotate(175deg) brightness(100%)"
+                />↑</span
+              ><span class="ml-1">${renderTroops(group.troops)}</span>
+              <span class="truncate ml-1"
+                >${(
+                  this.game.playerBySmallID(group.targetID) as PlayerView
+                )?.displayName()}</span
+              >`,
+            onClick: () => this.jumpToContact(group.contact, group.targetID),
+            className:
+              "text-left text-aquarius inline-flex items-center gap-0.5 lg:gap-1 min-w-0",
+            translate: false,
+          })}
+          ${this.renderButton({
+            content: "❌",
+            onClick: () => this.emitCancelAttackIntents(group.ids),
+            className: "ml-auto text-left shrink-0 cursor-pointer",
+            translate: false,
+          })}
+        </div>
+      `,
+    );
+  }
+
+  private renderFlowOutgoingWilderness() {
+    const wild = this.flowOutgoingWilderness;
+    if (!wild) return html``;
+
+    return html`
+      <div
+        data-flow-outgoing-wilderness-chip
+        class="flex items-center gap-0.5 w-full bg-gray-800/92 backdrop-blur-sm sm:rounded-lg px-1.5 py-0.5 overflow-hidden"
+      >
+        ${this.renderButton({
+          content: html`<span class="inline-flex items-center"
+              ><img
+                src="${soldierIcon}"
+                class="h-4 w-4"
+                style="filter: brightness(0) saturate(100%) invert(62%) sepia(80%) saturate(500%) hue-rotate(175deg) brightness(100%)"
+              />↑</span
+            ><span class="ml-1">${renderTroops(wild.troops)}</span>
+            ${translateText("help_modal.ui_wilderness")}`,
+          onClick: () => this.jumpToContact(wild.contact),
+          className:
+            "text-left text-aquarius inline-flex items-center gap-0.5 lg:gap-1 min-w-0",
+          translate: false,
+        })}
+        ${this.renderButton({
+          content: "❌",
+          onClick: () => this.emitCancelAttackIntents(wild.ids),
+          className: "ml-auto text-left shrink-0 cursor-pointer",
+          translate: false,
+        })}
+      </div>
     `;
   }
 
@@ -462,8 +671,11 @@ export class AttacksDisplay extends LitElement implements Controller {
     const hasAnything =
       this.outgoingAttacks.length > 0 ||
       this.outgoingLandAttacks.length > 0 ||
+      this.flowOutgoingEnemies.length > 0 ||
+      this.flowOutgoingWilderness !== null ||
       this.outgoingBoats.length > 0 ||
       this.incomingAttacks.length > 0 ||
+      this.flowIncoming.length > 0 ||
       this.incomingBoats.length > 0;
 
     if (!hasAnything) {
@@ -474,8 +686,10 @@ export class AttacksDisplay extends LitElement implements Controller {
       <div
         class="w-full mb-1 mt-1 sm:mt-0 pointer-events-auto grid grid-cols-2 gap-1 text-white text-sm lg:text-base max-h-[7rem] overflow-y-auto"
       >
-        ${this.renderOutgoingAttacks()} ${this.renderOutgoingLandAttacks()}
-        ${this.renderBoats()} ${this.renderIncomingAttacks()}
+        ${this.renderOutgoingAttacks()} ${this.renderFlowOutgoingAttacks()}
+        ${this.renderOutgoingLandAttacks()}
+        ${this.renderFlowOutgoingWilderness()} ${this.renderBoats()}
+        ${this.renderIncomingAttacks()} ${this.renderFlowIncomingAttacks()}
         ${this.renderIncomingBoats()}
       </div>
     `;

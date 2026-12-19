@@ -151,13 +151,12 @@ export function contacts(
     });
   }
   if (targetID) {
-    // W is the entire connected departure front, before focusing. Each
-    // lane represents area/W tiles, so a uniform push has density B/area.
-    const area = field.region(ownerID, nearest.src).tiles;
-    const density = dir.budgetRemaining / area;
+    // True per-border-pixel attacking troops: sum(ct.force) === budgetRemaining.
+    // Focus redistributes the locked column along the contact band without
+    // diluting it across rear territory area.
     for (const ct of result) {
       ct.weight /= totalWeight;
-      ct.force = density * (directions.size * ct.weight);
+      ct.force = dir.budgetRemaining * ct.weight;
     }
   }
   return result;

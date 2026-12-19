@@ -11,6 +11,7 @@ import { EventBus } from "@openfront/shared/EventBus";
 import { render } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { issueGroundOrder } from "../../src/client/GroundOrders";
+import { AlertFrame } from "../../src/client/hud/layers/AlertFrame";
 import { AttacksDisplay } from "../../src/client/hud/layers/AttacksDisplay";
 import { ControlPanel } from "../../src/client/hud/layers/ControlPanel";
 import { renderTroopBar } from "../../src/client/hud/TroopBar";
@@ -244,16 +245,19 @@ describe("Flow push progress HUD & cancellation", () => {
     expect(fills[2].hasAttribute("data-flow-committed-bar")).toBe(true);
     expect(fills[0].parentElement!.classList.contains("flex")).toBe(true);
     expect(fills.map((fill) => fill.style.backgroundColor)).toEqual([
-      "rgb(18, 51, 114)",
-      "rgb(158, 121, 77)",
-      "rgb(86, 246, 255)",
+      "rgb(11, 79, 140)",
+      "rgb(161, 111, 51)",
+      "rgb(56, 189, 248)",
     ]);
     for (const fill of fills.slice(1)) {
       expect(fill.style.boxShadow).toContain("inset");
       expect(fill.style.boxShadow).toContain("1px");
-      expect(fill.style.boxShadow).toContain("rgba(4, 11, 18, 0.85)");
+      expect(fill.style.boxShadow).toContain("rgba(4, 11, 18, 0.7)");
     }
-    expect(bar.textContent).toContain("50K / 100K");
+    // Option Q2 = A: left label shows ONLY current home/free troops, no split, no black pill backdrop.
+    expect(bar.textContent).toContain("50K");
+    expect(bar.textContent).not.toContain("50K / 100K");
+    expect(bar.innerHTML).not.toContain("bg-[#040b12]/80");
     expect(bar.textContent).toContain("200K");
     expect(bar.textContent).toContain("+100/s");
     expect(bar.classList.contains("tabular-nums")).toBe(true);
@@ -276,19 +280,21 @@ describe("Flow push progress HUD & cancellation", () => {
     },
   );
 
-  it("rounds the combined total once at a display threshold", () => {
+  it("shows only free troops on the left without a combined total split", () => {
     const { bar } = renderArmy(600_000, 10_000.4, 389_999.4, 1_000_000);
-    expect(bar.textContent).toContain("60K / 100K");
-    expect(
-      renderArmy(605_000, 0, 395_000, 1_000_000).bar.textContent,
-    ).toContain("60.5K / 100K");
+    expect(bar.textContent).toContain("60K");
+    expect(bar.textContent).not.toContain("60K / 100K");
+    const half = renderArmy(605_000, 0, 395_000, 1_000_000).bar;
+    expect(half.textContent).toContain("60.5K");
+    expect(half.textContent).not.toContain("60.5K / 100K");
   });
 
-  it("keeps AttacksDisplay free of discrete FlowV2 rows while RetreatExecution still cancels FlowV2 pushes cleanly", async () => {
+  it("renders compact FlowV3 enemy/wilderness/incoming chips and cancels cleanly via RetreatExecution", async () => {
     const bus = new EventBus();
     const display = new AttacksDisplay();
     display.eventBus = bus;
     display.game = {
+      quickPlay: true,
       inSpawnPhase: () => false,
       myPlayer: () => ({
         isAlive: () => true,
@@ -298,14 +304,45 @@ describe("Flow push progress HUD & cancellation", () => {
         units: () => [],
       }),
       updatesSinceLastTick: () => null,
-      playerBySmallID: () => ({ displayName: () => "Sardinia" }),
+      playerBySmallID: (id: number) => ({
+        displayName: () =>
+          id === 2 ? "Sardinia" : id === 3 ? "France" : "Switzerland",
+      }),
       quickPushOrders: () => [
         {
-          id: "flow:7",
+          id: "flow:1",
           targetID: 2,
           remaining: 64_000,
           initial: 100_000,
           focus: 100,
+        },
+        {
+          id: "flow:2",
+          targetID: 3,
+          remaining: 20_000,
+          initial: 30_000,
+          focus: 50,
+        },
+        {
+          id: "flow:3",
+          targetID: 0,
+          remaining: 5_000,
+          initial: 10_000,
+          focus: 0,
+        },
+        {
+          id: "flow:4",
+          targetID: 0,
+          remaining: 7_000,
+          initial: 12_000,
+          focus: 0,
+        },
+      ],
+      quickIncomingOrders: () => [
+        {
+          id: "flow-in:4",
+          attackerID: 4,
+          troops: 18_000,
         },
       ],
     } as unknown as GameView;
@@ -313,9 +350,19 @@ describe("Flow push progress HUD & cancellation", () => {
     display.tick();
     await display.updateComplete;
 
-    // Pure water-flow HUD: no discrete per-click push rows above the control panel.
-    expect(display.querySelector("[data-flow-push-order]")).toBeNull();
-    expect(display.textContent?.trim()).toBe("");
+    // 2 distinct enemy outgoing chips + 1 merged wilderness chip + 1 incoming enemy chip.
+    expect(
+      display.querySelectorAll("[data-flow-outgoing-enemy-chip]"),
+    ).toHaveLength(2);
+    expect(
+      display.querySelectorAll("[data-flow-outgoing-wilderness-chip]"),
+    ).toHaveLength(1);
+    expect(display.querySelectorAll("[data-flow-incoming-chip]")).toHaveLength(
+      1,
+    );
+    expect(display.textContent).toContain("Sardinia");
+    expect(display.textContent).toContain("France");
+    expect(display.textContent).toContain("Switzerland");
 
     // Verify end-to-end cancellation inside FlowEngine via cancel_attack intent.
     const { g, west, east } = await flowMatch(200_000);
@@ -352,5 +399,38 @@ describe("Flow push progress HUD & cancellation", () => {
     expect(troopsAfterCancel).toBeGreaterThan(troopsBeforeCancel - 5_000);
     g.executeNextTick();
     expect(west.troops()).toBe(troopsAfterCancel);
+  });
+
+  it("triggers FPS-style red edge vignette on incoming FlowV3 attack >= 5%", async () => {
+    const alert = new AlertFrame();
+    let incoming = [{ id: "flow-in:2", attackerID: 2, troops: 4_000 }];
+    alert.game = {
+      quickPlay: true,
+      inSpawnPhase: () => false,
+      ticks: () => 10,
+      myPlayer: () => ({
+        isAlive: () => true,
+        smallID: () => 1,
+        troops: () => 100_000,
+        incomingAttacks: () => [],
+        outgoingAttacks: () => [],
+      }),
+      updatesSinceLastTick: () => null,
+      quickIncomingOrders: () => incoming,
+      quickPushOrders: () => [],
+    } as unknown as GameView;
+    document.body.appendChild(alert);
+    alert.tick();
+    await alert.updateComplete;
+    // Below 5% threshold -> no vignette.
+    expect(alert.querySelector(".alert-border.land-attack")).toBeNull();
+
+    // New attack at 6% (>= 5%) -> activates FPS-style red edge vignette.
+    incoming = [{ id: "flow-in:3", attackerID: 3, troops: 6_000 }];
+    alert.tick();
+    await alert.updateComplete;
+    const border = alert.querySelector(".alert-border.land-attack");
+    expect(border).not.toBeNull();
+    alert.dismissAlert();
   });
 });

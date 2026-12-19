@@ -128,8 +128,8 @@ describe("FlowV2 combat on an equal plains front", () => {
   it("favors a stationary defender at equal local density", async () => {
     const { g, west, east, flow, push } = await plains();
     const before = west.numTilesOwned();
-    const order = push();
-    // Resolve before transport concentrates troops or occupation costs apply.
+    // Send the full 200K army across the front so force === defender home at 1:1.
+    const order = push(west, 0, TROOPS);
     flow.combat.resolve(g.players(), new Map([[west.smallID(), [order]]]));
     const lostWest = TROOPS - flow.field.totalMass(west.smallID());
     const lostEast = TROOPS - flow.field.totalMass(east.smallID());

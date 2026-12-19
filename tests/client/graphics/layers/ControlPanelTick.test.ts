@@ -332,6 +332,9 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
     expect(panel.querySelectorAll("[data-troop-bar]")).toHaveLength(1);
     expect(panel.querySelector("[data-quick-legend]")).toBeNull();
     expect(panel.querySelector("[data-troop-bar]")?.textContent).toContain(
+      "60K",
+    );
+    expect(panel.querySelector("[data-troop-bar]")?.textContent).not.toContain(
       "60K / 100K",
     );
     const ratio = quickSlider("attackRatio");

@@ -70,6 +70,16 @@ export interface QuickPushOrderUpdate {
   initial: number;
   /** Locked concentration strength, 0..100. */
   focus: number;
+  /** Active contact/aim tile for quick camera jump. */
+  contact?: TileRef;
+}
+
+/** Active FlowV3 enemy push threatening the local viewer. */
+export interface QuickIncomingOrderUpdate {
+  id: string;
+  attackerID: number;
+  troops: number;
+  contact: TileRef;
 }
 
 /** A resolved contact involving the local player. Direction is always
@@ -105,6 +115,10 @@ export interface GameUpdateViewData {
   quickFronts?: QuickFrontVisual[];
   /** Active FlowV2 push directives for the local viewer (empty clears). */
   quickPushOrders?: QuickPushOrderUpdate[];
+  /** Active FlowV3 enemy attacks threatening the local viewer (empty clears). */
+  quickIncomingOrders?: QuickIncomingOrderUpdate[];
+  /** Sorted flat pairs [a1, b1, ...] of smallIDs actively fighting in FlowV3. */
+  quickWarPairs?: number[];
   /** Local viewer's disjoint balances in engine units, before display rounding. */
   quickArmy?: {
     free: number;

@@ -187,7 +187,7 @@ describe("local wavefront stepping", () => {
     east.conquer(g.ref(100, 100));
     east.conquer(g.ref(101, 100));
     // Enough for two plains payments before attrition, only one afterwards.
-    west.setTroops(33);
+    west.setTroops(32.02);
     east.setTroops(3);
     tick();
     const flow = g.flowV2!;
@@ -242,11 +242,16 @@ describe("local wavefront stepping", () => {
     // retreat into the second bank before the next exchange.
     let defenders = east.troops();
     let attackers = west.troops();
-    const force = attackers / start;
+    const force = attackers / rows;
     for (let i = 0; i < 2; i++) {
-      const home = defenders / (east.numTilesOwned() - i * rows);
+      const charWidth = Math.max(
+        8,
+        Math.sqrt(east.numTilesOwned() - i * rows),
+        rows,
+      );
+      const home = defenders / charWidth;
       const advantage = (force - home) / (force + home);
-      const assault = 0.5 * 4 * 0.35 * home * rows;
+      const assault = 0.5 * 0.04 * 0.35 * home * rows;
       defenders -= (assault * (1 + 0.58 * advantage)) / 1.3;
       attackers -= assault * (1 - 0.58 * advantage) + rows * PLAINS_COST;
     }

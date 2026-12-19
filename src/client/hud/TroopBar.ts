@@ -71,22 +71,22 @@ function renderQuickFills(
   base: number,
 ) {
   // Inset dividers use no layout space, even at or above capacity.
-  const divider = "inset 1px 0 rgba(4, 11, 18, 0.85)";
+  const divider = "inset 1px 0 rgba(4, 11, 18, 0.7)";
   const beforeGuard = free > 0 && guard > 0 ? divider : "none";
   const beforeAttack = free + guard > 0 && attacking > 0 ? divider : "none";
   return html`
     <div class="absolute inset-0 flex" aria-hidden="true">
       <div
         data-flow-free-bar
-        style="width: ${(free / base) * 100}%; background-color: #123372;"
+        style="width: ${(free / base) * 100}%; background-color: #0b4f8c;"
       ></div>
       <div
         data-flow-guard-bar
-        style="width: ${(guard / base) * 100}%; background-color: #9E794D; box-shadow: ${beforeGuard};"
+        style="width: ${(guard / base) * 100}%; background-color: #a16f33; box-shadow: ${beforeGuard};"
       ></div>
       <div
         data-flow-committed-bar
-        style="width: ${(attacking / base) * 100}%; background-color: #56F6FF; box-shadow: ${beforeAttack};"
+        style="width: ${(attacking / base) * 100}%; background-color: #38bdf8; box-shadow: ${beforeAttack};"
       ></div>
     </div>
   `;
@@ -96,14 +96,10 @@ export function renderTroopBar(state: TroopBarState, highlight = "") {
   const army = state.quickArmy;
   const total = army ? army.free + army.guard + army.attacking : state.home;
   const format = army ? renderQuickTroops : renderTroops;
-  // The player ledger rounds the sum once. Keep fractional locks for widths.
-  const troops = army
-    ? `${format(army.free)} / ${format(Math.round(total))}`
-    : format(total);
-  const backdrop = "rounded-[2px] bg-[#040b12]/80 py-0.5 whitespace-nowrap";
-  const label = army
-    ? `${backdrop} px-1`
-    : "drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]";
+  // User choice: left shows ONLY current home/free troops (dispatched is shown by
+  // the lighter bar segment and compact attack chips above). No black pill boxes.
+  const troops = army ? format(army.free) : format(total);
+  const textShadow = "drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]";
   return html`
     <div
       data-troop-bar
@@ -118,26 +114,26 @@ export function renderTroopBar(state: TroopBarState, highlight = "") {
       <div
         class="absolute inset-0 flex items-center justify-between px-1.5 text-xs lg:text-sm font-bold leading-none text-white pointer-events-none"
       >
-        <span class=${label}>${troops}</span>
-        <div
-          class=${army ? backdrop : "absolute inset-0 flex items-center justify-center"}
-        >
-          <div class="flex items-center gap-0.5 px-1 ${highlight}">
-            <img
-              src=${soldierIcon}
-              alt=""
-              aria-hidden="true"
-              width="12"
-              height="12"
-              class="brightness-0 invert drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]"
-            />
-            <span
-              class="text-[10px] lg:text-xs font-bold drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)] ${state.increasing ? "text-green-400" : "text-orange-400"}"
-              >+${format(state.perSecond)}/s</span
-            >
-          </div>
+        <span class=${textShadow}>${troops}</span>
+        <span class=${textShadow}>${format(state.capacity)}</span>
+      </div>
+      <div
+        class="absolute inset-0 flex items-center justify-center pointer-events-none"
+      >
+        <div class="flex items-center gap-0.5 px-1 ${highlight}">
+          <img
+            src=${soldierIcon}
+            alt=""
+            aria-hidden="true"
+            width="12"
+            height="12"
+            class="brightness-0 invert ${textShadow}"
+          />
+          <span
+            class="text-[10px] lg:text-xs font-bold ${textShadow} ${state.increasing ? "text-green-400" : "text-orange-400"}"
+            >+${format(state.perSecond)}/s</span
+          >
         </div>
-        <span class=${label}>${format(state.capacity)}</span>
       </div>
     </div>
   `;

@@ -77,7 +77,7 @@ export function createQuickPlayThemeSettings(): ThemeSettings {
     nationColors: [...QUICK_PLAY_NATION_COLORS],
     borderDarken: 0.24,
     borderLightnessScale: 1,
-    focusedBorderColor: "#ffffff",
+    focusedBorderColor: "#1e293b",
     spawnHighlightColor: "#ffe047",
   };
 }
@@ -91,7 +91,8 @@ export function applyQuickPlayVisualStyle(settings: RenderSettings): void {
   settings.passEnabled.territoryPatterns = false;
   settings.mapOverlay.territorySaturation = 1.0;
   settings.mapOverlay.territoryAlpha = 0.84;
-  settings.mapOverlay.quickTroopDarken = 0.56;
-  settings.mapOverlay.quickTroopLighten = 0.52;
+  settings.mapOverlay.embargoTintRatio = 0.85;
+  settings.mapOverlay.quickTroopDarken = 0.42;
+  settings.mapOverlay.quickTroopLighten = 0.28;
   settings.theme = createQuickPlayThemeSettings();
 }

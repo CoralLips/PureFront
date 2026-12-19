@@ -14,6 +14,7 @@ import { WildernessWave, wildernessTilesPerTick } from "./FlowWilderness";
 
 const MAX_SUBWAVES = 3;
 const FRONT_BACKING_DEPTH = 4;
+const ENGAGE_FRACTION = 0.04;
 const MAX_MARCH_CARRY = terrainResistance(TerrainType.Mountain);
 const MIN_COST = landOccupationCost(TerrainType.Plains);
 // Only the stationary part of a defending force benefits from cover.
@@ -45,10 +46,12 @@ function terrainResistance(terrain: TerrainType) {
 // Stationary troops absorb pressure. Opposing columns also cancel forward
 // momentum and pin an extra rank per four exposed ranks.
 function advanceSpeed(force: number, home: number, reverse: number) {
-  const share = Math.max(0, force - reverse) / (force + home + 1.25 * reverse);
+  const denom = force + home + 1.25 * reverse;
+  if (denom <= 0) return 0;
+  const share = Math.max(0, force - reverse) / denom;
   // Ease from the ordinary assault curve into a two-tile rout.
   const t = Math.max(0, Math.min(1, (share - 0.65) / 0.25));
-  const assault = 1.2 * share * share * (2 - share);
+  const assault = 1.1 * share * share * (2 - share);
   return assault + (2 - assault) * t ** 2 * (0.4 + 0.6 * t * t * t);
 }
 
@@ -120,14 +123,6 @@ export class FlowCombat {
         if (dir.targetID) dir.idleTicks = 0;
         if (!dir.targetID) {
           this.beginMarch(dir, front);
-        } else if (!dir.deployed) {
-          // Prior to transport, an order can only engage ranks already
-          // present at the source. Never amplify the locked pressure.
-          for (const ct of line)
-            ct.force = Math.min(
-              ct.force,
-              this.field.deploymentDensity(ct.srcTile),
-            );
         }
 
         for (const ct of line) addContact(byTarget, ct);
@@ -301,6 +296,14 @@ export class FlowCombat {
     const pushLoss = new Map<PushDirective, number>();
     const holdLoss = new Map<HoldDirective, number>();
     const freeLoss = new Map<Region, { id: number; loss: number }>();
+    const exposedByBank = new Map<Region, number>();
+    for (const [dst, list] of byTarget) {
+      const defID = list[0].defenderID;
+      if (defID > 0) {
+        const bank = this.field.region(defID, dst);
+        exposedByBank.set(bank, (exposedByBank.get(bank) ?? 0) + 1);
+      }
+    }
     for (const [dst, list] of byTarget) {
       // Most tiles have a single contender. Sum adjacent sources before
       // comparing different nations, with a stable tie-break on contested land.
@@ -368,13 +371,18 @@ export class FlowCombat {
       const id = primary.defenderID;
       const bank = this.field.region(id, dst);
       const holds = this.field.holds.get(id) ?? [];
-      let home = bank.mass / bank.tiles;
+      const exposedWidth = exposedByBank.get(bank) ?? 1;
+      const charWidth = Math.max(8, 1.4 * Math.sqrt(bank.tiles), exposedWidth);
+      const freeLine = bank.mass / charWidth;
+      let holdLine = 0;
       let guarded = false;
       for (const h of holds) {
         if (!h.tiles.has(dst)) continue;
-        home += h.reserve / h.tiles.size;
+        holdLine += (h.reserve * 2.5) / Math.max(4, Math.sqrt(h.tiles.size));
         guarded ||= h.reserve > 0;
       }
+      // Guarded lines fight from prepared cover, giving a crisp tactical barrier.
+      const home = freeLine + holdLine;
 
       // Split the stationary ranks once across ALL incoming directions,
       // including other nations. Match push locks only on the reverse edge.
@@ -402,7 +410,7 @@ export class FlowCombat {
         if (ct.attackerID === primary.attackerID) reverse += counter;
         ct.counter = counter;
       }
-      const supply = Math.min(1, (force * FRONT_BACKING_DEPTH) / cost);
+      const supply = Math.min(1, force / cost);
       const speed =
         (advanceSpeed(force, home * (force / incoming), reverse) / resistance) *
         supply *
@@ -414,7 +422,7 @@ export class FlowCombat {
       const next = done + speed * available;
       let resistedLoss = 0;
       let otherLosses: Capture["otherLosses"];
-      let ranks = 0;
+      let totalDefLoss = 0;
       for (const ct of list) {
         if (ct.force <= 0) continue;
         const counter = ct.counter!;
@@ -424,10 +432,10 @@ export class FlowCombat {
         const advantage = (ct.force - defense) / (ct.force + defense);
         // Each direction pays its own push casualties. Charge the stationary
         // fraction here too, but leave the counter to its reverse contact.
-        const exposed = dt * FRONT_BACKING_DEPTH * Math.min(ct.force, defense);
+        const exposed = dt * ENGAGE_FRACTION * Math.min(ct.force, defense);
         const clash = exposed * (counter / defense) * CLASH_RATE;
         const assault = exposed * (holding / defense) * ASSAULT_RATE;
-        // A narrow bank may have fewer than four ranks behind a lane.
+        // Clamp to the column's actual remaining reserve on this lane.
         const loss = Math.min(
           dt * ct.weight * ct.directive.budgetRemaining,
           (clash + assault) * (1 - 0.58 * advantage),
@@ -445,21 +453,24 @@ export class FlowCombat {
           }
         }
         if (holding > 0) {
-          ranks +=
+          totalDefLoss +=
             (assault * (1 + 0.58 * advantage)) /
-            (home * resistance * HOLDING_ADVANTAGE);
+            (resistance * HOLDING_ADVANTAGE);
         }
       }
-      if (ranks > 0) {
+      if (totalDefLoss > 0 && home > 0) {
         const account = freeLoss.get(bank) ?? { id, loss: 0 };
-        account.loss += (ranks * bank.mass) / bank.tiles;
+        account.loss += totalDefLoss * (freeLine / home);
         freeLoss.set(bank, account);
-        for (const h of holds)
-          if (h.tiles.has(dst))
-            holdLoss.set(
-              h,
-              (holdLoss.get(h) ?? 0) + (ranks * h.reserve) / h.tiles.size,
-            );
+        for (const h of holds) {
+          if (!h.tiles.has(dst)) continue;
+          const hLine =
+            (h.reserve * 2.5) / Math.max(4, Math.sqrt(h.tiles.size));
+          holdLoss.set(
+            h,
+            (holdLoss.get(h) ?? 0) + totalDefLoss * (hLine / home),
+          );
+        }
       }
 
       if (next >= 1)

@@ -10,6 +10,7 @@ import { QuickResultVisibilityEvent } from "./LobbyEvents";
 import { Platform } from "./Platform";
 import { PointerHold } from "./PointerHold";
 import type { QuickGuardMap } from "./QuickGuardStroke";
+import { PauseGameIntentEvent } from "./Transport";
 import { UIState } from "./UIState";
 import {
   KEYBINDS_KEY,
@@ -522,11 +523,15 @@ export class InputHandler {
     this.addKeybindAndEvent("Shift+KeyD", () => {
       this.eventBus.emit(new TogglePerformanceOverlayEvent());
     });
+    if (this.gameView.quickPlay) {
+      // QuickPlay binds Spacebar to Pause/Resume instead of the rarely used AltView.
+      this.addKeybindAndEvent("Space", () => {});
+      return;
+    }
     this.addKeybindAndEvent(this.keybinds.toggleView, () => {
       this.alternateView = false;
       this.eventBus.emit(new AlternateViewEvent(false));
     });
-    if (this.gameView.quickPlay) return;
 
     const resetKey = this.keybinds.resetGfx ?? "KeyR";
     const ignoreShift =
@@ -827,6 +832,14 @@ export class InputHandler {
         if (this.emojiTableOpen && favoriteSlotForKey(e) !== null) {
           e.preventDefault();
           this.emojiKeysDown.add(e.code);
+          return;
+        }
+
+        if (this.gameView.quickPlay && e.code === "Space") {
+          e.preventDefault();
+          if (!e.repeat) {
+            this.eventBus.emit(new PauseGameIntentEvent(!this.quickPaused));
+          }
           return;
         }
 

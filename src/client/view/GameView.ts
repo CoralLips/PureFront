@@ -15,6 +15,7 @@ import {
 import {
   GameUpdateType,
   GameUpdateViewData,
+  QuickIncomingOrderUpdate,
   QuickPushOrderUpdate,
   SpawnPhaseEndUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
@@ -109,6 +110,8 @@ export class GameView implements GameLike {
 
   private _myPlayer: PlayerView | null = null;
   private _quickPushOrders: QuickPushOrderUpdate[] = [];
+  private _quickIncomingOrders: QuickIncomingOrderUpdate[] = [];
+  private _quickWarPairs: number[] = [];
   private _quickArmy?: GameUpdateViewData["quickArmy"];
 
   // ── populateFrame dirty flags ──────────────────────────────────────────
@@ -522,6 +525,26 @@ export class GameView implements GameLike {
     if (this.quickPlay && Array.isArray(gu.quickPushOrders)) {
       this._quickPushOrders = gu.quickPushOrders;
     }
+    if (this.quickPlay && Array.isArray(gu.quickIncomingOrders)) {
+      this._quickIncomingOrders = gu.quickIncomingOrders;
+    }
+    if (this.quickPlay && Array.isArray(gu.quickWarPairs)) {
+      const next = gu.quickWarPairs;
+      const prev = this._quickWarPairs;
+      let changed = next.length !== prev.length;
+      if (!changed) {
+        for (let i = 0; i < next.length; i++) {
+          if (next[i] !== prev[i]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        this._quickWarPairs = next;
+        this._relationsDirty = true;
+      }
+    }
     if (this.quickPlay && gu.quickArmy) this._quickArmy = gu.quickArmy;
     f.railroadDirty = this.railroadCache.railroadDirty;
     f.trailDirtyRowMin = this.trailManager.dirtyRowMin;
@@ -548,7 +571,11 @@ export class GameView implements GameLike {
     // triggers) on unchanged ticks.
     if (this._relationsDirty) {
       this._relationsDirty = false;
-      const rel = buildRelationMatrix(this._playerStates, this._teams);
+      const rel = buildRelationMatrix(
+        this._playerStates,
+        this._teams,
+        this.quickPlay ? this._quickWarPairs : undefined,
+      );
       f.relationMatrix = rel.matrix;
       f.relationSize = rel.size;
       f.relationsDirty = true;
@@ -1136,6 +1163,10 @@ export class GameView implements GameLike {
 
   quickPushOrders(): readonly QuickPushOrderUpdate[] {
     return this._quickPushOrders;
+  }
+
+  quickIncomingOrders(): readonly QuickIncomingOrderUpdate[] {
+    return this._quickIncomingOrders;
   }
 
   quickArmy(): GameUpdateViewData["quickArmy"] {

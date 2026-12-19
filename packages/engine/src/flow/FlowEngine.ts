@@ -8,6 +8,7 @@ import {
   type GameUpdateViewData,
   type QuickDefenseAnchorUpdate,
   type QuickFrontVisual,
+  type QuickIncomingOrderUpdate,
   type QuickPushOrderUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
@@ -19,7 +20,8 @@ import { FLOW_BLOCK_SIZE, FlowTopology } from "./FlowTopology";
 import { type Contact, contacts, FlowTransport } from "./FlowTransport";
 
 const GUARD_HOLD_TICKS = 200; // 20s at 10Hz
-const RALLY_HOLD_TICKS = 45; // 4.5s at 10Hz
+const RALLY_HOLD_TICKS = 45; // 4.5s at 10Hz for AI tactical anchor refreshes
+const PLAYER_RALLY_HOLD_TICKS = 150; // 15s at 10Hz for human single-click rally
 const MAX_HOLDS_PER_PLAYER = 6;
 const MAX_PUSHES_PER_PLAYER = 12;
 
@@ -355,7 +357,11 @@ export class FlowEngine {
         reserve: 0,
         targetReserve: 0,
         age: 0,
-        holdTicks: isGuard ? GUARD_HOLD_TICKS : RALLY_HOLD_TICKS,
+        holdTicks: isGuard
+          ? GUARD_HOLD_TICKS
+          : owner.type() === PlayerType.Human
+            ? PLAYER_RALLY_HOLD_TICKS
+            : RALLY_HOLD_TICKS,
         kind: isGuard ? "guard" : "rally",
         // Quick, resume and the first surviving move all begin a stroke.
         closed: !isGuard,
@@ -366,38 +372,9 @@ export class FlowEngine {
       }
     }
 
-    if (!isGuard && owner.type() === PlayerType.Human) {
-      this.recallNearest(ownerID, tile, labels);
-    }
     this.stampHoldDisk(hold, tile, ownerID, radius, labels);
     this.transport.setHoldTarget(hold);
     return hold;
-  }
-
-  // A home tap returns the closest column on this bank before rallying.
-  private recallNearest(
-    ownerID: number,
-    tile: TileRef,
-    labels?: Readonly<Uint32Array>,
-  ) {
-    const pushes = this.field.pushes.get(ownerID);
-    if (!pushes?.length) return;
-    const map = this.game.map();
-    let best = -1;
-    let nearest = Infinity;
-    for (let i = 0; i < pushes.length; i++) {
-      const src = pushes[i].sourceTile;
-      if (src === undefined || map.ownerID(src) !== ownerID) continue;
-      if (labels && labels[src] !== labels[tile]) continue;
-      const distance = map.euclideanDistSquared(tile, src);
-      if (distance < nearest) {
-        best = i;
-        nearest = distance;
-      }
-    }
-    if (best < 0) return;
-    this.field.releasePush(pushes.splice(best, 1)[0]);
-    if (!pushes.length) this.field.pushes.delete(ownerID);
   }
 
   interruptHoldStroke(owner: Player): void {
@@ -723,7 +700,69 @@ export class FlowEngine {
         remaining: d.budgetRemaining,
         initial: Math.max(d.budgetInitial, d.budgetRemaining),
         focus: Math.round(d.focus * 100),
+        contact: d.aimTile ?? d.sourceTile,
       });
+    }
+    return out;
+  }
+
+  /** Aggregated enemy FlowV3 pushes currently targeting `player` (one per attacker). */
+  incomingOrders(player: Player): QuickIncomingOrderUpdate[] {
+    if (!player.isAlive()) return [];
+    const targetID = player.smallID();
+    const byAttacker = new Map<number, { troops: number; contact: TileRef }>();
+    const map = this.game.map();
+    for (const [attackerID, list] of this.field.pushes) {
+      if (attackerID === targetID) continue;
+      const enemy = this.game.playerBySmallID(attackerID);
+      if (!enemy.isPlayer() || !enemy.isAlive() || player.isFriendly(enemy))
+        continue;
+      for (const d of list) {
+        if (d.targetID !== targetID || d.budgetRemaining < 1) continue;
+        const contact = d.sourceTile ?? d.aimTile;
+        if (contact === undefined || !map.isValidRef(contact)) continue;
+        const existing = byAttacker.get(attackerID);
+        if (existing) existing.troops += d.budgetRemaining;
+        else
+          byAttacker.set(attackerID, {
+            troops: d.budgetRemaining,
+            contact,
+          });
+      }
+    }
+    const out: QuickIncomingOrderUpdate[] = [];
+    for (const [attackerID, info] of byAttacker) {
+      out.push({
+        id: `flow-in:${attackerID}`,
+        attackerID,
+        troops: info.troops,
+        contact: info.contact,
+      });
+    }
+    return out;
+  }
+
+  /** Deterministic sorted flat pairs [a, b, ...] of active player-vs-player fronts. */
+  warPairs(): number[] {
+    const pairs = new Set<number>();
+    for (const [attackerID, list] of this.field.pushes) {
+      for (const d of list) {
+        if (
+          d.targetID <= 0 ||
+          d.budgetRemaining < 1 ||
+          d.targetID === attackerID
+        )
+          continue;
+        const a = Math.min(attackerID, d.targetID);
+        const b = Math.max(attackerID, d.targetID);
+        pairs.add((a << 12) | b);
+      }
+    }
+    if (pairs.size === 0) return [];
+    const sorted = Array.from(pairs).sort((x, y) => x - y);
+    const out: number[] = [];
+    for (const key of sorted) {
+      out.push(key >>> 12, key & 0xfff);
     }
     return out;
   }
