@@ -182,6 +182,9 @@ function randomWorkerCreateProxy(numWorkers: number): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const isProduction = mode === "production";
+  const isPureFrontStatic =
+    isProduction &&
+    (env.PUREFRONT_STATIC === "1" || process.env.PUREFRONT_STATIC === "1");
   // Dev identity: the same INSTANCE_LETTER / NUM_WORKERS defaults the dev
   // server boots with (ServerEnv), so the dev-served index.html carries the
   // one-entry map production RenderHtml injects. The proxy below needs the
@@ -208,48 +211,119 @@ export default defineConfig(({ mode }) => {
   });
   const resourcesDir = getResourcesDir(__dirname);
   const proprietaryDir = getProprietaryDir(__dirname);
-  const sourceDirs = [resourcesDir, proprietaryDir];
+  const sourceDirs = isPureFrontStatic
+    ? [resourcesDir]
+    : [resourcesDir, proprietaryDir];
+  const PUREFRONT_MAP_DIRS = new Set([
+    "asia",
+    "southamerica",
+    "china",
+    "caucasus",
+    "europeclassic",
+    "iceland",
+    "yellowsea",
+    "korea",
+    "australia",
+    "caspiansea",
+    "crimea",
+    "italia",
+    "indiansubcontinent",
+    "fingerlakes",
+    "riodejaneiro",
+    "lemnos",
+  ]);
+  const PUREFRONT_LANG_FILES = new Set([
+    "lang/en.json",
+    "lang/zh-CN.json",
+    "lang/metadata.json",
+  ]);
+  const includePureFrontAsset = (rel: string): boolean => {
+    if (
+      rel === "manifest.json" ||
+      rel === "changelog.md" ||
+      rel.startsWith("cosmetics/") ||
+      rel === "images/GameplayScreenshot.png"
+    ) {
+      return false;
+    }
+    if (rel.startsWith("maps/")) {
+      const mapDir = rel.split("/")[1];
+      return mapDir !== undefined && PUREFRONT_MAP_DIRS.has(mapDir);
+    }
+    if (rel.startsWith("lang/")) {
+      return PUREFRONT_LANG_FILES.has(rel);
+    }
+    return true;
+  };
   const assetManifest: AssetManifest = isProduction
-    ? buildPublicAssetManifest(sourceDirs)
+    ? buildPublicAssetManifest(
+        sourceDirs,
+        isPureFrontStatic ? includePureFrontAsset : undefined,
+      )
     : {};
   const cdnBase = env.CDN_BASE ?? "";
-  const htmlAssetData = {
-    lanMode: isLanMode(),
-    lanOrigins: JSON.stringify(isLanMode() ? lanOrigins() : []),
-    assetManifest: JSON.stringify(assetManifest),
-    cdnBase: JSON.stringify(cdnBase),
-    gameEnv: JSON.stringify(env.GAME_ENV ?? "dev"),
-    cluster: devClusterJson,
-    instanceLetter: JSON.stringify(devInstanceLetter),
-    turnstileSiteKey: JSON.stringify(
-      env.TURNSTILE_SITE_KEY ?? "1x00000000000000000000AA",
-    ),
-    jwtAudience: JSON.stringify(env.DOMAIN ?? "localhost"),
-    // Dev only: set FARO_COLLECTOR_URL in .env to point a local client at a
-    // collector; unset drops the guarded line, exactly as in production.
-    faroCollectorUrl: env.FARO_COLLECTOR_URL
-      ? JSON.stringify(env.FARO_COLLECTOR_URL)
-      : undefined,
-    instanceId: JSON.stringify(env.INSTANCE_ID ?? "DEV_ID"),
-    manifestHref: buildAssetUrl("manifest.json", assetManifest, cdnBase),
-    faviconHref: buildAssetUrl("images/Favicon.svg", assetManifest, cdnBase),
-    gameplayScreenshotUrl: buildAssetUrl(
-      "images/GameplayScreenshot.png",
-      assetManifest,
-      cdnBase,
-    ),
-    backgroundImageUrl: buildAssetUrl(
-      "images/background.webp",
-      assetManifest,
-      cdnBase,
-    ),
-    desktopLogoImageUrl: buildAssetUrl(
-      "images/OpenFront.png",
-      assetManifest,
-      cdnBase,
-    ),
-    mobileLogoImageUrl: buildAssetUrl("images/OF.png", assetManifest, cdnBase),
-  };
+  const htmlAssetData = isPureFrontStatic
+    ? {
+        pureFrontStatic: true,
+        lanMode: false,
+        lanOrigins: "[]",
+        assetManifest: JSON.stringify(assetManifest),
+        cdnBase: JSON.stringify(""),
+        gameEnv: JSON.stringify("prod"),
+        turnstileSiteKey: JSON.stringify(""),
+        jwtAudience: JSON.stringify(""),
+        manifestHref: "",
+        faviconHref: "",
+        gameplayScreenshotUrl: "",
+        backgroundImageUrl: "",
+        desktopLogoImageUrl: "",
+        mobileLogoImageUrl: "",
+      }
+    : {
+        lanMode: isLanMode(),
+        lanOrigins: JSON.stringify(isLanMode() ? lanOrigins() : []),
+        assetManifest: JSON.stringify(assetManifest),
+        cdnBase: JSON.stringify(cdnBase),
+        gameEnv: JSON.stringify(env.GAME_ENV ?? "dev"),
+        cluster: devClusterJson,
+        instanceLetter: JSON.stringify(devInstanceLetter),
+        turnstileSiteKey: JSON.stringify(
+          env.TURNSTILE_SITE_KEY ?? "1x00000000000000000000AA",
+        ),
+        jwtAudience: JSON.stringify(env.DOMAIN ?? "localhost"),
+        // Dev only: set FARO_COLLECTOR_URL in .env to point a local client at a
+        // collector; unset drops the guarded line, exactly as in production.
+        faroCollectorUrl: env.FARO_COLLECTOR_URL
+          ? JSON.stringify(env.FARO_COLLECTOR_URL)
+          : undefined,
+        instanceId: JSON.stringify(env.INSTANCE_ID ?? "DEV_ID"),
+        manifestHref: buildAssetUrl("manifest.json", assetManifest, cdnBase),
+        faviconHref: buildAssetUrl(
+          "images/Favicon.svg",
+          assetManifest,
+          cdnBase,
+        ),
+        gameplayScreenshotUrl: buildAssetUrl(
+          "images/GameplayScreenshot.png",
+          assetManifest,
+          cdnBase,
+        ),
+        backgroundImageUrl: buildAssetUrl(
+          "images/background.webp",
+          assetManifest,
+          cdnBase,
+        ),
+        desktopLogoImageUrl: buildAssetUrl(
+          "images/OpenFront.png",
+          assetManifest,
+          cdnBase,
+        ),
+        mobileLogoImageUrl: buildAssetUrl(
+          "images/OF.png",
+          assetManifest,
+          cdnBase,
+        ),
+      };
 
   // Vite's HTML transform replaces the source <script src="/src/client/Main.ts">
   // with the hashed bundle URL and injects <link rel="modulepreload"> /
@@ -271,9 +345,14 @@ export default defineConfig(({ mode }) => {
       viteBundleFiles = Object.keys(bundle);
     },
     closeBundle() {
-      const outDir = path.join(__dirname, "static");
-      copyRootPublicFiles(getPublicDir(resourcesDir), outDir);
-      writeRootFilesIndex(getPublicDir(resourcesDir), outDir);
+      const outDir = path.join(
+        __dirname,
+        isPureFrontStatic ? "dist-purefront" : "static",
+      );
+      if (!isPureFrontStatic) {
+        copyRootPublicFiles(getPublicDir(resourcesDir), outDir);
+        writeRootFilesIndex(getPublicDir(resourcesDir), outDir);
+      }
       // Run the source→hashed copy first; createHashedPublicAssetFiles iterates
       // assetManifest and expects every key to resolve to a file in resources/
       // or proprietary/. Vite's bundle output (assets/...) doesn't, so it's
@@ -288,6 +367,20 @@ export default defineConfig(({ mode }) => {
         assetManifest[fileName] = `/${fileName}`;
       }
       writePublicAssetManifest(outDir, assetManifest);
+      if (isPureFrontStatic) {
+        fs.writeFileSync(
+          path.join(outDir, "_headers"),
+          [
+            "/assets/*",
+            "  Cache-Control: public, max-age=31536000, immutable",
+            "/_assets/*",
+            "  Cache-Control: public, max-age=31536000, immutable",
+            "/index.html",
+            "  Cache-Control: no-cache",
+            "",
+          ].join("\n"),
+        );
+      }
     },
   });
 
@@ -398,23 +491,28 @@ export default defineConfig(({ mode }) => {
             steamLinkAliasRedirect(),
           ]
         : []),
-      ...(isProduction
+      ...(isProduction && !isPureFrontStatic
         ? []
         : [
             createHtmlPlugin({
-              minify: false,
+              minify: isPureFrontStatic,
               entry: "/src/client/Main.ts",
               template: "index.html",
               inject: {
                 data: {
-                  gitCommit: JSON.stringify("DEV"),
+                  gitCommit: JSON.stringify(
+                    isPureFrontStatic ? (env.GIT_COMMIT ?? "purefront") : "DEV",
+                  ),
                   ...htmlAssetData,
                 },
               },
             }),
           ]),
       ...(isProduction
-        ? [injectCdnBaseTemplate(), syncHashedPublicAssets()]
+        ? [
+            ...(isPureFrontStatic ? [] : [injectCdnBaseTemplate()]),
+            syncHashedPublicAssets(),
+          ]
         : []),
       tailwindcss(),
     ],
@@ -435,7 +533,7 @@ export default defineConfig(({ mode }) => {
     },
 
     build: {
-      outDir: "static", // Webpack outputs to 'static', assuming we want to keep this.
+      outDir: isPureFrontStatic ? "dist-purefront" : "static", // Webpack outputs to 'static', assuming we want to keep this.
       emptyOutDir: true,
       assetsDir: "assets", // Sub-directory for assets
       rollupOptions: {

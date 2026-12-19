@@ -304,14 +304,22 @@ export function listRootPublicFiles(publicDir: string): string[] {
     .sort();
 }
 
-export function buildPublicAssetManifest(sourceDirs: string[]): AssetManifest {
-  const cacheKey = sourceDirs.join("\0");
-  const cached = manifestCache.get(cacheKey);
-  if (cached) {
-    return cached;
+export function buildPublicAssetManifest(
+  sourceDirs: string[],
+  includeAsset?: (relativePath: string) => boolean,
+): AssetManifest {
+  const cacheKey = includeAsset ? null : sourceDirs.join("\0");
+  if (cacheKey !== null) {
+    const cached = manifestCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
   }
 
-  const hashedPublicAssetPaths = listHashedPublicAssetPaths(sourceDirs);
+  const allPaths = listHashedPublicAssetPaths(sourceDirs);
+  const hashedPublicAssetPaths = includeAsset
+    ? allPaths.filter(includeAsset)
+    : allPaths;
   const rawAssetPaths = hashedPublicAssetPaths.filter(
     (relativePath) => !isDerivedPublicAsset(relativePath),
   );
@@ -342,7 +350,9 @@ export function buildPublicAssetManifest(sourceDirs: string[]): AssetManifest {
     );
   }
 
-  manifestCache.set(cacheKey, manifest);
+  if (cacheKey !== null) {
+    manifestCache.set(cacheKey, manifest);
+  }
   return manifest;
 }
 

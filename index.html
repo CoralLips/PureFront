@@ -203,7 +203,7 @@
       );
     </script>
 
-    <% if (typeof lanMode === "undefined" || !lanMode) { %>
+    <% if ((typeof lanMode === "undefined" || !lanMode) && (typeof pureFrontStatic === "undefined" || !pureFrontStatic)) { %>
     <!-- CrazyGames SDK -->
     <script
       src="https://sdk.crazygames.com/crazygames-sdk-v3.js"
@@ -559,7 +559,7 @@
       });
     </script>
 
-    <% if (typeof lanMode === "undefined" || !lanMode) { %>
+    <% if ((typeof lanMode === "undefined" || !lanMode) && (typeof pureFrontStatic === "undefined" || !pureFrontStatic)) { %>
     <!-- Analytics -->
     <script
       defer
