@@ -307,16 +307,29 @@ export class FlowEngine {
     this.reconcileBanks();
     const total = Math.max(1, this.field.totalMass(ownerID));
     const share = Math.max(0.15, Math.min(0.7, requestedTroops / total));
-    const radius = Math.max(
-      3,
-      Math.min(
-        18,
-        Math.round(
-          Math.sqrt(owner.numTilesOwned()) *
-            (0.22 - 0.12 * (focusStrength / 100)),
-        ),
-      ),
-    );
+    const isGuard = paint !== undefined;
+    const isHumanRally = !isGuard && owner.type() === PlayerType.Human;
+    const radius = isHumanRally
+      ? Math.max(
+          8,
+          Math.min(
+            34,
+            Math.round(
+              Math.sqrt(owner.numTilesOwned()) *
+                (0.28 - 0.1 * (focusStrength / 100)),
+            ),
+          ),
+        )
+      : Math.max(
+          3,
+          Math.min(
+            18,
+            Math.round(
+              Math.sqrt(owner.numTilesOwned()) *
+                (0.22 - 0.12 * (focusStrength / 100)),
+            ),
+          ),
+        );
 
     let list = this.field.holds.get(ownerID);
     if (!list) {
@@ -325,7 +338,6 @@ export class FlowEngine {
     }
 
     const labels = this.field.supply.track(owner);
-    const isGuard = paint !== undefined;
     let hold: HoldDirective | undefined;
 
     if (paint === "move" && list.length > 0) {
@@ -341,6 +353,24 @@ export class FlowEngine {
         hold.age = 0;
         hold.anchorTile = tile;
         hold.share = Math.max(hold.share, share);
+      }
+    } else if (isHumanRally && list.length > 0) {
+      // Clicking near an existing own-land rally reinforces/deepens it cleanly.
+      const stackDistSq = (radius * 1.15) ** 2;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const existing = list[i];
+        if (
+          existing.kind === "rally" &&
+          (!labels || labels[existing.anchorTile] === labels[tile]) &&
+          (existing.tiles.has(tile) ||
+            map.euclideanDistSquared(existing.anchorTile, tile) <= stackDistSq)
+        ) {
+          hold = existing;
+          hold.age = 0;
+          hold.anchorTile = tile;
+          hold.share = Math.min(0.75, existing.share + share * 0.6);
+          break;
+        }
       }
     }
 

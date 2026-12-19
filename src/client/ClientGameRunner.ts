@@ -1513,6 +1513,35 @@ export class ClientGameRunner {
       this.myPlayer = myPlayer;
     }
 
+    if (this.gameView.quickPlay) {
+      const flowIncoming = this.gameView.quickIncomingOrders().filter((a) => {
+        const p = this.gameView.playerBySmallID(a.attackerID);
+        return p.isPlayer() && (p as PlayerView).type() !== PlayerType.Bot;
+      });
+      if (flowIncoming.length > 0) {
+        const strongest = flowIncoming.reduce((best, cur) =>
+          cur.troops > best.troops ? cur : best,
+        );
+        const attacker = this.gameView.playerBySmallID(
+          strongest.attackerID,
+        ) as PlayerView;
+        if (!attacker) return;
+        const counterTroops = counterAttackTroops(
+          strongest.troops,
+          this.renderer.uiState.attackRatio * this.myPlayer.troops(),
+        );
+        this.eventBus.emit(
+          new SendAttackIntentEvent(
+            attacker.id(),
+            counterTroops,
+            strongest.contact,
+            this.renderer.uiState.focusStrength ?? 0,
+          ),
+        );
+        return;
+      }
+    }
+
     const incomingAttacks = this.myPlayer.incomingAttacks().filter((a) => {
       const t = (
         this.gameView.playerBySmallID(a.attackerID) as PlayerView

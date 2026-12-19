@@ -436,12 +436,10 @@ describe("quick-play combat fronts", () => {
   };
 
   function setupOverlay(game = mockGame(true), transform = mockTransform) {
-    const now = vi.spyOn(performance, "now").mockReturnValue(0);
     const frames: FrameRequestCallback[] = [];
     vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) =>
       frames.push(cb),
     );
-    const cancel = vi.spyOn(globalThis, "cancelAnimationFrame");
     const bus = new EventBus();
     const ctrl = new QuickPlayTacticalOverlayController(game, bus, transform);
     ctrl.init();
@@ -457,12 +455,7 @@ describe("quick-play combat fronts", () => {
         width: ctx.lineWidth,
       });
     });
-    function frame(time: number) {
-      now.mockReturnValue(time);
-      expect(frames).toHaveLength(1);
-      frames.shift()!(time);
-    }
-    return { ctrl, bus, ctx, strokes, frame, frames, cancel };
+    return { ctrl, bus, ctx, strokes, frames };
   }
 
   afterEach(() => {
@@ -470,7 +463,7 @@ describe("quick-play combat fronts", () => {
     vi.useRealTimers();
   });
 
-  it("routes the worker's first local contact through GameView to the live canvas only", () => {
+  it("drops quickFronts from GameView and never draws floating border clamp strokes in QuickPlay", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     const worker = stubWorker();
     const game = new GameView(
@@ -485,7 +478,7 @@ describe("quick-play combat fronts", () => {
       false,
       true,
     );
-    const { ctrl, bus, strokes, frame, frames } = setupOverlay(game);
+    const { ctrl, bus, strokes, frames } = setupOverlay(game);
     let update!: (gu: GameUpdateViewData) => void;
     worker.start = (cb) => {
       update = cb;
@@ -513,122 +506,21 @@ describe("quick-play combat fronts", () => {
       {} as never,
     );
     runner.start();
-    expect(game.myPlayer()).toBeNull();
-    const gu = makeEmptyGu(1, { quickFronts: [clash] });
-    gu.updates[GameUpdateType.Player].push(makePlayerUpdate());
-    update(gu);
-    expect(game.myPlayer()?.id()).toBe("player-a");
-    frame(100);
-    expect(strokes).toHaveLength(2);
-    expect(VIEW_DATA_ROUTING.quickFronts).toBe("dropped");
-    expect(game.frameData()).not.toHaveProperty("quickFronts");
-    const eliminated = makeEmptyGu(2, { quickFronts: [] });
-    eliminated.updates[GameUpdateType.Player].push(
-      makePlayerUpdate({ isAlive: false }),
-    );
-    update(eliminated);
-    expect(game.isSpectator()).toBe(true);
-    frame(110);
-    expect(strokes).toHaveLength(2);
-    expect(frames).toHaveLength(0);
-    runner.stop();
-    ctrl.destroy();
-  });
-
-  it("compresses opposing bars on a 600ms clock across worker ticks and flashes at contact", () => {
-    const { ctrl, ctx, frame, frames, strokes } = setupOverlay();
-    const flashes: number[] = [];
-    vi.spyOn(ctx, "fill").mockImplementation(() => {
-      flashes.push(ctx.globalAlpha);
-    });
-    const moves = vi.spyOn(ctx, "moveTo");
-    ctrl.ingestViewData({ quickFronts: [] });
-    expect(frames).toHaveLength(0);
-    ctrl.ingestViewData({ quickFronts: [clash] });
-    frame(0);
-    ctrl.ingestViewData({ quickFronts: [clash] }, 200);
-    frame(300);
-    const [left, right, pressedLeft, pressedRight] = moves.mock.calls;
-    expect(left[0]).toBeLessThan(pressedLeft[0]);
-    expect(right[0]).toBeGreaterThan(pressedRight[0]);
-    expect(strokes[0].color).not.toBe(strokes[1].color);
-    expect(strokes[2].alpha).toBeGreaterThan(strokes[0].alpha);
-    expect(flashes).toEqual([0, 1]);
-    frame(600);
-    expect(ctx.clearRect).toHaveBeenCalledTimes(3);
-    expect(frames).toHaveLength(0);
-    ctrl.destroy();
-  });
-
-  it("lights a defender-side amber arc, then sweeps a fading cyan edge in attack direction", () => {
-    const { ctrl, ctx, frame, frames, strokes } = setupOverlay();
-    const arc = vi.spyOn(ctx, "arc");
-    const moves = vi.spyOn(ctx, "moveTo");
-    const rotate = vi.spyOn(ctx, "rotate");
-    const incoming = { ...clash, to: 2120, attacking: false };
-    ctrl.ingestViewData({ quickFronts: [{ ...incoming, kind: "hold" }] });
-    frame(175);
-    expect(rotate).toHaveBeenCalledWith(Math.PI / 2);
-    const [center, , radius] = arc.mock.calls[0];
-    expect(center - radius).toBeGreaterThan(0);
-    expect(strokes[0]).toMatchObject({ color: "#ffc34f", alpha: 1 });
-    frame(350);
-    expect(frames).toHaveLength(0);
-    ctrl.ingestViewData({
-      quickFronts: [{ ...incoming, kind: "breakthrough" }],
-    });
-    frame(400);
-    frame(600);
-    expect(moves.mock.calls[0][0]).toBeLessThan(0);
-    expect(moves.mock.calls[1][0]).toBeGreaterThan(0);
-    expect(strokes[1].color).toBe("#c3faff");
-    expect(strokes[2].alpha).toBeLessThan(strokes[1].alpha);
-    frame(650);
-    expect(frames).toHaveLength(0);
-    ctrl.destroy();
-  });
-
-  it("merges nearby samples, caps pulses at six and culls them when the camera moves", () => {
-    let scale = 2;
-    const transform = {
-      worldToScreenCoordinates: (c: Cell) => ({
-        x: c.x * scale,
-        y: c.y * scale,
-      }),
-    } as TransformHandler;
-    const { ctrl, frame, frames, strokes, cancel } = setupOverlay(
-      mockGame(true),
-      transform,
-    );
-    const quickFronts = Array.from({ length: 8 }, (_, i) => ({
-      ...clash,
-      from: 2000 + i * 14,
-      to: 2001 + i * 14,
-      intensity: 0.1 * i,
-    }));
-    ctrl.ingestViewData({
+    const gu = makeEmptyGu(1, {
       quickFronts: [
-        ...quickFronts,
-        { ...clash, intensity: 1, from: 2097, to: 2098 },
+        clash,
+        { ...clash, kind: "hold", attacking: false },
+        { ...clash, kind: "breakthrough" },
       ],
     });
-    frame(10);
-    expect(strokes).toHaveLength(12);
-    expect(strokes[0].width).toBe(2.5);
-    expect(strokes[2].width).toBeCloseTo(2.1);
-    scale = 0.2;
-    frame(15);
-    expect(strokes).toHaveLength(14);
-    scale = 1000;
-    frame(20);
-    expect(strokes).toHaveLength(14);
+    gu.updates[GameUpdateType.Player].push(makePlayerUpdate());
+    update(gu);
+    expect(VIEW_DATA_ROUTING.quickFronts).toBe("dropped");
+    expect(game.frameData()).not.toHaveProperty("quickFronts");
     expect(frames).toHaveLength(0);
-    ctrl.ingestViewData({ quickFronts: [clash] }, 800);
-    expect(frames).toHaveLength(0);
-    scale = 2;
-    ctrl.ingestViewData({ quickFronts: [clash] }, 900);
+    expect(strokes).toHaveLength(0);
+    runner.stop();
     ctrl.destroy();
-    expect(cancel).toHaveBeenCalledOnce();
   });
 });
 

@@ -1400,4 +1400,47 @@ describe("FlowV2 spatial troop flow engine", () => {
     expect(visuals.forViewer(1)).toHaveLength(6);
     expect(frontMs).toBeLessThan(0.3);
   });
+
+  it("gives human own-land rallies strong immediate density contrast and stacks nearby clicks cleanly", async () => {
+    const { west, flow, tile, tick, assertConserved } = await flowBoard({
+      westTroops: 200_000,
+      eastTroops: 200_000,
+    });
+    const mean = west.troops() / west.numTilesOwned();
+    const center = tile(60, 100);
+    // 20% own-land tap should NOT suffer double-share capping.
+    const first = flow.issueHold(west, center, 40_000, 50)!;
+    const immediateDensity = flow.field.tileDensity(center);
+    expect(immediateDensity).toBeGreaterThan(mean * 1.3);
+    tick(5);
+    const fullDensity = flow.field.tileDensity(center);
+    expect(fullDensity).toBeGreaterThan(mean * 1.9);
+
+    // Clicking nearby stacks into the same rally and visibly deepens concentration.
+    const second = flow.issueHold(west, tile(64, 102), 40_000, 50)!;
+    expect(second.id).toBe(first.id);
+    expect(flow.activeHolds(west.smallID())).toHaveLength(1);
+    tick(5);
+    expect(flow.field.tileDensity(center)).toBeGreaterThan(fullDensity);
+    expect(flow.field.tileDensity(center)).toBeGreaterThan(mean * 2.3);
+    assertConserved();
+  });
+
+  it("projects a conserved multi-ring interior concentration gradient behind an attacking front", async () => {
+    const { west, east, flow, tile, assertConserved } = await flowBoard({
+      westTroops: 200_000,
+      eastTroops: 200_000,
+    });
+    flow.issuePush(west, east.smallID(), 100_000, tile(120, 100), 100);
+    // Interior pixels 1-3 steps behind the 1px border (x=99) should visibly
+    // deepen above the far rear (x=20) while remaining strictly mass-conserved.
+    const ring1 = flow.field.tileDensity(tile(98, 100));
+    const ring2 = flow.field.tileDensity(tile(97, 100));
+    const ring3 = flow.field.tileDensity(tile(96, 100));
+    const rear = flow.field.tileDensity(tile(20, 100));
+    expect(ring1).toBeGreaterThan(ring2);
+    expect(ring2).toBeGreaterThan(ring3);
+    expect(ring3).toBeGreaterThan(rear);
+    assertConserved();
+  });
 });

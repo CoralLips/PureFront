@@ -10,7 +10,6 @@ import { QuickResultVisibilityEvent } from "./LobbyEvents";
 import { Platform } from "./Platform";
 import { PointerHold } from "./PointerHold";
 import type { QuickGuardMap } from "./QuickGuardStroke";
-import { PauseGameIntentEvent } from "./Transport";
 import { UIState } from "./UIState";
 import {
   KEYBINDS_KEY,
@@ -838,12 +837,15 @@ export class InputHandler {
         if (this.gameView.quickPlay && e.code === "Space") {
           e.preventDefault();
           if (!e.repeat) {
-            this.eventBus.emit(new PauseGameIntentEvent(!this.quickPaused));
+            this.eventBus.emit(new TogglePauseIntentEvent());
           }
           return;
         }
 
-        if (this.keybindMatchesEvent(e, this.keybinds.toggleView)) {
+        if (
+          !this.gameView.quickPlay &&
+          this.keybindMatchesEvent(e, this.keybinds.toggleView)
+        ) {
           e.preventDefault();
           if (!this.alternateView) {
             this.alternateView = true;

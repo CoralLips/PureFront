@@ -28,6 +28,8 @@ export class AlertFrame extends LitElement implements Controller {
 
   private animationTimeout: number | null = null;
   private seenAttackIds: Set<string> = new Set();
+  /** Tracks last alerted troop level per FlowV3 attacker so escalations re-trigger cleanly. */
+  private alertedFlowAttackers: Map<number, number> = new Map();
   private lastAlertTick: number = -1;
   // Map of player ID -> tick when we last attacked them
   private outgoingAttackTicks: Map<number, number> = new Map();
@@ -51,8 +53,7 @@ export class AlertFrame extends LitElement implements Controller {
     }
 
     .alert-border.land-attack {
-      border: none;
-      box-shadow: inset 0 0 72px 18px rgba(220, 38, 38, 0.72);
+      border-color: #ffa500;
     }
 
     .alert-border.animate {
@@ -74,12 +75,15 @@ export class AlertFrame extends LitElement implements Controller {
 
   constructor() {
     super();
-    if (!document.querySelector("style[data-alert-frame]")) {
-      const styleEl = document.createElement("style");
+    let styleEl = document.querySelector<HTMLStyleElement>(
+      "style[data-alert-frame]",
+    );
+    if (!styleEl) {
+      styleEl = document.createElement("style");
       styleEl.setAttribute("data-alert-frame", "");
-      styleEl.textContent = AlertFrame.styles.cssText;
       document.head.appendChild(styleEl);
     }
+    styleEl.textContent = AlertFrame.styles.cssText;
   }
 
   createRenderRoot() {
@@ -100,6 +104,7 @@ export class AlertFrame extends LitElement implements Controller {
     // Clear tracked attacks if player dies or doesn't exist
     if (!myPlayer || !myPlayer.isAlive()) {
       this.seenAttackIds.clear();
+      this.alertedFlowAttackers.clear();
       this.outgoingAttackTicks.clear();
       this.lastAlertTick = -1;
       return;
@@ -247,17 +252,27 @@ export class AlertFrame extends LitElement implements Controller {
 
     if (this.game.quickPlay) {
       const flowIncoming = this.game.quickIncomingOrders?.() ?? [];
-      const quickCooldown =
+      const activeFlowAttackers = new Set<number>();
+      let quickCooldown =
         this.lastAlertTick !== -1 &&
         currentTick - this.lastAlertTick < QUICK_ALERT_COOLDOWN_TICKS;
       const quickMinThreshold = playerTroops * 0.05;
       for (const order of flowIncoming) {
-        activeAttackIds.add(order.id);
-        if (this.seenAttackIds.has(order.id)) continue;
-        this.seenAttackIds.add(order.id);
-        if (quickCooldown || order.troops < quickMinThreshold) continue;
+        activeFlowAttackers.add(order.attackerID);
+        if (order.troops < quickMinThreshold) continue;
+        const prevAlerted = this.alertedFlowAttackers.get(order.attackerID);
+        const shouldAlert =
+          prevAlerted === undefined || order.troops >= prevAlerted * 1.8;
+        if (!shouldAlert || quickCooldown) continue;
+        this.alertedFlowAttackers.set(order.attackerID, order.troops);
         this.alertType = "land-attack";
         this.activateAlert();
+        quickCooldown = true;
+      }
+      for (const attackerID of this.alertedFlowAttackers.keys()) {
+        if (!activeFlowAttackers.has(attackerID)) {
+          this.alertedFlowAttackers.delete(attackerID);
+        }
       }
     }
 

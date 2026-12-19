@@ -1,8 +1,10 @@
 import {
   PlayerInfo,
   PlayerType,
+  TerrainType,
   UnitType,
 } from "@openfront/engine-api/game/GameTypes";
+import { landOccupationCost } from "@openfront/engine/configuration/EngineConfig";
 import { PlayerExecution } from "@openfront/engine/execution/PlayerExecution";
 import { describe, expect, it } from "vitest";
 import { setup } from "../util/Setup";
@@ -158,11 +160,14 @@ describe("FlowV2 combat on an equal plains front", () => {
     expect(flow.field.totalMass(id)).toBe(TROOPS);
     const order = push();
     flow.combat.resolve(g.players(), new Map([[id, [order]]]));
-    expect(west.numTilesOwned()).toBe(20_000);
+    const gained = west.numTilesOwned() - 20_000;
     const lostWest = TROOPS - flow.field.totalMass(id);
+    const combatLossWest =
+      lostWest - gained * landOccupationCost(TerrainType.Plains);
     const lostEast = TROOPS - flow.field.totalMass(east.smallID());
-    expect(lostWest).toBeGreaterThan(0);
-    expect(lostWest).toBeLessThan(lostEast);
+    expect(gained).toBeGreaterThan(0);
+    expect(combatLossWest).toBeGreaterThan(0);
+    expect(combatLossWest).toBeLessThan(lostEast);
     expect(order.budgetInitial - order.budgetRemaining).toBeCloseTo(
       lostWest,
       6,

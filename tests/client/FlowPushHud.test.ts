@@ -15,6 +15,10 @@ import { AlertFrame } from "../../src/client/hud/layers/AlertFrame";
 import { AttacksDisplay } from "../../src/client/hud/layers/AttacksDisplay";
 import { ControlPanel } from "../../src/client/hud/layers/ControlPanel";
 import { renderTroopBar } from "../../src/client/hud/TroopBar";
+import {
+  InputHandler,
+  TogglePauseIntentEvent,
+} from "../../src/client/InputHandler";
 import { Transport } from "../../src/client/Transport";
 import { GameView } from "../../src/client/view/GameView";
 import { setup } from "../util/Setup";
@@ -401,13 +405,14 @@ describe("Flow push progress HUD & cancellation", () => {
     expect(west.troops()).toBe(troopsAfterCancel);
   });
 
-  it("triggers FPS-style red edge vignette on incoming FlowV3 attack >= 5%", async () => {
+  it("triggers original #ffa500 border on FlowV3 attack >= 5% without silencing escalations after a small probe", async () => {
     const alert = new AlertFrame();
+    let tickNum = 10;
     let incoming = [{ id: "flow-in:2", attackerID: 2, troops: 4_000 }];
     alert.game = {
       quickPlay: true,
       inSpawnPhase: () => false,
-      ticks: () => 10,
+      ticks: () => tickNum,
       myPlayer: () => ({
         isAlive: () => true,
         smallID: () => 1,
@@ -422,15 +427,54 @@ describe("Flow push progress HUD & cancellation", () => {
     document.body.appendChild(alert);
     alert.tick();
     await alert.updateComplete;
-    // Below 5% threshold -> no vignette.
+    // Below 5% threshold -> no border alert, and attacker #2 is NOT permanently muted.
     expect(alert.querySelector(".alert-border.land-attack")).toBeNull();
+    expect(
+      document.querySelector("style[data-alert-frame]")?.textContent,
+    ).toContain("border-color: #ffa500");
 
-    // New attack at 6% (>= 5%) -> activates FPS-style red edge vignette.
-    incoming = [{ id: "flow-in:3", attackerID: 3, troops: 6_000 }];
+    // Same attacker #2 escalates to 6% (>= 5%) -> triggers original orange-yellow border!
+    tickNum = 12;
+    incoming = [{ id: "flow-in:2", attackerID: 2, troops: 6_000 }];
     alert.tick();
     await alert.updateComplete;
-    const border = alert.querySelector(".alert-border.land-attack");
-    expect(border).not.toBeNull();
+    expect(alert.querySelector(".alert-border.land-attack")).not.toBeNull();
     alert.dismissAlert();
+
+    // After cooldown, attacker #2 doubles down (15K >= 1.8 * 6K) -> alerts again!
+    tickNum = 100;
+    incoming = [{ id: "flow-in:2", attackerID: 2, troops: 15_000 }];
+    alert.tick();
+    await alert.updateComplete;
+    expect(alert.querySelector(".alert-border.land-attack")).not.toBeNull();
+    alert.dismissAlert();
+  });
+
+  it("emits TogglePauseIntentEvent on Space in QuickPlay so GameRightSidebar stays in sync", () => {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    const bus = new EventBus();
+    const toggles: TogglePauseIntentEvent[] = [];
+    bus.on(TogglePauseIntentEvent, (e) => toggles.push(e));
+    const input = new InputHandler(
+      {
+        quickPlay: true,
+        inSpawnPhase: () => false,
+      } as unknown as GameView,
+      {
+        attackRatio: 0.2,
+        ghostStructure: null,
+        rocketDirectionUp: false,
+        upgradeMultiplier: 1,
+      },
+      canvas,
+      bus,
+    );
+    input.initialize();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "Space", key: " " }),
+    );
+    expect(toggles).toHaveLength(1);
+    input.destroy();
   });
 });

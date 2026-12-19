@@ -12,7 +12,8 @@ import { FlowFrontVisuals } from "./FlowFrontVisuals";
 import type { Contact as FrontContact, Front } from "./FlowTransport";
 import { WildernessWave, wildernessTilesPerTick } from "./FlowWilderness";
 
-const MAX_SUBWAVES = 3;
+const MAX_WILDERNESS_SUBWAVES = 3;
+const MAX_COMBAT_SUBWAVES = 3;
 const FRONT_BACKING_DEPTH = 4;
 const ENGAGE_FRACTION = 0.04;
 const MAX_MARCH_CARRY = terrainResistance(TerrainType.Mountain);
@@ -49,10 +50,16 @@ function advanceSpeed(force: number, home: number, reverse: number) {
   const denom = force + home + 1.25 * reverse;
   if (denom <= 0) return 0;
   const share = Math.max(0, force - reverse) / denom;
-  // Ease from the ordinary assault curve into a two-tile rout.
+  if (share <= 0.16) return 0;
+  // Crisp underdog resistance ramp (<0.40) into the exact 2-row breakthrough curve:
+  // - Outnumbered 1:3 (0.25): ~0.045 px/tick (brick wall)
+  // - Outnumbered 1:2 (0.33): ~0.15 px/tick (heavily resisted)
+  // - Fortified hold drops 1:1 attacker into <0.25 wall (~0.04 px/tick)
+  // - 2:1 sweeps briskly (~0.66), 4:1-10:1 tears open 1.05-2.00 px/tick breaches
+  const damp = Math.min(1, (share - 0.16) / 0.2);
+  const assault = 1.1 * share * share * (2 - share) * damp;
   const t = Math.max(0, Math.min(1, (share - 0.65) / 0.25));
-  const assault = 1.1 * share * share * (2 - share);
-  return assault + (2 - assault) * t ** 2 * (0.4 + 0.6 * t * t * t);
+  return assault + (2 - assault) * t * t * (0.4 + 0.6 * t * t * t);
 }
 
 /** Sample the front, balance losses, then pay for captures before changing any owners. */
@@ -132,7 +139,7 @@ export class FlowCombat {
     const unfunded = new Set<PushDirective>();
     const advanced = new Set<PushDirective>();
     const seen = new Set<TileRef>();
-    for (let step = 0; step < MAX_SUBWAVES && byTarget.size; step++) {
+    for (let step = 0; step < MAX_COMBAT_SUBWAVES && byTarget.size; step++) {
       const paid = this.resolveWave(byTarget, unfunded);
       for (const { primary: ct, cost } of paid) {
         advanced.add(ct.directive);
@@ -140,9 +147,9 @@ export class FlowCombat {
         playerByID.get(ct.attackerID)!.conquer(ct.dstTile);
         if (ct.defenderID) this.fronts.captured(ct, cost);
       }
-      if (!paid.length || step + 1 === MAX_SUBWAVES) break;
+      if (!paid.length || step + 1 === MAX_COMBAT_SUBWAVES) break;
       for (const tile of byTarget.keys()) seen.add(tile);
-      byTarget = this.continueFront(paid, byTarget, seen);
+      byTarget = this.continueFront(paid, byTarget, seen, step + 1);
     }
     for (const dir of unfunded) dir.idleTicks++;
     for (const dir of advanced) dir.idleTicks = 0;
@@ -200,7 +207,7 @@ export class FlowCombat {
         width > destinations
           ? Math.SQRT1_2 + (1 - Math.SQRT1_2) * dir.focus
           : 1;
-      const extra = (MAX_SUBWAVES - 1) * boost * radial;
+      const extra = (MAX_WILDERNESS_SUBWAVES - 1) * boost * radial;
       for (const tile of weights.keys())
         wave.capture(tile, wave.at(tile) - extra);
     }
@@ -225,6 +232,7 @@ export class FlowCombat {
     paid: Capture[],
     previous: Map<TileRef, FrontContact[]>,
     seen: Set<TileRef>,
+    nextStep: number,
   ) {
     const { map } = this.field;
     const next = new Map<TileRef, FrontContact[]>();
@@ -259,7 +267,11 @@ export class FlowCombat {
             });
         }
       } else {
-        if (dir.budgetRemaining < MIN_COST || this.marchCredit.get(dir)! < 1)
+        if (
+          nextStep >= MAX_WILDERNESS_SUBWAVES ||
+          dir.budgetRemaining < MIN_COST ||
+          this.marchCredit.get(dir)! < 1
+        )
           continue;
         const count = map.neighbors4(src, sides);
         let lanes = 0;
@@ -378,7 +390,7 @@ export class FlowCombat {
       let guarded = false;
       for (const h of holds) {
         if (!h.tiles.has(dst)) continue;
-        holdLine += (h.reserve * 2.5) / Math.max(4, Math.sqrt(h.tiles.size));
+        holdLine += (h.reserve * 3.0) / Math.max(4, Math.sqrt(h.tiles.size));
         guarded ||= h.reserve > 0;
       }
       // Guarded lines fight from prepared cover, giving a crisp tactical barrier.
@@ -465,7 +477,7 @@ export class FlowCombat {
         for (const h of holds) {
           if (!h.tiles.has(dst)) continue;
           const hLine =
-            (h.reserve * 2.5) / Math.max(4, Math.sqrt(h.tiles.size));
+            (h.reserve * 3.0) / Math.max(4, Math.sqrt(h.tiles.size));
           holdLoss.set(
             h,
             (holdLoss.get(h) ?? 0) + totalDefLoss * (hLine / home),

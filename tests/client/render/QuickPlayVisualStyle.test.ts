@@ -112,8 +112,8 @@ describe("quick-play flat pixel visual style", () => {
     expect(settings.mapOverlay.territorySaturation).toBe(1.0);
     expect(settings.mapOverlay.territoryAlpha).toBe(0.84);
     expect(settings.mapOverlay.embargoTintRatio).toBe(0.85);
-    expect(settings.mapOverlay.quickTroopDarken).toBe(0.42);
-    expect(settings.mapOverlay.quickTroopLighten).toBe(0.28);
+    expect(settings.mapOverlay.quickTroopDarken).toBe(0.68);
+    expect(settings.mapOverlay.quickTroopLighten).toBe(0.46);
     expect(settings.mapOverlay.quickTroopBlendMs).toBe(190);
     expect(settings.theme.borderDarken).toBe(0.24);
     expect(settings.theme.focusedBorderColor).toBe("#1e293b");

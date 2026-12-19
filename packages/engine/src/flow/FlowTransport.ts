@@ -5,8 +5,10 @@ import type { HoldDirective, PushDirective } from "./FlowDirectives";
 import type { FlowField, Region } from "./FlowField";
 
 export const FLOW_MAX_HOLD_DENSITY_RATIO = 4;
-const GATHER_TICKS = 8;
+const GATHER_TICKS = 4;
 const RELEASE_TICKS = 30;
+const COMBAT_GLOW_FALLOFF = [1, 0.72, 0.48, 0.28] as const;
+const WILDERNESS_GLOW_FALLOFF = [1, 0.58] as const;
 
 export interface Contact {
   srcTile: TileRef;
@@ -100,12 +102,13 @@ export function contacts(
     anchorY = map.y(nearest.dst);
   }
 
-  // Concentration selects a continuous band of the real frontier. The
-  // relative breadth shrinks continuously with focus.
-  const radius = Math.min(24, Math.sqrt(dir.budgetInitial / 600));
+  // Concentration selects a continuous band of the real frontier. For enemy
+  // combat, 100% focus forms a sharp surgical spearhead (8-20px half-width);
+  // 0% sweeps evenly across the entire shared border.
   const reach = targetID
-    ? Math.max(8, 2 * radius)
-    : Math.max(8, radius) * (dir.arrived ? 2 : 1);
+    ? Math.max(8, Math.min(20, Math.sqrt(dir.budgetInitial / 450)))
+    : Math.max(8, Math.min(24, Math.sqrt(dir.budgetInitial / 600))) *
+      (dir.arrived ? 2 : 1);
   // Compute the distance once, using only deterministic arithmetic.
   let span = reach;
   for (const c of raw) {
@@ -196,6 +199,10 @@ export function projectRegion(
       local.set(t, (local.get(t) ?? 0) + h.reserve / h.tiles.size);
   }
 
+  const { map, topo } = field;
+  const ownerID = player.smallID();
+  const sides = [0, 0, 0, 0];
+  const pushGlows = new Map<PushDirective, Map<TileRef, number>>();
   const edges = pushes.length
     ? departureEdges(field, player, pushes[0].sourceTile)
     : undefined;
@@ -207,16 +214,57 @@ export function projectRegion(
     // Saturate broad lines gradually. A narrow focused column can
     // concentrate more of the same reserve into its exposed ranks.
     const desired =
-      Math.max(1.18 * density, 7 * pow(density, 2 / 3)) +
-      1.5 * density * d.focus;
+      Math.max(1.25 * density, 7 * pow(density, 2 / 3)) +
+      2.2 * density * d.focus;
     const bonus = Math.min(
       Math.max(0, desired - density),
       d.budgetRemaining / Math.max(1, extra.size),
     );
+    // Spread a conserved 3-ring interior gradient behind the 1px border so
+    // attacking troop surges visibly deepen behind the front without crossing rivers.
+    const glow = new Map<TileRef, number>();
+    let frontier: TileRef[] = [];
     for (const t of extra.keys()) {
       extra.set(t, bonus);
-      requested.set(t, (requested.get(t) ?? 0) + bonus);
+      glow.set(t, bonus);
+      frontier.push(t);
     }
+    if (bonus > 0 && frontier.length > 0) {
+      const falloff = d.targetID
+        ? COMBAT_GLOW_FALLOFF
+        : WILDERNESS_GLOW_FALLOFF;
+      for (let ring = 1; ring < falloff.length; ring++) {
+        const ringBonus = bonus * falloff[ring];
+        const next: TileRef[] = [];
+        for (const t of frontier) {
+          const n = map.neighbors4(t, sides);
+          for (let i = 0; i < n; i++) {
+            const nb = sides[i];
+            if (
+              glow.has(nb) ||
+              map.ownerID(nb) !== ownerID ||
+              topo.tileToCell[nb] < 0
+            )
+              continue;
+            glow.set(nb, ringBonus);
+            next.push(nb);
+          }
+        }
+        if (!next.length) break;
+        frontier = next;
+      }
+      let glowSum = 0;
+      for (const amount of glow.values()) glowSum += amount;
+      if (glowSum > d.budgetRemaining && glowSum > 0) {
+        const shrink = d.budgetRemaining / glowSum;
+        for (const [tile, amount] of glow) glow.set(tile, amount * shrink);
+        for (const [tile, amount] of extra) extra.set(tile, amount * shrink);
+      }
+      for (const [tile, amount] of glow) {
+        requested.set(tile, (requested.get(tile) ?? 0) + amount);
+      }
+    }
+    pushGlows.set(d, glow);
     fronts.set(d, { line, extra, backing: 0 });
   }
   // Resolve overlapping columns together so neither click order nor a
@@ -226,12 +274,13 @@ export function projectRegion(
     requested.set(tile, amount > room ? room / amount : 1);
   }
   for (const [d, front] of fronts) {
+    const glow = pushGlows.get(d)!;
     let exposed = 0;
-    for (const [tile, amount] of front.extra) {
-      const extra = amount * requested.get(tile)!;
-      front.extra.set(tile, extra);
-      exposed += extra;
-      local.set(tile, (local.get(tile) ?? 0) + extra);
+    for (const [tile, amount] of glow) {
+      const scaled = amount * (requested.get(tile) ?? 1);
+      if (front.extra.has(tile)) front.extra.set(tile, scaled);
+      exposed += scaled;
+      local.set(tile, (local.get(tile) ?? 0) + scaled);
     }
     front.backing = Math.max(0, d.budgetRemaining - exposed) / bank.tiles;
     base += front.backing;
@@ -246,9 +295,11 @@ export class FlowTransport {
   setHoldTarget(h: HoldDirective) {
     const bank = this.field.region(h.ownerID, h.anchorTile);
     const { mean } = localOrders(this.field, h.ownerID, bank);
+    // Keep 5% headroom below the hard 4x safety clamp so distant combat
+    // casualties do not trim unrelated holds.
     h.targetReserve = Math.min(
       (bank.mass + h.reserve) * h.share,
-      (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean * h.tiles.size * h.share,
+      0.95 * (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean * h.tiles.size,
     );
     this.muster(h);
   }
@@ -258,10 +309,8 @@ export class FlowTransport {
     const remaining = h.holdTicks - h.age;
     if (remaining < RELEASE_TICKS) next *= remaining / (remaining + 1);
     else if (h.age <= GATHER_TICKS) {
-      next = Math.max(
-        next,
-        (h.targetReserve * Math.max(1, h.age)) / GATHER_TICKS,
-      );
+      const frac = 0.4 + 0.6 * (h.age / GATHER_TICKS);
+      next = Math.max(next, h.targetReserve * frac);
     }
     this.limitHold(h, next);
   }
