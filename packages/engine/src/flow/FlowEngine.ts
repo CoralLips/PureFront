@@ -54,6 +54,7 @@ export class FlowEngine {
    */
   tick(): void {
     this.ensureInitialized();
+    this.field.beginTick();
     const players = this.game.players();
 
     // 1. Absorb external ledger changes (e.g. PlayerExecution troop regen).
@@ -125,7 +126,7 @@ export class FlowEngine {
       // AI orders have no aim but still spend from a single reachable shore.
       const sides = [0, 0, 0, 0];
       let best = -1;
-      owner.borderTiles().forEach((t) => {
+      this.field.borderSources(owner).forEach((t) => {
         const count = map.neighbors4(t, sides);
         for (let i = 0; i < count; i++) {
           if (

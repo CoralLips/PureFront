@@ -16,6 +16,11 @@ export interface Contact {
   directive: PushDirective;
   weight: number;
   force: number;
+  /** Fraction of this tick still available on a continuing lane. */
+  remaining?: number;
+  counter?: number;
+  /** Density at departure for the local wilderness muster check. */
+  muster?: number;
 }
 
 export interface Front {
@@ -31,16 +36,39 @@ export interface Projection {
   fronts: Map<PushDirective, Front>;
 }
 
+// Collect the real bank's edges once, including when several orders
+// concentrate on different parts of the same border.
+function departureEdges(field: FlowField, player: Player, source?: TileRef) {
+  const { map } = field;
+  const id = player.smallID();
+  const labels = field.supply.labels(player);
+  const sides = [0, 0, 0, 0];
+  const edges = new Map<number, TileRef[]>();
+  for (const src of field.borderSources(player)) {
+    if (labels && source !== undefined && labels[src] !== labels[source])
+      continue;
+    const count = map.neighbors4(src, sides);
+    for (let i = 0; i < count; i++) {
+      const dst = sides[i];
+      const target = map.ownerID(dst);
+      if (target === id || !map.isLand(dst) || map.isImpassable(dst)) continue;
+      const group = edges.get(target);
+      if (group) group.push(src, dst);
+      else edges.set(target, [src, dst]);
+    }
+  }
+  return edges;
+}
+
 /** Dispatch, projection and combat must agree on the actual departure band. */
 export function contacts(
   field: FlowField,
   attacker: Player,
   dir: PushDirective,
+  edges = departureEdges(field, attacker, dir.sourceTile),
 ): Contact[] {
   const { map } = field;
-  const sides = [0, 0, 0, 0];
   const ownerID = attacker.smallID();
-  const labels = field.supply.labels(attacker);
   const source = dir.sourceTile;
   if (source !== undefined && map.ownerID(source) !== ownerID) return [];
   const targetID = dir.targetID;
@@ -48,30 +76,18 @@ export function contacts(
   const raw: { src: TileRef; dst: TileRef; dist: number }[] = [];
   let minDist = Infinity;
 
-  attacker.borderTiles().forEach((src) => {
-    if (map.ownerID(src) !== ownerID) return;
-    if (labels && source !== undefined && labels[src] !== labels[source])
-      return;
-    const n = map.neighbors4(src, sides);
-    for (let i = 0; i < n; i++) {
-      const dst = sides[i];
-      if (
-        !map.isLand(dst) ||
-        map.isImpassable(dst) ||
-        map.ownerID(dst) !== targetID
-      ) {
-        continue;
-      }
-      const dx = dir.aimTile !== undefined ? map.x(dst) - dir.aimX : 0;
-      const dy = dir.aimTile !== undefined ? map.y(dst) - dir.aimY : 0;
-      const dist = dir.aimTile !== undefined ? Math.sqrt(dx * dx + dy * dy) : 0;
-      if (dist < minDist) minDist = dist;
-      raw.push({ src, dst, dist });
-      if (targetID) directions.set(src, (directions.get(src) ?? 0) + 1);
-    }
-  });
-
-  if (raw.length === 0) return [];
+  const group = edges.get(targetID);
+  if (!group) return [];
+  for (let i = 0; i < group.length; i += 2) {
+    const src = group[i],
+      dst = group[i + 1];
+    const dx = dir.aimTile !== undefined ? map.x(dst) - dir.aimX : 0;
+    const dy = dir.aimTile !== undefined ? map.y(dst) - dir.aimY : 0;
+    const dist = dir.aimTile !== undefined ? Math.sqrt(dx * dx + dy * dy) : 0;
+    if (dist < minDist) minDist = dist;
+    raw.push({ src, dst, dist });
+    if (targetID) directions.set(src, (directions.get(src) ?? 0) + 1);
+  }
 
   const result: Contact[] = [];
   let anchorX = dir.aimX;
@@ -181,8 +197,11 @@ export function projectRegion(
       local.set(t, (local.get(t) ?? 0) + h.reserve / h.tiles.size);
   }
 
+  const edges = pushes.length
+    ? departureEdges(field, player, pushes[0].sourceTile)
+    : undefined;
   for (const d of pushes) {
-    const line = contacts(field, player, d);
+    const line = contacts(field, player, d, edges);
     const extra = new Map<TileRef, number>();
     for (const ct of line) extra.set(ct.srcTile, 0);
     const density = d.budgetRemaining / bank.tiles;

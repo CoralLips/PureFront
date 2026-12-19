@@ -41,6 +41,10 @@ export class FlowField {
   readonly holds = new Map<number, HoldDirective[]>();
   private readonly players = new Map<number, Player>();
   private readonly accounts = new Map<number, Accounts>();
+  // A tick may project both before combat and after the batch of flips.
+  // Track newly exposed sources locally until the next border snapshot.
+  private readonly borders = new Map<number, Set<TileRef>>();
+
   /** National free subtotal, also the fast path for a single bank. */
   private readonly freeByPlayer = new Map<number, number>();
 
@@ -55,6 +59,20 @@ export class FlowField {
     this.cellOwner = new Int16Array(topo.numCells);
     this.cellTroops = new Float64Array(topo.numCells);
     this.tileTroops = new Float64Array(topo.width * topo.height);
+  }
+
+  beginTick(): void {
+    this.borders.clear();
+  }
+
+  borderSources(player: Player): ReadonlySet<TileRef> {
+    const id = player.smallID();
+    const cached = this.borders.get(id);
+    if (cached) return cached;
+    const sources = new Set<TileRef>();
+    player.borderTiles().forEach((t) => sources.add(t));
+    this.borders.set(id, sources);
+    return sources;
   }
 
   invalidate(id: number): void {
@@ -190,6 +208,7 @@ export class FlowField {
     this.syncedLedger.clear();
     this.players.clear();
     this.accounts.clear();
+    this.borders.clear();
     this.pushes.clear();
     this.holds.clear();
 
@@ -543,6 +562,16 @@ export class FlowField {
    */
   afterTileOwnerChange(tile: TileRef, oldID: number, newID: number): void {
     if (oldID === newID) return;
+    this.borders.get(newID)?.add(tile);
+    const previous = this.borders.get(oldID);
+    if (previous) {
+      previous.delete(tile);
+      const count = this.map.neighbors4(tile, this.nbuf);
+      for (let i = 0; i < count; i++) {
+        const t = this.nbuf[i];
+        if (this.map.ownerID(t) === oldID) previous.add(t);
+      }
+    }
     this.supply.change(tile, oldID, newID);
     const c = this.topo.tileToCell[tile];
     if (c < 0) return;

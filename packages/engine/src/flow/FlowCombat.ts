@@ -1,12 +1,16 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
 import { TerrainType } from "@openfront/engine-api/game/GameTypes";
-import { landOccupationCost } from "../configuration/EngineConfig";
+import {
+  landOccupationCost,
+  STARTING_MANPOWER,
+} from "../configuration/EngineConfig";
 import type { Game, Player } from "../game/Game";
 import type { HoldDirective, PushDirective } from "./FlowDirectives";
 import type { FlowField, Region } from "./FlowField";
-import type { Contact as FrontContact } from "./FlowTransport";
+import type { Contact as FrontContact, Front } from "./FlowTransport";
 import { WildernessWave, wildernessTilesPerTick } from "./FlowWilderness";
 
+const MAX_SUBWAVES = 3;
 const FRONT_BACKING_DEPTH = 4;
 const MAX_MARCH_CARRY = terrainResistance(TerrainType.Mountain);
 const MIN_COST = landOccupationCost(TerrainType.Plains);
@@ -21,7 +25,7 @@ interface Capture {
   priority: number;
   marchTime: number;
   arrival?: number;
-  carry: number;
+  remaining: number;
 }
 
 function terrainResistance(terrain: TerrainType) {
@@ -33,10 +37,13 @@ function terrainResistance(terrain: TerrainType) {
 }
 
 // Stationary troops absorb pressure. Opposing columns also cancel forward
-// momentum. This fraction is A/(A+D) against cover and max(0, adv) head-on.
+// momentum and pin an extra rank per four exposed ranks.
 function advanceSpeed(force: number, home: number, reverse: number) {
-  const share = Math.max(0, force - reverse) / (force + home + reverse);
-  return Math.min(1, share * share * (2.3 - share));
+  const share = Math.max(0, force - reverse) / (force + home + 1.25 * reverse);
+  // Ease from the ordinary assault curve into a two-tile rout.
+  const t = Math.max(0, Math.min(1, (share - 0.65) / 0.25));
+  const assault = 1.2 * share * share * (2 - share);
+  return assault + (2 - assault) * t ** 2 * (0.4 + 0.6 * t * t * t);
 }
 
 /** Sample the front, balance losses, then pay for captures before changing any owners. */
@@ -71,10 +78,7 @@ export class FlowCombat {
       if (p.isAlive()) playerByID.set(p.smallID(), p);
     }
 
-    const byTarget = new Map<TileRef, FrontContact[]>();
-    const { blockSize } = this.field.topo;
-    // Same local muster window as the old bounded occupation search.
-    const musterTiles = blockSize * blockSize * blockSize;
+    let byTarget = new Map<TileRef, FrontContact[]>();
     for (const [ownerID, directives] of pushesByPlayer) {
       if (!playerByID.has(ownerID)) continue;
       for (const dir of directives) {
@@ -100,45 +104,7 @@ export class FlowCombat {
         }
         if (dir.targetID) dir.idleTicks = 0;
         if (!dir.targetID) {
-          const destinations = new Set(line.map((ct) => ct.dstTile)).size;
-          let wave = this.waves.get(dir);
-          if (!wave) {
-            wave = new WildernessWave();
-            this.waves.set(dir, wave);
-          }
-          const width = wave.beginTick(map, line, destinations, dir.focus);
-          const pace = wildernessTilesPerTick(
-            dir.budgetRemaining,
-            width,
-            dir.focus,
-            dir.budgetInitial,
-          );
-          // Carry at most one mountain step. A starved tip cannot
-          // store up a burst of distance while waiting for supply.
-          this.marchCredit.set(
-            dir,
-            Math.min(MAX_MARCH_CARRY, this.marchCredit.get(dir) ?? 0) + pace,
-          );
-
-          const weights = new Map<TileRef, number>();
-          for (const ct of line)
-            weights.set(ct.srcTile, (weights.get(ct.srcTile) ?? 0) + ct.weight);
-          let allocation = 0;
-          for (const ct of line) {
-            const density = dir.deployed
-              ? front.backing + front.extra.get(ct.srcTile)!
-              : this.field.deploymentDensity(ct.srcTile);
-            ct.force =
-              (density * ct.weight) /
-              Math.max(1 - dir.focus ** 2, weights.get(ct.srcTile)!);
-            allocation += ct.force * FRONT_BACKING_DEPTH;
-          }
-          // One order pays at most its actual locked strength across the entire line.
-          const scale =
-            allocation > dir.budgetRemaining
-              ? dir.budgetRemaining / allocation
-              : 1;
-          for (const ct of line) ct.force *= scale;
+          this.beginMarch(dir, front);
         } else if (!dir.deployed) {
           // Prior to transport, an order can only engage ranks already
           // present at the source. Never amplify the locked pressure.
@@ -149,14 +115,172 @@ export class FlowCombat {
             );
         }
 
-        for (const ct of line) {
-          const list = byTarget.get(ct.dstTile);
-          if (list) list.push(ct);
-          else byTarget.set(ct.dstTile, [ct]);
-        }
+        for (const ct of line) addContact(byTarget, ct);
       }
     }
 
+    const unfunded = new Set<PushDirective>();
+    const advanced = new Set<PushDirective>();
+    const seen = new Set<TileRef>();
+    for (let step = 0; step < MAX_SUBWAVES && byTarget.size; step++) {
+      const paid = this.resolveWave(byTarget, unfunded);
+      for (const { primary: ct } of paid) {
+        advanced.add(ct.directive);
+        this.progress.delete(ct.dstTile);
+        playerByID.get(ct.attackerID)!.conquer(ct.dstTile);
+      }
+      if (!paid.length || step + 1 === MAX_SUBWAVES) break;
+      for (const tile of byTarget.keys()) seen.add(tile);
+      byTarget = this.continueFront(paid, byTarget, seen);
+    }
+    for (const dir of unfunded) dir.idleTicks++;
+    for (const dir of advanced) dir.idleTicks = 0;
+    for (const [ownerID, directives] of pushesByPlayer) {
+      for (let i = directives.length - 1; i >= 0; i--) {
+        const d = directives[i];
+        if (d.budgetRemaining < MIN_COST || d.idleTicks >= 6) {
+          directives.splice(i, 1);
+          this.field.releasePush(d);
+        }
+      }
+      if (!directives.length) pushesByPlayer.delete(ownerID);
+    }
+  }
+
+  private beginMarch(dir: PushDirective, front: Front) {
+    const { map } = this.field;
+    const { line } = front;
+    const destinations = new Set(line.map((ct) => ct.dstTile)).size;
+    let wave = this.waves.get(dir);
+    if (!wave) {
+      wave = new WildernessWave();
+      this.waves.set(dir, wave);
+    }
+    const width = wave.beginTick(map, line, destinations, dir.focus);
+    const surplus = Math.max(0, dir.budgetRemaining - STARTING_MANPOWER);
+    // Scale the two-step march capacity towards three, preserving the
+    // opening and the existing limit on a single-lane pass.
+    const boost =
+      (surplus ** 2 / (surplus ** 2 + STARTING_MANPOWER ** 2)) *
+      Math.min(1, width - 1);
+    const pace =
+      wildernessTilesPerTick(
+        dir.budgetRemaining,
+        width,
+        dir.focus,
+        dir.budgetInitial,
+      ) *
+      (1 + 0.5 * boost);
+    // Carry at most one mountain step. A starved tip cannot
+    // store up a burst of distance while waiting for supply.
+    this.marchCredit.set(
+      dir,
+      Math.min(MAX_MARCH_CARRY, this.marchCredit.get(dir) ?? 0) + pace,
+    );
+
+    const weights = new Map<TileRef, number>();
+    for (const ct of line)
+      weights.set(ct.srcTile, (weights.get(ct.srcTile) ?? 0) + ct.weight);
+    // Arrival times are relative: advancing the clock is equivalent
+    // to aging each distinct edge sample once. Keep the same radial
+    // factor as beginTick, even over three four-connected steps.
+    if (boost) {
+      const radial =
+        width > destinations
+          ? Math.SQRT1_2 + (1 - Math.SQRT1_2) * dir.focus
+          : 1;
+      const extra = (MAX_SUBWAVES - 1) * boost * radial;
+      for (const tile of weights.keys())
+        wave.capture(tile, wave.at(tile) - extra);
+    }
+    let allocation = 0;
+    for (const ct of line) {
+      ct.muster = front.backing + front.extra.get(ct.srcTile)!;
+      const density = dir.deployed
+        ? ct.muster
+        : this.field.deploymentDensity(ct.srcTile);
+      ct.force =
+        (density * ct.weight) /
+        Math.max(1 - dir.focus ** 2, weights.get(ct.srcTile)!);
+      allocation += ct.force * FRONT_BACKING_DEPTH;
+    }
+    // One order pays at most its actual locked strength across the entire line.
+    const scale =
+      allocation > dir.budgetRemaining ? dir.budgetRemaining / allocation : 1;
+    for (const ct of line) ct.force *= scale;
+  }
+
+  private continueFront(
+    paid: Capture[],
+    previous: Map<TileRef, FrontContact[]>,
+    seen: Set<TileRef>,
+  ) {
+    const { map } = this.field;
+    const next = new Map<TileRef, FrontContact[]>();
+    const sides = [0, 0, 0, 0];
+    for (const { primary: ct, remaining } of paid) {
+      const { directive: dir, dstTile: src, defenderID } = ct;
+      if (defenderID) {
+        // Payment has one owner, but every contributing lane keeps its
+        // direction and remaining time. Never duplicate a force at a fork.
+        if (remaining <= 0) continue;
+        for (const lane of previous.get(src)!) {
+          if (
+            lane.attackerID !== ct.attackerID ||
+            lane.force <= 0 ||
+            lane.directive.budgetRemaining < MIN_COST
+          )
+            continue;
+          const dst = src + (src - lane.srcTile);
+          if (
+            map.isValidRef(dst) &&
+            Math.abs(map.x(dst) - map.x(src)) <= 1 &&
+            !seen.has(dst) &&
+            map.ownerID(dst) === defenderID &&
+            map.isLand(dst) &&
+            !map.isImpassable(dst)
+          )
+            addContact(next, {
+              ...lane,
+              srcTile: src,
+              dstTile: dst,
+              remaining,
+            });
+        }
+      } else {
+        if (dir.budgetRemaining < MIN_COST || this.marchCredit.get(dir)! < 1)
+          continue;
+        const count = map.neighbors4(src, sides);
+        let lanes = 0;
+        for (let i = 0; i < count; i++) {
+          const dst = sides[i];
+          if (
+            !seen.has(dst) &&
+            !map.ownerID(dst) &&
+            map.isLand(dst) &&
+            !map.isImpassable(dst)
+          )
+            sides[lanes++] = dst;
+        }
+        for (let i = 0; i < lanes; i++)
+          addContact(next, {
+            ...ct,
+            srcTile: src,
+            dstTile: sides[i],
+            force: ct.force / lanes,
+          });
+      }
+    }
+    return next;
+  }
+
+  private resolveWave(
+    byTarget: Map<TileRef, FrontContact[]>,
+    unfunded: Set<PushDirective>,
+  ) {
+    const { map, topo } = this.field;
+    const { blockSize } = topo;
+    const musterTiles = blockSize * blockSize * blockSize;
     const pending: Capture[] = [];
     const pushLoss = new Map<PushDirective, number>();
     const holdLoss = new Map<HoldDirective, number>();
@@ -220,16 +344,16 @@ export class FlowCombat {
           priority,
           marchTime: resistance,
           arrival,
-          carry: 0,
+          remaining: 0,
         });
         continue;
       }
 
       const id = primary.defenderID;
       const bank = this.field.region(id, dst);
-      const projection = this.field.projection(id, dst);
+      const holds = this.field.holds.get(id) ?? [];
       let home = bank.mass / bank.tiles;
-      for (const h of projection.holds)
+      for (const h of holds)
         if (h.tiles.has(dst)) home += h.reserve / h.tiles.size;
 
       // Split the stationary ranks once across ALL incoming directions,
@@ -237,10 +361,13 @@ export class FlowCombat {
       let incoming = 0;
       for (const ct of list) incoming += ct.force;
       let reverse = 0;
-      let ranks = 0;
+      let available = 1;
       for (const ct of list) {
+        available = Math.min(available, ct.remaining ?? 1);
         if (ct.force <= 0) continue;
-        let counter = 0;
+        // A retreating column still opposes its lane for the rest of
+        // this tick. Its own losses were booked on the reverse edge.
+        let counter = ct.remaining === undefined ? 0 : ct.counter!;
         const opposite = byTarget.get(ct.srcTile);
         if (opposite) {
           for (const other of opposite)
@@ -253,18 +380,33 @@ export class FlowCombat {
           }
         }
         if (ct.attackerID === primary.attackerID) reverse += counter;
+        ct.counter = counter;
+      }
+      const supply = Math.min(1, (force * FRONT_BACKING_DEPTH) / cost);
+      const speed =
+        (advanceSpeed(force, home * (force / incoming), reverse) / resistance) *
+        supply *
+        (1 + 0.2 * (1 - supply));
+      const prev = this.progress.get(dst);
+      const done = prev?.attackerID === primary.attackerID ? prev.value : 0;
+      const dt =
+        speed > 0 ? Math.min(available, (1 - done) / speed) : available;
+      let ranks = 0;
+      for (const ct of list) {
+        if (ct.force <= 0) continue;
+        const counter = ct.counter!;
         const holding = home * (ct.force / incoming);
         const defense = holding + counter;
         if (!defense) continue;
         const advantage = (ct.force - defense) / (ct.force + defense);
         // Each direction pays its own push casualties. Charge the stationary
         // fraction here too, but leave the counter to its reverse contact.
-        const exposed = FRONT_BACKING_DEPTH * Math.min(ct.force, defense);
+        const exposed = dt * FRONT_BACKING_DEPTH * Math.min(ct.force, defense);
         const clash = exposed * (counter / defense) * CLASH_RATE;
         const assault = exposed * (holding / defense) * ASSAULT_RATE;
         // A narrow bank may have fewer than four ranks behind a lane.
         const loss = Math.min(
-          ct.weight * ct.directive.budgetRemaining,
+          dt * ct.weight * ct.directive.budgetRemaining,
           (clash + assault) * (1 - 0.58 * advantage),
         );
         pushLoss.set(ct.directive, (pushLoss.get(ct.directive) ?? 0) + loss);
@@ -278,7 +420,7 @@ export class FlowCombat {
         const account = freeLoss.get(bank) ?? { id, loss: 0 };
         account.loss += (ranks * bank.mass) / bank.tiles;
         freeLoss.set(bank, account);
-        for (const h of projection.holds)
+        for (const h of holds)
           if (h.tiles.has(dst))
             holdLoss.set(
               h,
@@ -286,19 +428,14 @@ export class FlowCombat {
             );
       }
 
-      const speed =
-        (advanceSpeed(force, home * (force / incoming), reverse) / resistance) *
-        Math.min(1, (force * FRONT_BACKING_DEPTH) / cost);
-      const prev = this.progress.get(dst);
-      const next =
-        (prev?.attackerID === primary.attackerID ? prev.value : 0) + speed;
+      const next = done + speed * available;
       if (next >= 1)
         pending.push({
           primary,
           cost,
           priority: primary.weight,
           marchTime: 0,
-          carry: next - 1,
+          remaining: available - dt,
         });
       else if (speed > 0)
         this.progress.set(dst, { attackerID: primary.attackerID, value: next });
@@ -324,7 +461,6 @@ export class FlowCombat {
         b.priority - a.priority || a.primary.dstTile - b.primary.dstTile,
     );
     const paid: Capture[] = [];
-    const unfunded = new Set<PushDirective>();
     for (const cap of pending) {
       const ct = cap.primary;
       const dir = ct.directive;
@@ -334,17 +470,9 @@ export class FlowCombat {
 
       // Preserve the finite local muster limit for very thin wilderness
       // fronts. Occupation is paid only from this directive, never the rear.
-      if (!ct.defenderID) {
-        const front = this.field
-          .projection(ct.attackerID, ct.srcTile)
-          .fronts.get(dir)!;
-        if (
-          (front.backing + front.extra.get(ct.srcTile)!) * musterTiles <
-          cap.cost
-        ) {
-          unfunded.add(dir);
-          continue;
-        }
+      if (!ct.defenderID && ct.muster! * musterTiles < cap.cost) {
+        unfunded.add(dir);
+        continue;
       }
       dir.budgetRemaining -= cap.cost;
       if (!ct.defenderID) {
@@ -353,37 +481,12 @@ export class FlowCombat {
       }
       paid.push(cap);
     }
-    // Count a failed supply attempt once per order, not per pixel. Waiting
-    // for terrain or fractional march time is not a failed payment.
-    for (const dir of unfunded) dir.idleTicks++;
-    for (const { primary: ct, carry } of paid) {
-      ct.directive.idleTicks = 0;
-      this.progress.delete(ct.dstTile);
-      playerByID.get(ct.attackerID)!.conquer(ct.dstTile);
-
-      if (ct.defenderID && carry > 0) {
-        // Carry fractional time along the lane, never take a second enemy
-        // pixel without first resolving its defenders.
-        const next = ct.dstTile + (ct.dstTile - ct.srcTile);
-        if (
-          map.isValidRef(next) &&
-          map.ownerID(next) === ct.defenderID &&
-          Math.abs(map.x(next) - map.x(ct.dstTile)) <= 1 &&
-          !byTarget.has(next)
-        ) {
-          this.progress.set(next, { attackerID: ct.attackerID, value: carry });
-        }
-      }
-    }
-    for (const [ownerID, directives] of pushesByPlayer) {
-      for (let i = directives.length - 1; i >= 0; i--) {
-        const d = directives[i];
-        if (d.budgetRemaining < MIN_COST || d.idleTicks >= 6) {
-          directives.splice(i, 1);
-          this.field.releasePush(d);
-        }
-      }
-      if (!directives.length) pushesByPlayer.delete(ownerID);
-    }
+    return paid;
   }
+}
+
+function addContact(byTarget: Map<TileRef, FrontContact[]>, ct: FrontContact) {
+  const list = byTarget.get(ct.dstTile);
+  if (list) list.push(ct);
+  else byTarget.set(ct.dstTile, [ct]);
 }
