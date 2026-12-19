@@ -64,7 +64,7 @@ async function flowBoard({
     y: number,
     troops: number,
     focusStrength = 100,
-    paint?: "start" | "move" | "quick",
+    paint?: "start" | "move" | "quick" | "resume",
   ) => {
     const focusTile = tile(x, y);
     g.addExecution(
@@ -267,6 +267,65 @@ describe("FlowV2 spatial troop flow engine", () => {
     const [h] = flow.activeHolds(west.smallID());
     expect(h.age).toBe(1);
     expect([...h.tiles].some((t) => flow.field.tileDensity(t) > 10)).toBe(true);
+    assertConserved();
+  });
+
+  it.each(["quick", "start"] as const)(
+    "paints a continuous single guard across sparse %s drag samples",
+    async (start) => {
+      const { west, flow, tile, order, tick, assertConserved } =
+        await flowBoard();
+      for (const y of [20, 100, 179, 179, 179, 179, 179, 179]) {
+        order(west, 90, y, 40000, 100, y === 20 ? start : "move");
+        tick();
+      }
+      const holds = flow.activeHolds(west.smallID());
+      expect(holds).toHaveLength(1);
+      for (let y = 20; y <= 179; y++) {
+        expect(holds[0].tiles.has(tile(90, y))).toBe(true);
+      }
+      expect(holds[0].anchorTile).toBe(tile(90, 179));
+      assertConserved();
+    },
+  );
+
+  it("restarts after a gap, an overrun start or a river without connecting old strokes", async () => {
+    const { west, east, flow, tile, order, tick, assertConserved } =
+      await flowBoard({ river: true });
+    order(west, 50, 10, 40000, 100, "quick");
+    order(west, 50, 75, 40000, 100, "resume");
+    order(west, 50, 180, 40000, 100, "move");
+    tick();
+    const painted = (x: number, y: number) =>
+      flow.activeHolds(west.smallID()).some((h) => h.tiles.has(tile(x, y)));
+    expect(painted(50, 10)).toBe(true);
+    expect(painted(50, 75)).toBe(true);
+    expect(painted(50, 180)).toBe(true);
+    expect(painted(50, 40)).toBe(false);
+    expect(painted(50, 140)).toBe(false);
+    order(west, 80, 150, 40000, 100, "start");
+    east.conquer(tile(80, 150));
+    order(west, 4, 115, 40000, 100, "move");
+    order(west, 4, 180, 40000, 100, "move");
+    tick();
+    expect(painted(27, 147)).toBe(false);
+    expect(painted(4, 147)).toBe(true);
+    expect(flow.activePushes(west.smallID())).toHaveLength(0);
+    assertConserved();
+  });
+
+  it("drops the attraction of an overrun guard cell even after reconquest", async () => {
+    const { west, east, flow, tile, tick, assertConserved } = await flowBoard();
+    const guard = flow.issueHold(west, tile(72, 80), 40000, 100, "start")!;
+    const cell = flow.topo.tileToCell[tile(72, 80)];
+    for (const t of [...guard.tiles]) {
+      if (flow.topo.tileToCell[t] === cell) east.conquer(t);
+    }
+    west.conquer(tile(72, 80));
+    tick();
+    expect(guard.tiles.has(tile(72, 80))).toBe(false);
+    expect(guard.cells.has(cell)).toBe(false);
+    expect(guard.tiles.has(guard.anchorTile)).toBe(true);
     assertConserved();
   });
 

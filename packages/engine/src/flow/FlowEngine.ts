@@ -215,8 +215,11 @@ export class FlowEngine {
     if (
       !owner.isAlive() ||
       !map.isValidRef(tile) ||
-      map.ownerID(tile) !== ownerID
+      map.ownerID(tile) !== ownerID ||
+      this.topo.tileToCell[tile] < 0 ||
+      requestedTroops <= 0
     ) {
+      if (paint) this.interruptHoldStroke(owner);
       return undefined;
     }
 
@@ -240,13 +243,19 @@ export class FlowEngine {
       this.holdsByPlayer.set(ownerID, list);
     }
 
-    const isMove = paint === "move";
+    const labels = this.field.supply.track(owner);
     const isGuard = paint !== undefined;
     let hold: HoldDirective | undefined;
 
-    if (isMove && list.length > 0) {
+    if (paint === "move" && list.length > 0) {
       const last = list[list.length - 1];
-      if (!last.closed && last.kind === "guard") {
+      if (
+        !last.closed &&
+        last.kind === "guard" &&
+        last.tiles.has(last.anchorTile) &&
+        (!labels || labels[last.anchorTile] === labels[tile]) &&
+        this.connectGuardSamples(last, tile, radius, labels)
+      ) {
         hold = last;
         hold.age = 0;
         hold.anchorTile = tile;
@@ -267,7 +276,8 @@ export class FlowEngine {
         age: 0,
         holdTicks: isGuard ? GUARD_HOLD_TICKS : RALLY_HOLD_TICKS,
         kind: isGuard ? "guard" : "rally",
-        closed: paint !== "start",
+        // Quick, resume and the first surviving move all begin a stroke.
+        closed: !isGuard,
       };
       list.push(hold);
       if (list.length > MAX_HOLDS_PER_PLAYER) {
@@ -275,7 +285,6 @@ export class FlowEngine {
       }
     }
 
-    const labels = this.field.supply.track(owner);
     if (!isGuard && owner.type() === PlayerType.Human) {
       this.recallNearest(ownerID, tile, labels);
     }
@@ -314,6 +323,49 @@ export class FlowEngine {
     const list = this.holdsByPlayer.get(owner.smallID());
     if (!list) return;
     for (const h of list) h.closed = true;
+  }
+
+  // The pointer samples at 10 Hz. Validate the whole segment before
+  // filling it: two banks can be connected by a distant detour.
+  private connectGuardSamples(
+    hold: HoldDirective,
+    tile: TileRef,
+    radius: number,
+    labels?: Readonly<Uint32Array>,
+  ): boolean {
+    const map = this.game.map();
+    const from = hold.anchorTile;
+    if (from === tile) return true;
+    const x = map.x(from),
+      y = map.y(from);
+    const dx = map.x(tile) - x,
+      dy = map.y(tile) - y;
+    const steps = Math.max(Math.abs(dx), Math.abs(dy));
+    const sample = (i: number) =>
+      map.ref(
+        x + Math.round((i * dx) / steps),
+        y + Math.round((i * dy) / steps),
+      );
+    const owned = (t: TileRef) =>
+      this.topo.tileToCell[t] >= 0 && map.ownerID(t) === hold.ownerID;
+    let prev = from;
+    for (let i = 1; i <= steps; i++) {
+      const t = sample(i);
+      if (!owned(t)) return false;
+      if (
+        map.x(t) !== map.x(prev) &&
+        map.y(t) !== map.y(prev) &&
+        !owned(map.ref(map.x(t), map.y(prev))) &&
+        !owned(map.ref(map.x(prev), map.y(t)))
+      )
+        return false;
+      prev = t;
+    }
+    const stride = Math.max(1, Math.floor(radius / 2));
+    for (let i = stride; i < steps; i += stride) {
+      this.stampHoldDisk(hold, sample(i), hold.ownerID, radius, labels);
+    }
+    return true;
   }
 
   private stampHoldDisk(
@@ -359,7 +411,11 @@ export class FlowEngine {
           continue;
         }
         // Keep anchor on an owned tile if front moved.
-        if (map.ownerID(h.anchorTile) !== ownerID) {
+        if (
+          !h.tiles.has(h.anchorTile) ||
+          map.ownerID(h.anchorTile) !== ownerID
+        ) {
+          h.closed = true;
           let nextAnchor: TileRef | undefined;
           for (const t of h.tiles) {
             if (map.ownerID(t) === ownerID) {
@@ -401,7 +457,16 @@ export class FlowEngine {
         for (const push of pushes) this.field.supply.displace(push, tile);
       const holds = this.holdsByPlayer.get(oldID);
       if (holds) {
-        for (const h of holds) h.tiles.delete(tile);
+        const { tileToCell, cellTileOffset, cellTiles } = this.topo;
+        const cell = tileToCell[tile];
+        for (const h of holds) {
+          if (!h.tiles.delete(tile)) continue;
+          // Clear the macro sink as soon as its final painted pixel falls.
+          let k = cellTileOffset[cell];
+          const end = cellTileOffset[cell + 1];
+          while (k < end && !h.tiles.has(cellTiles[k])) k++;
+          if (k === end) h.cells.delete(cell);
+        }
       }
     }
     this.field.afterTileOwnerChange(tile, oldID, newID);
