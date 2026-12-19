@@ -94,6 +94,10 @@ export class QuickOpponentHover implements Controller {
       this.game.config(),
       this.shown === player ? this.previousRate : undefined,
     );
+    // Flow sends the army split only for the viewer. Empty legacy orders
+    // reveal nothing about an opponent's deployed share in that mode.
+    const showShare =
+      !this.game.quickArmy?.() && (myID !== undefined || stats.deployed > 0);
     const total = stats.home + stats.deployed;
     const share = total > 0 ? Math.round((100 * stats.deployed) / total) : 0;
     // Interpolate changing counts for one opponent only. Changing country
@@ -114,10 +118,15 @@ export class QuickOpponentHover implements Controller {
               <span class="truncate" dir="auto" translate="no"
                 >${player.displayName()}</span
               >
-              <span class="ml-auto shrink-0 text-slate-200 tabular-nums"
-                >${translateText("quick_play.hover_away")}
-                <span translate="no">${share}%</span></span
-              >
+              ${
+                showShare
+                  ? html`<span
+                      class="ml-auto shrink-0 text-slate-200 tabular-nums"
+                      >${translateText("quick_play.hover_away")}
+                      <span translate="no">${share}%</span></span
+                    >`
+                  : null
+              }
             </div>
             ${renderTroopBar(stats)}
           </div>

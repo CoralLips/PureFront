@@ -36,6 +36,38 @@ uniform vec3 uTroopShade;          // transition progress, darken, lighten (zero
 in vec2 vWorldPos;
 out vec4 fragColor;
 
+// A zero current sample is absent. New data without a previous value appears
+// immediately, while existing tiles interpolate before any spatial averaging.
+float troopDensityAt(ivec2 tc) {
+  float cur = texelFetch(uTroops, tc, 0).r;
+  if (cur == 0.0 || uTroopShade.x >= 1.0) return cur;
+  float prev = texelFetch(uPreviousTroops, tc, 0).r;
+  return prev > 0.0 ? mix(prev, cur, uTroopShade.x) : cur;
+}
+
+float smoothTroopDensity(ivec2 tc, uint owner) {
+  float center = troopDensityAt(tc);
+  if (center == 0.0) return 0.0;
+
+  // Only direct land neighbors can contribute. Never jump over a river or
+  // sample a diagonal bank. A same-owner border can still shade the interior.
+  const ivec2 offsets[4] = ivec2[4](
+    ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1)
+  );
+  float sum = 0.5 * center;
+  float weight = 0.5;
+  for (int i = 0; i < 4; ++i) {
+    ivec2 tap = tc + offsets[i];
+    if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, ivec2(uMapSize)))) continue;
+    if ((texelFetch(uTileTex, tap, 0).r & uint(OWNER_MASK)) != owner) continue;
+    float neighbor = troopDensityAt(tap);
+    if (neighbor == 0.0) continue;
+    sum += 0.125 * neighbor;
+    weight += 0.125;
+  }
+  return sum / weight;
+}
+
 void main() {
   ivec2 tc = ivec2(floor(vWorldPos));
   if (tc.x < 0 || tc.y < 0 || tc.x >= int(uMapSize.x) || tc.y >= int(uMapSize.y))
@@ -139,52 +171,12 @@ void main() {
     color.rgb = mix(vec3(luma), color.rgb, uSaturation);
   }
 
-  // Smooth, owner-masked troop density shading:
-  // Interpolates across 8x8 macro-cell centers using cubic Hermite weights,
-  // strictly rejecting taps across borders or 1px rivers (zero mosaic, zero bleed).
-  if (uTroopShade.yz != vec2(0.0) && texelFetch(uBorderTex, tc, 0).r <= 0.25 &&
-      texelFetch(uTroops, tc, 0).r > 0.0) {
-    ivec2 maxTc = ivec2(uMapSize) - ivec2(1);
-    bool doBlend = uTroopShade.x < 1.0;
-
-    // Sample current/previous density at an integer tile coordinate.
-    float selfCur = texelFetch(uTroops, tc, 0).r;
-    float selfPrev = doBlend ? texelFetch(uPreviousTroops, tc, 0).r : 0.0;
-    float selfDensity = (doBlend && selfPrev > 0.0)
-      ? mix(selfPrev, selfCur, uTroopShade.x)
-      : selfCur;
-
-    vec2 cellPos = (vWorldPos - 4.0) / 8.0;
-    ivec2 b0 = ivec2(floor(cellPos));
-    vec2 f = clamp(cellPos - vec2(b0), 0.0, 1.0);
-    vec2 s = f * f * (3.0 - 2.0 * f);
-
-    float wSum = 0.0;
-    float dSum = 0.0;
-    for (int dy = 0; dy <= 1; dy++) {
-      float wy = dy == 0 ? (1.0 - s.y) : s.y;
-      for (int dx = 0; dx <= 1; dx++) {
-        float wx = dx == 0 ? (1.0 - s.x) : s.x;
-        float w = wx * wy;
-        ivec2 tap = clamp((b0 + ivec2(dx, dy)) * 8 + ivec2(4), ivec2(0), maxTc);
-        ivec2 mid = (tc + tap) >> 1;
-        uint tapOwner = texelFetch(uTileTex, tap, 0).r & uint(OWNER_MASK);
-        uint midOwner = texelFetch(uTileTex, mid, 0).r & uint(OWNER_MASK);
-        if (tapOwner == owner && midOwner == owner) {
-          float cur = texelFetch(uTroops, tap, 0).r;
-          if (cur > 0.0) {
-            dSum += cur * w;
-            wSum += w;
-          }
-        }
-      }
-    }
-
-    float smoothCur = wSum > 0.001 ? (dSum / wSum) : selfCur;
-    // Apply the spatial smoothing offset to the temporally blended value without
-    // sampling uPreviousTroops 4 extra times per pixel.
-    float density = clamp(selfDensity + (smoothCur - selfCur), 0.0, 1.0);
-
+  // BorderStampPass draws the opaque outline separately.
+  float density = 0.0;
+  if (uTroopShade.yz != vec2(0.0) && texelFetch(uBorderTex, tc, 0).r <= 0.25) {
+    density = smoothTroopDensity(tc, owner);
+  }
+  if (density > 0.0) {
     // Clean, unified water-depth shading:
     // 1.0x (128) keeps exact original palette color; dense regions deepen cleanly
     // with richer saturation; thinned regions gently lighten without dots or stripes.

@@ -91,6 +91,13 @@ export interface GameUpdateViewData {
   quickDefenseAnchors?: QuickDefenseAnchorUpdate[];
   /** Active FlowV2 push directives for the local viewer (empty clears). */
   quickPushOrders?: QuickPushOrderUpdate[];
+  /** Local viewer's disjoint balances in engine units, before display rounding. */
+  quickArmy?: {
+    free: number;
+    guard: number;
+    attacking: number;
+    singleBank: boolean;
+  };
   /**
    * Optional packed motion plan records.
    *

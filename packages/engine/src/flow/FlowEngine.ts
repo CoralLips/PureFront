@@ -5,6 +5,7 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import {
   GameUpdateType,
+  type GameUpdateViewData,
   type QuickDefenseAnchorUpdate,
   type QuickPushOrderUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
@@ -31,7 +32,6 @@ export class FlowEngine {
   private initialized = false;
   private nextDirectiveId = 1;
   private territoryChanged = false;
-  private lastViewTick = -1;
 
   constructor(
     private readonly game: Game,
@@ -109,6 +109,51 @@ export class FlowEngine {
     this.field.syncFromPlayerLedger(owner);
     this.reconcileBanks();
 
+    const plan = this.planPush(
+      owner,
+      targetID,
+      budgetTroops,
+      aimTile,
+      focusStrength,
+      sliderRatio,
+    );
+    if (!plan) return;
+    const { budget, fraction, sourceTile, holdIds, directive } = plan;
+    const list = this.field.pushes.get(ownerID) ?? [];
+    const existing = list.find((d) => d.id === directive.id);
+    if (!budget) return existing;
+
+    const bank = this.field.region(ownerID, sourceTile);
+    this.field.adjustFree(ownerID, bank, -bank.mass * fraction);
+    for (const h of this.field.holds.get(ownerID) ?? []) {
+      if (!holdIds.includes(h.id)) continue;
+      h.reserve *= 1 - fraction;
+      h.targetReserve *= 1 - fraction;
+    }
+    directive.budgetInitial += budget;
+    directive.budgetRemaining += budget;
+    directive.idleTicks = 0;
+    if (existing) return Object.assign(existing, directive);
+    this.nextDirectiveId++;
+    list.push(directive);
+    this.field.pushes.set(ownerID, list);
+    if (list.length > MAX_PUSHES_PER_PLAYER)
+      this.field.releasePush(list.shift()!);
+    return directive;
+  }
+
+  /** Quote against the synchronized ledger. Never reserve troops, extend a
+   * live lane, or consume an order ID until issuePush commits the plan. */
+  planPush(
+    owner: Player,
+    targetID: number,
+    budgetTroops: number,
+    aimTile?: TileRef,
+    focusStrength = 0,
+    sliderRatio?: number,
+  ) {
+    if (!this.initialized || !owner.isAlive() || !(budgetTroops > 0)) return;
+    const ownerID = owner.smallID();
     const map = this.game.map();
     if (
       aimTile !== undefined &&
@@ -145,26 +190,24 @@ export class FlowEngine {
     }
     if (sourceTile === undefined) return;
     const bank = this.field.region(ownerID, sourceTile);
-    const list = this.field.pushes.get(ownerID) ?? [];
     // Lane matching may extend the aim. Stage it until the allocation succeeds.
     let extension: PushDirective | undefined;
-    const existing = list.find((d) => {
+    for (const d of this.field.pushes.get(ownerID) ?? []) {
       if (d.targetID !== targetID || Math.abs(d.focus - focus) >= 0.05)
-        return false;
-      if (aimTile !== undefined) {
-        const candidate = { ...d };
-        if (!supply.reinforce(owner, candidate, sourceTile!, aimTile))
-          return false;
+        continue;
+      const candidate = { ...d };
+      const matches =
+        aimTile !== undefined
+          ? supply.reinforce(owner, candidate, sourceTile, aimTile)
+          : d.aimTile === undefined &&
+            d.sourceTile !== undefined &&
+            this.field.region(ownerID, d.sourceTile) === bank;
+      if (matches) {
         extension = candidate;
-        return true;
+        break;
       }
-      return (
-        d.aimTile === undefined &&
-        d.sourceTile !== undefined &&
-        this.field.region(ownerID, d.sourceTile) === bank
-      );
-    });
-    const dir: PushDirective = existing ?? {
+    }
+    const dir: PushDirective = extension ?? {
       id: this.nextDirectiveId,
       ownerID,
       targetID,
@@ -185,51 +228,38 @@ export class FlowEngine {
       sliderRatio === undefined
         ? Math.min(available, Math.floor(budgetTroops))
         : Math.min(1, sliderRatio) * available;
-    const holds = this.activeHolds(ownerID).filter(
+    const holds = (this.field.holds.get(ownerID) ?? []).filter(
       (h) => h.reserve > 0 && this.field.region(ownerID, h.anchorTile) === bank,
     );
     let available = bank.mass;
-    const local: HoldDirective[] = [];
+    const holdIds: number[] = [];
     // A wider reinforcement can reach another painted section. Include
     // only actual contacts and stop as soon as the eligible set is stable.
-    while (local.length < holds.length) {
+    while (holdIds.length < holds.length) {
       const line = contacts(this.field, owner, {
-        ...(extension ?? dir),
+        ...dir,
         budgetInitial: dir.budgetInitial + draw(available),
       });
-      const before = local.length;
+      const before = holdIds.length;
       for (const h of holds) {
-        if (local.includes(h) || !line.some((ct) => h.tiles.has(ct.srcTile)))
+        if (
+          holdIds.includes(h.id) ||
+          !line.some((ct) => h.tiles.has(ct.srcTile))
+        )
           continue;
-        local.push(h);
+        holdIds.push(h.id);
         available += h.reserve;
       }
-      if (before === local.length) break;
+      if (before === holdIds.length) break;
     }
     const budget = draw(available);
-    if (!(budget >= 1)) return existing;
-    const fraction = budget / available;
-    this.field.adjustFree(ownerID, bank, -bank.mass * fraction);
-    for (const h of local) {
-      h.reserve *= 1 - fraction;
-      h.targetReserve *= 1 - fraction;
-    }
-    if (extension) {
-      dir.aimTile = extension.aimTile;
-      dir.aimX = extension.aimX;
-      dir.aimY = extension.aimY;
-    }
-    dir.budgetInitial += budget;
-    dir.budgetRemaining += budget;
-    dir.idleTicks = 0;
-    if (!existing) {
-      this.nextDirectiveId++;
-      list.push(dir);
-      this.field.pushes.set(ownerID, list);
-      if (list.length > MAX_PUSHES_PER_PLAYER)
-        this.field.releasePush(list.shift()!);
-    }
-    return dir;
+    return {
+      directive: dir,
+      sourceTile,
+      holdIds,
+      budget: budget >= 1 ? budget : 0,
+      fraction: budget >= 1 ? budget / available : 0,
+    };
   }
 
   /** Issue or extend a bank-local guard or rally. */
@@ -597,6 +627,23 @@ export class FlowEngine {
     return true;
   }
 
+  /** Snapshot all three balances before rounding. Tiny surviving locks still
+   * count, even when they fall below the pushOrders display threshold. */
+  armyBreakdown(player: Player): NonNullable<GameUpdateViewData["quickArmy"]> {
+    const id = player.smallID();
+    let guard = 0;
+    let attacking = 0;
+    for (const h of this.field.holds.get(id) ?? []) guard += h.reserve;
+    for (const d of this.field.pushes.get(id) ?? [])
+      attacking += d.budgetRemaining;
+    return {
+      free: this.field.freeMass(id),
+      guard,
+      attacking,
+      singleBank: player.isAlive() && !this.field.supply.track(player),
+    };
+  }
+
   /**
    * Read-only view of active FlowV2 push directives for local HUD progress bars.
    * Does not create off-map Attack records or alter player.troops().
@@ -644,12 +691,9 @@ export class FlowEngine {
    * Export live spatial density texture for WebGL territory shading.
    */
   view(): Uint8Array | undefined {
-    if (!this.initialized) return undefined;
-    const tick = this.game.ticks();
-    if (!this.field.isViewDirty() && tick - this.lastViewTick < 4) {
-      return undefined;
-    }
-    this.lastViewTick = tick;
+    // initializePlayers marks the first frame dirty. Later frames retain the
+    // previous texture until a change in the field actually needs exporting.
+    if (!this.initialized || !this.field.isViewDirty()) return undefined;
     return this.field.exportDensityView(this.game.players());
   }
 

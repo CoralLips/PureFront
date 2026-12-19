@@ -7,7 +7,7 @@ import {
 import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import type { FlowEngine } from "@openfront/engine/flow/FlowEngine";
 import type { Player } from "@openfront/engine/game/Game";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setup } from "../util/Setup";
 import { UseRealAttackLogic } from "../util/TestConfig";
 
@@ -102,6 +102,10 @@ async function flowBoard({
       const id = p.smallID();
       const expected = flow.field.totalMass(id);
       expect(p.troops()).toBe(Math.round(expected));
+      const army = flow.armyBreakdown(p);
+      expect(Math.round(army.free + army.guard + army.attacking)).toBe(
+        p.troops(),
+      );
       const actual = exact.get(id) ?? 0;
       expect(Math.abs(actual - expected)).toBeLessThan(1e-4);
       const balances = [
@@ -130,6 +134,70 @@ async function flowBoard({
 }
 
 describe("FlowV2 spatial troop flow engine", () => {
+  it("quotes a second push without spending, extending a lane or dirtying the view", async () => {
+    const { west, east, flow, tile, pushWest, assertConserved } =
+      await flowBoard({ westTroops: 1_000_000 });
+    const first = pushWest(30, 400_000);
+    const army = flow.armyBreakdown(west);
+    expect(army).toEqual({
+      free: 600_000,
+      guard: 0,
+      attacking: 400_000,
+      singleBank: true,
+    });
+    flow.view();
+    const quote = (y: number) =>
+      flow.planPush(west, east.smallID(), 500_000, tile(170, y), 100, 0.5)!;
+    const extension = quote(30);
+    expect(extension.directive.aimTile).toBe(tile(170, 30));
+    expect(first.aimTile).toBe(tile(150, 30));
+    expect(first.budgetRemaining).toBe(400_000);
+    const second = quote(160);
+    expect(quote(160)).toEqual(second);
+    expect(second.budget).toBe(300_000);
+    expect(flow.field.isViewDirty()).toBe(false);
+    expect(flow.armyBreakdown(west)).toEqual(army);
+    expect(flow.activePushes(west.smallID())).toHaveLength(1);
+
+    const sent = flow.issuePush(
+      west,
+      east.smallID(),
+      500_000,
+      tile(170, 160),
+      100,
+      0.5,
+    )!;
+    expect(sent.id).toBe(second.directive.id);
+    expect(sent.budgetRemaining).toBe(second.budget);
+    expect(flow.armyBreakdown(west)).toEqual({
+      ...army,
+      free: 300_000,
+      attacking: 700_000,
+    });
+    assertConserved();
+  });
+
+  it("exports once while quiet and immediately after a lock or cancellation", async () => {
+    const { flow, tick, west, pushWest, tile } = await flowBoard();
+    const exportView = vi.spyOn(flow.field, "exportDensityView");
+    const first = flow.view()!;
+    expect(first).toBeInstanceOf(Uint8Array);
+    for (let i = 0; i < 10; i++) {
+      tick();
+      expect(flow.view()).toBeUndefined();
+    }
+    expect(exportView).toHaveBeenCalledTimes(1);
+    const push = pushWest(30, 40_000);
+    expect(flow.field.isViewDirty()).toBe(true);
+    const front = tile(99, 30);
+    expect(flow.view()![front]).toBeGreaterThan(first[front]);
+    expect(flow.view()).toBeUndefined();
+    expect(flow.cancelPush(west, `flow:${push.id}`)).toBe(true);
+    expect(flow.view()![front]).toBe(first[front]);
+    expect(exportView).toHaveBeenCalledTimes(3);
+    exportView.mockRestore();
+  });
+
   it("locks the second slider order against free troops and merges only its own reinforcements", async () => {
     const { west, flow, order, tick, assertConserved } = await flowBoard({
       westTroops: 100_000,
@@ -180,6 +248,7 @@ describe("FlowV2 spatial troop flow engine", () => {
       westTroops: 199_000,
     });
     const id = west.smallID();
+    expect(flow.armyBreakdown(west).singleBank).toBe(false);
     order(west, 150, 30, west.troops() * 0.5);
     order(west, 150, 160, west.troops() * 0.5);
     tick();
@@ -387,7 +456,7 @@ describe("FlowV2 spatial troop flow engine", () => {
   });
 
   it("draws from both overlapping guards on the local slider order without touching another guard", async () => {
-    const { west, flow, tile, tick, order, assertConserved } =
+    const { west, east, flow, tile, tick, order, assertConserved } =
       await flowBoard();
     const id = west.smallID();
     const [a, b, remote] = [32, 36, 160].map((y) =>
@@ -396,6 +465,18 @@ describe("FlowV2 spatial troop flow engine", () => {
     tick(8);
     const before = [a.reserve, b.reserve, remote.reserve];
     const free = flow.field.freeMass(id);
+    const army = flow.armyBreakdown(west);
+    expect(army.guard).toBeCloseTo(before[0] + before[1] + before[2], 6);
+    const plan = flow.planPush(
+      west,
+      east.smallID(),
+      20_000,
+      tile(150, 34),
+      100,
+      0.1,
+    )!;
+    expect(plan.budget).toBeCloseTo((free + before[0] + before[1]) * 0.1, 6);
+    expect(flow.armyBreakdown(west)).toEqual(army);
     expect(Math.min(...before)).toBeGreaterThan(0);
     expect(flow.field.tileDensity(tile(99, 34))).toBeLessThanOrEqual(40);
     order(west, 150, 34, 20_000);

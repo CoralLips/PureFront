@@ -67,8 +67,9 @@ export class TerritoryPass {
   private affiliationTex: WebGLTexture | null = null;
   private troopTex: WebGLTexture | null = null;
   private previousTroopTex: WebGLTexture | null = null;
+  private pendingDensity?: Uint8Array;
   private lastDensity?: Uint8Array;
-  private densityChangedAt = 0;
+  private densityChangedAt?: number;
 
   private altView = false;
 
@@ -227,12 +228,24 @@ export class TerritoryPass {
   // Tile data upload
   // ---------------------------------------------------------------------------
 
-  /** Rotate two single-channel maps without copying snapshots on the CPU. */
+  /** Multiple ticks can arrive before draw. Only the final snapshot is visible. */
   updateQuickTroopDensity(density: Uint8Array): void {
-    if (density === this.lastDensity) return;
+    this.pendingDensity = density === this.lastDensity ? undefined : density;
+  }
+
+  private clearQuickTroopDensity(): void {
+    this.pendingDensity = undefined;
+    this.lastDensity = undefined;
+    this.densityChangedAt = undefined;
+  }
+
+  /** Rotate only displayed snapshots, reusing the two R8 textures across resets. */
+  private flushQuickTroopDensity(): void {
+    const density = this.pendingDensity;
+    if (!density) return;
+    this.pendingDensity = undefined;
     const gl = this.gl;
     if (!this.troopTex) {
-      gl.useProgram(this.program);
       gl.uniform1i(this.uTroops, 10);
       gl.uniform1i(this.uPreviousTroops, 11);
     }
@@ -260,17 +273,17 @@ export class TerritoryPass {
         internalFormat: gl.R8,
         format: gl.RED,
         type: gl.UNSIGNED_BYTE,
-        filter: gl.LINEAR,
         data: density,
       });
     }
+    this.densityChangedAt = this.lastDensity ? performance.now() : undefined;
     this.lastDensity = density;
-    this.densityChangedAt = performance.now();
   }
 
   /** Live-game path: snapshot the initial tile state and clear pending drip. */
   setLiveRef(tileState: Uint16Array): void {
     this.cpuTileState.set(tileState);
+    this.clearQuickTroopDensity();
     this.clearDripBuckets();
     this.scatter.clear();
     this.fullUploadPending = true;
@@ -488,6 +501,7 @@ export class TerritoryPass {
     const mo = this.settings.mapOverlay;
 
     gl.useProgram(this.program);
+    this.flushQuickTroopDensity();
     gl.uniformMatrix3fv(this.uCamera, false, cameraMatrix);
     gl.uniform2f(this.uMapSize, this.mapW, this.mapH);
     gl.uniform1i(this.uAltView, this.altView ? 1 : 0);
@@ -540,7 +554,7 @@ export class TerritoryPass {
     }
     if (this.troopTex) {
       const blend =
-        this.previousTroopTex && mo.quickTroopBlendMs > 0
+        this.densityChangedAt !== undefined && mo.quickTroopBlendMs > 0
           ? Math.min(
               1,
               (performance.now() - this.densityChangedAt) /
@@ -550,8 +564,8 @@ export class TerritoryPass {
       gl.uniform3f(
         this.uTroopShade,
         blend,
-        mo.quickTroopDarken,
-        mo.quickTroopLighten,
+        this.lastDensity ? mo.quickTroopDarken : 0,
+        this.lastDensity ? mo.quickTroopLighten : 0,
       );
       gl.activeTexture(gl.TEXTURE10);
       gl.bindTexture(gl.TEXTURE_2D, this.troopTex);
@@ -565,6 +579,7 @@ export class TerritoryPass {
 
   dispose(): void {
     const gl = this.gl;
+    this.clearQuickTroopDensity();
     gl.deleteProgram(this.program);
     gl.deleteVertexArray(this.vao);
     gl.deleteTexture(this.troopTex);

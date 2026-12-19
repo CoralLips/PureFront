@@ -26,6 +26,7 @@ import { goldCoinIcon, soldierIcon } from "../HotbarIcons";
 import { QuickPlayHudModel } from "../QuickPlayHudModel";
 import {
   readTroopBar,
+  renderQuickTroops,
   renderTroopBar,
   troopBarWidths,
   type TroopBarState,
@@ -180,17 +181,12 @@ export class ControlPanel extends LitElement implements Controller {
     }
 
     const config = this.game.config();
-    const baseArmy = readTroopBar(player, config, this.army.perSecond);
-    const flowOrders =
-      this.mode.hud === "quick" ? (this.game.quickPushOrders?.() ?? []) : [];
-    const committed =
-      flowOrders.length > 0
-        ? Math.min(
-            baseArmy.home,
-            flowOrders.reduce((sum, order) => sum + order.remaining, 0),
-          )
-        : 0;
-    this.army = committed > 0 ? { ...baseArmy, committed } : baseArmy;
+    this.army = readTroopBar(
+      player,
+      config,
+      this.army.perSecond,
+      this.mode.hud === "quick" ? this.game.quickArmy?.() : undefined,
+    );
 
     const helpEnabled =
       this.mode.helpMessages &&
@@ -212,7 +208,7 @@ export class ControlPanel extends LitElement implements Controller {
       this.quickHud.update(
         this.game.updatesSinceLastTick(),
         player,
-        this.army.deployed,
+        this.army.quickArmy?.attacking ?? this.army.deployed,
         () => this.game.ticks(),
       );
     } else this.updateGold(player);
@@ -780,9 +776,10 @@ export class ControlPanel extends LitElement implements Controller {
 
   private renderQuickPlay() {
     const ratio = Math.round(this.attackRatio * 100);
-    const troops = renderTroops(
-      (this.game.myPlayer()?.troops() ?? 0) * this.attackRatio,
-    );
+    const { quickArmy } = this.army;
+    const troops = quickArmy
+      ? renderQuickTroops(quickArmy.free * this.attackRatio)
+      : renderTroops((this.game.myPlayer()?.troops() ?? 0) * this.attackRatio);
     const sent = `${ratio}% (${troops})`;
     const strength = this.uiState.focusStrength ?? DEFAULT_FOCUS_STRENGTH;
     const focusLabelKey =
@@ -888,27 +885,6 @@ export class ControlPanel extends LitElement implements Controller {
               </button>
             `,
           )}
-        </div>
-        <div
-          data-quick-legend
-          class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-0.5 text-[11px] text-slate-300"
-        >
-          <span class="inline-flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              class="inline-block w-3 h-3 rounded-[1px] border border-amber-300/70"
-              style="background: repeating-linear-gradient(-45deg, #2b1d0b, #2b1d0b 2px, #fbbf24 2px, #fbbf24 3px);"
-            ></span>
-            <span>${translateText("quick_play.legend_fortified")}</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              class="inline-block w-3 h-3 rounded-[1px] border border-slate-300/70"
-              style="background: radial-gradient(#ffffff 1px, #94a3b8 1px); background-size: 4px 4px;"
-            ></span>
-            <span>${translateText("quick_play.legend_weak")}</span>
-          </span>
         </div>
       </div>
     `;

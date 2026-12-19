@@ -102,6 +102,37 @@ afterEach(() => {
 });
 
 describe("Quick match opponent hover", () => {
+  it("keeps the opponent's total without inferring a deployed share from local Flow data", () => {
+    const { hover, game, move, attacks, content, panel } = fixture();
+    attacks.length = 0;
+    Object.assign(game, {
+      quickArmy: () => ({
+        free: 600_000,
+        guard: 0,
+        attacking: 400_000,
+        singleBank: true,
+      }),
+    });
+    move();
+    expect(content()).toContain("Echo");
+    expect(content()).toContain("11.0K");
+    expect(content()).toContain("20.0K");
+    expect(content()).not.toContain("quick_play.hover_away");
+    expect(content()).not.toContain("%");
+    expect(panel()?.querySelector("[data-flow-committed-bar]")).toBeNull();
+    hover.destroy();
+  });
+
+  it("omits a zero share for spectators without deployment data", () => {
+    const { hover, game, move, attacks, content } = fixture();
+    attacks.length = 0;
+    Object.assign(game, { myPlayer: () => null });
+    move();
+    expect(content()).toContain("11.0K");
+    expect(content()).not.toContain("quick_play.hover_away");
+    hover.destroy();
+  });
+
   it("renders the same bar as the local controls with the true deployed share", async () => {
     const { hover, move, panel, content, rival, game, config } = fixture();
     rival.troops.mockReturnValue(100_000);

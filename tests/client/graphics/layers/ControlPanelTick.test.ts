@@ -305,6 +305,57 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
     expect(uiState.attackRatio).toBeCloseTo(0.3);
   });
 
+  it("previews the next order from free troops immediately, including zero available", async () => {
+    await startGame(true);
+    // One displayed troop is ten engine units. 100K total, 40K already sent.
+    let army: ReturnType<GameView["quickArmy"]> = {
+      free: 600_000,
+      guard: 0,
+      attacking: 400_000,
+      singleBank: true,
+    };
+    Object.assign(panel.game, {
+      myPlayer: () => ({
+        isAlive: () => true,
+        troops: () => 1_000_000,
+        outgoingAttacks: () => [],
+      }),
+      quickArmy: () => army,
+      config: () => ({
+        maxTroops: () => 1_000_000,
+        troopIncreaseRate: () => 45,
+      }),
+      updatesSinceLastTick: () => null,
+    });
+    panel.tick();
+    await panel.updateComplete;
+    expect(panel.querySelectorAll("[data-troop-bar]")).toHaveLength(1);
+    expect(panel.querySelector("[data-quick-legend]")).toBeNull();
+    expect(panel.querySelector("[data-troop-bar]")?.textContent).toContain(
+      "60K / 100K",
+    );
+    const ratio = quickSlider("attackRatio");
+    ratio.value = "50";
+    ratio.dispatchEvent(new Event("input"));
+    expect(uiState.attackRatio).toBe(0.5);
+    await panel.updateComplete;
+    expect(ratio.getAttribute("aria-valuetext")).toBe("50% (30K)");
+    expect(
+      panel.querySelector('label[for="quick-attack-ratio"]')?.textContent,
+    ).toContain("50% (30K)");
+
+    army = { ...army, free: 0, guard: 600_000 };
+    panel.tick();
+    await panel.updateComplete;
+    expect(ratio.getAttribute("aria-valuetext")).toBe("50% (0)");
+
+    army = undefined;
+    panel.tick();
+    await panel.updateComplete;
+    expect(ratio.getAttribute("aria-valuetext")).toBe("50% (50.0K)");
+    expect(panel.querySelector("[data-flow-guard-bar]")).toBeNull();
+  });
+
   it.each([true, false])(
     "keeps troop counts and attack ratio in both layouts and only shows usable gold (quickPlay=%s)",
     async (quickPlay) => {

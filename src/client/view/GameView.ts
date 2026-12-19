@@ -109,6 +109,7 @@ export class GameView implements GameLike {
 
   private _myPlayer: PlayerView | null = null;
   private _quickPushOrders: QuickPushOrderUpdate[] = [];
+  private _quickArmy?: GameUpdateViewData["quickArmy"];
 
   // ── populateFrame dirty flags ──────────────────────────────────────────
   // The derived structures below only depend on rarely-changing player
@@ -521,6 +522,7 @@ export class GameView implements GameLike {
     if (this.quickPlay && Array.isArray(gu.quickPushOrders)) {
       this._quickPushOrders = gu.quickPushOrders;
     }
+    if (this.quickPlay && gu.quickArmy) this._quickArmy = gu.quickArmy;
     f.railroadDirty = this.railroadCache.railroadDirty;
     f.trailDirtyRowMin = this.trailManager.dirtyRowMin;
     f.trailDirtyRowMax = this.trailManager.dirtyRowMax;
@@ -1134,5 +1136,9 @@ export class GameView implements GameLike {
 
   quickPushOrders(): readonly QuickPushOrderUpdate[] {
     return this._quickPushOrders;
+  }
+
+  quickArmy(): GameUpdateViewData["quickArmy"] {
+    return this._quickArmy;
   }
 }

@@ -108,6 +108,7 @@ export const VIEW_DATA_ROUTING: Record<
   quickAttackFeedback: "dropped",
   quickDefenseAnchors: "dropped",
   quickPushOrders: "dropped",
+  quickArmy: "dropped",
   packedMotionPlans: "normalizer",
   packedPlayerUpdates: "normalizer",
   packedAttackUpdates: "normalizer",
