@@ -468,27 +468,29 @@ export class GameView implements GameLike {
     // below repaints rows and re-sets these as it goes.
     this.trailManager.clearDirtyRows();
 
-    // Railroad events accumulate into the cache; revealedRailTiles is cleared
-    // at the start of apply().
-    this.railroadCache.apply(gu);
+    if (!this.quickPlay) {
+      // Railroad events accumulate into the cache; revealedRailTiles is cleared
+      // at the start of apply().
+      this.railroadCache.apply(gu);
 
-    // Trail update: walk active trail-type units and stamp/decay.
-    this._trailIdsScratch.length = 0;
-    for (const u of this._units.values()) {
-      if (u.isActive() && TRAIL_TYPES.has(u.type())) {
-        this._trailIdsScratch.push(u.id());
+      // Trail update: walk active trail-type units and stamp/decay.
+      this._trailIdsScratch.length = 0;
+      for (const u of this._units.values()) {
+        if (u.isActive() && TRAIL_TYPES.has(u.type())) {
+          this._trailIdsScratch.push(u.id());
+        }
       }
+      this.trailManager.update(
+        this._unitStates as Map<number, import("../render/types").UnitState>,
+        this._trailIdsScratch,
+      );
+      // Spiral nukeTrail ribbons follow the same tracked units; extends the
+      // path of each live spiral-cosmetic nuke and drops dead ones.
+      this.spiralTrails.update(
+        this._unitStates as Map<number, import("../render/types").UnitState>,
+        this._trailIdsScratch,
+      );
     }
-    this.trailManager.update(
-      this._unitStates as Map<number, import("../render/types").UnitState>,
-      this._trailIdsScratch,
-    );
-    // Spiral nukeTrail ribbons follow the same tracked units; extends the
-    // path of each live spiral-cosmetic nuke and drops dead ones.
-    this.spiralTrails.update(
-      this._unitStates as Map<number, import("../render/types").UnitState>,
-      this._trailIdsScratch,
-    );
 
     // Names map — rebuilt only when a placement record arrived or a player
     // was added (nameData values cannot change between those ticks). Entry
@@ -582,28 +584,31 @@ export class GameView implements GameLike {
     } else {
       f.relationsDirty = false;
     }
-    if (this._clustersDirty) {
+    if (this._clustersDirty && !this.quickPlay) {
       this._clustersDirty = false;
       f.allianceClusters = computeAllianceClusters(this._playerStates);
     }
-    f.nukeTelegraphs = extractNukeTelegraphs(
-      this._unitStates,
-      this._map.width(),
-      this._myPlayer?.smallID() ?? 0,
-      // The latest relation matrix — recomputed above when dirty, otherwise
-      // carried over on the frame from the last rebuild.
-      f.relationMatrix,
-      f.relationSize,
-      this.motion.gridPlans(),
-      gu.tick,
-    );
-    f.attackRings = this._myPlayer
-      ? extractAttackRings(
+    f.nukeTelegraphs = this.quickPlay
+      ? []
+      : extractNukeTelegraphs(
           this._unitStates,
           this._map.width(),
-          this._myPlayer.smallID(),
-        )
-      : [];
+          this._myPlayer?.smallID() ?? 0,
+          // The latest relation matrix — recomputed above when dirty, otherwise
+          // carried over on the frame from the last rebuild.
+          f.relationMatrix,
+          f.relationSize,
+          this.motion.gridPlans(),
+          gu.tick,
+        );
+    f.attackRings =
+      !this.quickPlay && this._myPlayer
+        ? extractAttackRings(
+            this._unitStates,
+            this._map.width(),
+            this._myPlayer.smallID(),
+          )
+        : [];
     f.structuresDirty = this._structuresDirty;
 
     // First populate: signal "full upload required" by nulling changedTiles.

@@ -487,6 +487,7 @@ export class GPURenderer {
     this.borderStampPass.setDefenseCoverageTex(
       this.defenseCoveragePass.getCoverageTex(),
     );
+    this.borderStampPass.setRelationTex(this.borderPass.getRelationTex());
 
     // --- Fallout bloom (needs tileTex, heatManager) ---
     this.bloomPass = new FalloutBloomPass(

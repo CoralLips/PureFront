@@ -369,6 +369,23 @@ export class TerritoryPreview extends HTMLElement {
   private selected?: GameMapType;
   private rafId: number | null = null;
   private cleanupCanvas: (() => void) | null = null;
+  private startLoop: (() => void) | null = null;
+
+  private readonly onGameStarting = () => {
+    this.pauseAnimation();
+  };
+
+  private readonly onMenuRestored = () => {
+    if (this.isConnected && !document.body.classList.contains("in-game")) {
+      this.startLoop?.();
+    }
+  };
+
+  connectedCallback() {
+    document.addEventListener("game-starting", this.onGameStarting);
+    document.addEventListener("menu-restored", this.onMenuRestored);
+    this.onMenuRestored();
+  }
 
   set map(value: GameMapType) {
     if (this.selected === value) return;
@@ -377,14 +394,21 @@ export class TerritoryPreview extends HTMLElement {
   }
 
   disconnectedCallback() {
+    document.removeEventListener("game-starting", this.onGameStarting);
+    document.removeEventListener("menu-restored", this.onMenuRestored);
     this.stopAnimation();
   }
 
-  private stopAnimation() {
+  private pauseAnimation() {
     if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+  }
+
+  private stopAnimation() {
+    this.pauseAnimation();
+    this.startLoop = null;
     this.cleanupCanvas?.();
     this.cleanupCanvas = null;
   }
@@ -462,7 +486,14 @@ export class TerritoryPreview extends HTMLElement {
       if (typeof requestAnimationFrame === "function") {
         let lastStep = performance.now();
         const loop = (now: number) => {
-          if (this.selected !== value || !this.isConnected) return;
+          if (
+            this.selected !== value ||
+            !this.isConnected ||
+            document.body.classList.contains("in-game")
+          ) {
+            this.rafId = null;
+            return;
+          }
           if (!document.hidden && now - lastStep >= SIM_STEP_MS) {
             lastStep = now;
             sim.step();
@@ -470,7 +501,14 @@ export class TerritoryPreview extends HTMLElement {
           }
           this.rafId = requestAnimationFrame(loop);
         };
-        this.rafId = requestAnimationFrame(loop);
+        this.startLoop = () => {
+          if (this.rafId !== null || this.selected !== value) return;
+          lastStep = performance.now();
+          this.rafId = requestAnimationFrame(loop);
+        };
+        if (!document.body.classList.contains("in-game")) {
+          this.startLoop();
+        }
       }
     } catch {
       // The catalog thumbnail remains a usable fallback when full terrain hasn't downloaded.

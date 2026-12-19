@@ -37,6 +37,7 @@ export class BorderStampPass {
   private borderTex: WebGLTexture;
   private defenseCoverageTex: WebGLTexture | null = null;
   private affiliationTex: WebGLTexture | null = null;
+  private relationTex: WebGLTexture | null = null;
   private altView = false;
 
   constructor(
@@ -93,6 +94,7 @@ export class BorderStampPass {
     gl.uniform1i(gl.getUniformLocation(this.program, "uBorderTex"), 2);
     gl.uniform1i(gl.getUniformLocation(this.program, "uAffiliation"), 3);
     gl.uniform1i(gl.getUniformLocation(this.program, "uDefenseCoverageTex"), 4);
+    gl.uniform1i(gl.getUniformLocation(this.program, "uRelationTex"), 5);
 
     this.vao = createMapQuad(gl, mapW, mapH);
   }
@@ -105,6 +107,9 @@ export class BorderStampPass {
   }
   setDefenseCoverageTex(tex: WebGLTexture): void {
     this.defenseCoverageTex = tex;
+  }
+  setRelationTex(tex: WebGLTexture): void {
+    this.relationTex = tex;
   }
 
   /** Draw borders + defense checkerboard. Blending must be enabled. */
@@ -146,6 +151,10 @@ export class BorderStampPass {
     if (this.defenseCoverageTex) {
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, this.defenseCoverageTex);
+    }
+    if (this.relationTex) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.relationTex);
     }
 
     gl.bindVertexArray(this.vao);

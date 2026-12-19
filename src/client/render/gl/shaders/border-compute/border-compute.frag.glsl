@@ -25,7 +25,6 @@ void main() {
 
   // --- Border detection ---
   float borderType = 0.0; // 0=interior, ~0.5=normal border, ~1.0=highlight border
-  uint maxRel = 0u;       // 0=neutral, 1=friendly, 2=embargo
 
   if (owner != 0u) {
     // Cardinal neighbor check (standard border)
@@ -38,12 +37,6 @@ void main() {
 
     if (isBorder) {
       borderType = 0.5; // normal border
-
-      // Relationship lookup for each cardinal neighbor with different owner
-      if (n != owner && n != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, n), 0).r);
-      if (s != owner && s != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, s), 0).r);
-      if (w != owner && w != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, w), 0).r);
-      if (e != owner && e != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, e), 0).r);
     }
 
     // Highlight: N-tile Chebyshev expansion
@@ -77,10 +70,7 @@ void main() {
     }
   }
 
-  // A = relationship: 0.0=neutral, 0.5=friendly, 1.0=embargo
-  float relation = float(maxRel) * 0.5;
-  // G channel is unused (formerly emberIntensity; ember is now computed in
-  // FalloutBloomPass and FalloutLightPass). B channel is unused (defense post
-  // proximity is now computed per-tile by DefenseCoveragePass).
-  fragColor = vec4(borderType, 0.0, 0.0, relation);
+  // Relation tinting is evaluated in BorderStampPass on visible border pixels
+  // so war/alliance updates never invalidate the full-map border buffer.
+  fragColor = vec4(borderType, 0.0, 0.0, 0.0);
 }

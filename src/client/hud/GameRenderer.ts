@@ -351,7 +351,9 @@ export function createRenderer(
     new ViewModeController(eventBus, view),
     new AttackingTroopsController(game, eventBus, userSettings, view),
     new SoundEffectController(game, eventBus),
-    new AmbienceController(game, eventBus, transformHandler),
+    ...(game.quickPlay
+      ? []
+      : [new AmbienceController(game, eventBus, transformHandler)]),
     ...(mapLayerController ? [mapLayerController] : []),
     eventsDisplay,
     ...(game.quickPlay ? [] : [actionableEvents]),

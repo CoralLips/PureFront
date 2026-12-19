@@ -619,6 +619,8 @@ export class FlowField {
       viewerStrength = viewerTotalMass / vWidth;
     }
 
+    let bankCodes = new Uint8Array(64);
+    let bankRelScale = new Float32Array(64);
     for (const p of players) {
       if (!p.isAlive() || !p.numTilesOwned()) continue;
       const id = p.smallID();
@@ -630,9 +632,17 @@ export class FlowField {
         viewerStrength > 0 &&
         viewerTotalMass > 0;
       const { labels, banks } = this.balances(id);
-      const bankRelScale = new Map<number, number>();
-      const codes = new Map<number, number>();
       for (const [key, bank] of banks) {
+        if (key >= bankCodes.length) {
+          let nextLen = bankCodes.length;
+          while (nextLen <= key) nextLen *= 2;
+          const nextCodes = new Uint8Array(nextLen);
+          nextCodes.set(bankCodes);
+          bankCodes = nextCodes;
+          const nextRel = new Float32Array(nextLen);
+          nextRel.set(bankRelScale);
+          bankRelScale = nextRel;
+        }
         bank.projection ??= projectRegion(this, p, bank);
         let rel = 1;
         if (isEnemy && bank.tiles > 0) {
@@ -653,28 +663,29 @@ export class FlowField {
             rel = Math.min(2.2, 1 + (ratioVsViewer - 1.85) * 0.55);
           }
         }
-        bankRelScale.set(key, rel);
+        bankRelScale[key] = rel;
         const rawBase = bank.projection.base / mean;
         const effectiveBase = isEnemy
           ? rel < 1
             ? Math.min(rawBase, rel)
             : Math.max(rawBase, rel)
           : rawBase;
-        codes.set(key, encodeDensityRatio(effectiveBase));
+        bankCodes[key] = encodeDensityRatio(effectiveBase);
       }
-      if (labels)
-        p.tiles().forEach((t) => {
-          pixels[t] = codes.get(labels[t])!;
-        });
-      else {
-        const base = codes.get(0)!;
-        p.tiles().forEach((t) => {
+      const ownedTiles = p.tiles();
+      if (labels) {
+        for (const t of ownedTiles) {
+          pixels[t] = bankCodes[labels[t]];
+        }
+      } else {
+        const base = bankCodes[0];
+        for (const t of ownedTiles) {
           pixels[t] = base;
-        });
+        }
       }
       for (const [key, bank] of banks) {
         const { base, local } = bank.projection!;
-        const rel = bankRelScale.get(key) ?? 1;
+        const rel = bankRelScale[key] ?? 1;
         for (const [t, extra] of local) {
           const raw = (base + extra) / mean;
           let effective = raw;

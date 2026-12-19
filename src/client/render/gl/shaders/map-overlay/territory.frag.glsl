@@ -160,7 +160,8 @@ void main() {
   // BorderStampPass instead. Coverage is tested first so the (rarer) defended
   // tiles are the only ones that pay for the extra border fetch (&& short-
   // circuits in GLSL ES 3.00; texelFetch is derivative-free so this is safe).
-  if (texelFetch(uDefenseCoverageTex, tc, 0).r > 0.5 &&
+  if (uDefenseDarken < 0.999 &&
+      texelFetch(uDefenseCoverageTex, tc, 0).r > 0.5 &&
       texelFetch(uBorderTex, tc, 0).r <= 0.25) {
     color.rgb *= uDefenseDarken;
   }

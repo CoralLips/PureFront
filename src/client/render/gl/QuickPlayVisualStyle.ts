@@ -89,6 +89,15 @@ export function createQuickPlayThemeSettings(): ThemeSettings {
 export function applyQuickPlayVisualStyle(settings: RenderSettings): void {
   Object.assign(settings.terrain, QUICK_PLAY_PIXEL_TERRAIN);
   settings.passEnabled.territoryPatterns = false;
+  settings.passEnabled.railroad = false;
+  settings.passEnabled.unit = false;
+  settings.passEnabled.falloutBloom = false;
+  settings.passEnabled.falloutLight = false;
+  settings.passEnabled.structure = false;
+  settings.passEnabled.bar = false;
+  settings.passEnabled.trail = false;
+  settings.mapOverlay.territoryDefenseDarken = 1.0;
+  settings.mapOverlay.defenseCheckerDarken = 1.0;
   settings.mapOverlay.territorySaturation = 1.0;
   settings.mapOverlay.territoryAlpha = 0.84;
   settings.mapOverlay.embargoTintRatio = 0.85;

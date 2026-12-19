@@ -175,7 +175,11 @@ export class BorderComputePass {
       gl.UNSIGNED_BYTE,
       data,
     );
-    this.globalDirty = true;
+  }
+
+  /** Relationship matrix texture (R8UI, RELATION_TEX_SIZE × RELATION_TEX_SIZE). */
+  getRelationTex(): WebGLTexture {
+    return this.relationTex;
   }
 
   /**

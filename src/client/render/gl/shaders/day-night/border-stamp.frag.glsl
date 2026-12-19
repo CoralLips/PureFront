@@ -7,6 +7,7 @@ uniform sampler2D uPalette;
 uniform sampler2D uBorderTex;     // RGBA8 — border flags from BorderComputePass
 uniform sampler2D uDefenseCoverageTex; // R8 — 1.0 = defended by same-owner post
 uniform sampler2D uAffiliation;   // 256×2 RGBA8 — affiliation colors (row 0 = border)
+uniform usampler2D uRelationTex;  // R8UI — relationship matrix (ownerA × ownerB)
 uniform vec2 uMapSize;
 uniform int uAltView;
 uniform float uHighlightBrighten;
@@ -19,6 +20,12 @@ uniform vec3 uFriendlyTint;
 in vec2 vWorldPos;
 out vec4 fragColor;
 
+uint getOwner(ivec2 c) {
+  if (c.x < 0 || c.y < 0 || c.x >= int(uMapSize.x) || c.y >= int(uMapSize.y))
+    return 0u;
+  return texelFetch(uTileTex, c, 0).r & uint(OWNER_MASK);
+}
+
 void main() {
   ivec2 tc = ivec2(floor(vWorldPos));
   if (tc.x < 0 || tc.y < 0 || tc.x >= int(uMapSize.x) || tc.y >= int(uMapSize.y)) discard;
@@ -27,10 +34,7 @@ void main() {
   uint owner = raw & uint(OWNER_MASK);
 
   // Read pre-computed border flags from BorderComputePass
-  vec4 borderData = texelFetch(uBorderTex, tc, 0);
-  float borderType = borderData.r;      // 0=interior, ~0.5=normal, ~1.0=highlight
-  bool defense = texelFetch(uDefenseCoverageTex, tc, 0).r > 0.5; // same-owner defense post nearby
-  float relation = borderData.a;        // 0.0=neutral, ~0.5=friendly, ~1.0=embargo
+  float borderType = texelFetch(uBorderTex, tc, 0).r; // 0=interior, ~0.5=normal, ~1.0=highlight
 
   bool isBorder = borderType > 0.25;
   bool isHighlightBorder = borderType > 0.75;
@@ -47,14 +51,26 @@ void main() {
       if (isHighlightBorder) {
         bc = mix(bc, vec3(1.0), uHighlightBrighten);
       }
+      // Evaluate war/alliance relation directly on visible border pixels
+      // so war changes never force a full-map BorderComputePass rebuild.
+      uint maxRel = 0u;
+      uint n = getOwner(tc + ivec2( 0, -1));
+      uint s = getOwner(tc + ivec2( 0,  1));
+      uint w = getOwner(tc + ivec2(-1,  0));
+      uint e = getOwner(tc + ivec2( 1,  0));
+      if (n != owner && n != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, n), 0).r);
+      if (s != owner && s != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, s), 0).r);
+      if (w != owner && w != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, w), 0).r);
+      if (e != owner && e != 0u) maxRel = max(maxRel, texelFetch(uRelationTex, ivec2(owner, e), 0).r);
       // Relationship tint (applied BEFORE defense checkerboard, matching game)
-      if (relation > 0.75) {
+      if (maxRel >= 2u) {
         bc = mix(bc, uEmbargoTint, uEmbargoTintRatio);
-      } else if (relation > 0.25) {
+      } else if (maxRel == 1u) {
         bc = mix(bc, uFriendlyTint, uFriendlyTintRatio);
       }
       // Defense bonus: checkerboard darken (applied AFTER tint, matching game)
-      if (defense) {
+      if (uDefenseCheckerDarken < 0.999 &&
+          texelFetch(uDefenseCoverageTex, tc, 0).r > 0.5) {
         bool checker = ((tc.x + tc.y) & 1) == 1;
         if (checker) bc *= uDefenseCheckerDarken;
       }
