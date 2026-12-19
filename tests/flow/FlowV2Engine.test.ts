@@ -1800,4 +1800,34 @@ describe("FlowV2 spatial troop flow engine", () => {
       coast.flow.highlights(coast.west).some((e) => e.kind === "swallow"),
     ).toBe(true);
   });
+
+  it("encodes enemy cut-off pockets as weak relative to viewer while preserving fortified enemy grids", async () => {
+    const { g, west, east, flow, tile, tick } = await flowBoard({
+      westTroops: 300_000,
+      eastTroops: 120_000,
+    });
+    // Cut east into a large mainland (x >= 130) and a small weak pocket (x=100..115, y=80..95)
+    // separated by West, plus give East a fortified hold on its mainland.
+    g.forEachTile((t) => {
+      const x = g.x(t);
+      const y = g.y(t);
+      const inSmallPocket = x >= 100 && x < 116 && y >= 80 && y < 96;
+      const inEastMain = x >= 140;
+      if (inSmallPocket || inEastMain) east.conquer(t);
+      else west.conquer(t);
+    });
+    west.setTroops(300_000);
+    east.setTroops(120_000);
+    flow.field.initializePlayers([west, east]);
+    flow.issueHold(east, tile(160, 100), 60_000, 100);
+    tick(6);
+
+    const pixels = flow.field.exportDensityView([west, east], west);
+    // Small cut-off enemy pocket is much weaker than viewer -> encodes clearly weak (< 95, entering diagonal weak zone).
+    expect(pixels[tile(108, 88)]).toBeLessThan(95);
+    // Fortified enemy rally core stays strongly elevated (> 150, entering orthogonal heavy-grid zone).
+    expect(pixels[tile(160, 100)]).toBeGreaterThan(150);
+    // Viewer's own uniform territory remains neutral (128).
+    expect(pixels[tile(30, 100)]).toBe(128);
+  });
 });

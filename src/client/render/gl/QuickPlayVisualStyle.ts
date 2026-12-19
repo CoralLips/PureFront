@@ -92,7 +92,7 @@ export function applyQuickPlayVisualStyle(settings: RenderSettings): void {
   settings.mapOverlay.territorySaturation = 1.0;
   settings.mapOverlay.territoryAlpha = 0.84;
   settings.mapOverlay.embargoTintRatio = 0.85;
-  settings.mapOverlay.quickTroopDarken = 0.54;
-  settings.mapOverlay.quickTroopLighten = 0.38;
+  settings.mapOverlay.quickTroopDarken = 1.0;
+  settings.mapOverlay.quickTroopLighten = 1.0;
   settings.theme = createQuickPlayThemeSettings();
 }

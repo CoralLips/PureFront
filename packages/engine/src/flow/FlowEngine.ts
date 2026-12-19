@@ -1053,11 +1053,11 @@ export class FlowEngine {
   /**
    * Export live spatial density texture for WebGL territory shading.
    */
-  view(): Uint8Array | undefined {
+  view(viewer?: Player | null): Uint8Array | undefined {
     // initializePlayers marks the first frame dirty. Later frames retain the
     // previous texture until a change in the field actually needs exporting.
     if (!this.initialized || !this.field.isViewDirty()) return undefined;
-    return this.field.exportDensityView(this.game.players());
+    return this.field.exportDensityView(this.game.players(), viewer);
   }
 
   /**

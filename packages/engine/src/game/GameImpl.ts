@@ -60,6 +60,7 @@ import {
   SharedWaterCache,
   SharedWaterCacheSnapshot,
 } from "../execution/nation/SharedWaterCache";
+import { FlowEngine } from "../flow/FlowEngine";
 import { AbstractGraph } from "../pathfinding/algorithms/AbstractGraph";
 import { WaterPathFinder } from "../pathfinding/PathFinder";
 import { PathFinder } from "../pathfinding/types";
@@ -87,7 +88,6 @@ import {
   Unit,
 } from "./Game";
 import { PlayerImpl } from "./PlayerImpl";
-import { FlowEngine } from "../flow/FlowEngine";
 import { settleQuickEnclosures } from "./QuickEnclosures";
 import {
   type QuickPlayRuntimeState,
@@ -605,6 +605,16 @@ export class GameImpl implements Game {
     }
     const firstChange = this.tileUpdatePairs.length;
     const checkEnclosures = this._config.quickPlay && !this.inSpawnPhase();
+    if (
+      this._config.quickPlay &&
+      this._config.usesFlowV2() &&
+      !this.flowV2 &&
+      this._ticks >= 3
+    ) {
+      // Pre-build static terrain FlowTopology once initial AI spawn circles
+      // have landed on screen, avoiding a stall on the player's spawn click.
+      this.flowV2 = new FlowEngine(this);
+    }
     if (checkEnclosures) {
       if (!this.flowV2 && this._config.usesFlowV2())
         this.flowV2 = new FlowEngine(this);

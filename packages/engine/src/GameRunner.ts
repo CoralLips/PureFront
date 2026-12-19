@@ -291,18 +291,18 @@ export class GameRunner {
     const packedTileUpdates = this.game.drainPackedTileUpdates();
     const flowV2 = this.game.flowV2;
     const flow = this.game.troopFlow;
-    // FlowV2 updates spatial density smoothly at 5Hz (every 2 ticks) to halve
-    // 4MB texture allocations & GPU uploads while GPU crossfades at 60fps.
-    const quickTroopDensity = flowV2
-      ? this.game.ticks() <= 4 || this.game.ticks() % 2 === 0
-        ? flowV2.view()
-        : undefined
-      : flow?.view();
     const client = this.execManager.clientID;
     const viewer =
       (flowV2 || flow) && client !== undefined
         ? this.game.playerByClientID(client)
         : null;
+    // FlowV2 updates spatial density smoothly at 5Hz (every 2 ticks) to halve
+    // 4MB texture allocations & GPU uploads while GPU crossfades at 60fps.
+    const quickTroopDensity = flowV2
+      ? this.game.ticks() <= 4 || this.game.ticks() % 2 === 0
+        ? flowV2.view(viewer)
+        : undefined
+      : flow?.view();
     const packedMotionPlans = this.game.drainPackedMotionPlans();
     const packedPlayerUpdates = this.game.drainPackedPlayerUpdates();
     const packedAttackUpdates = this.game.drainPackedAttackUpdates();

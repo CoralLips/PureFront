@@ -177,20 +177,38 @@ void main() {
     density = smoothTroopDensity(tc, owner);
   }
   if (density > 0.0) {
-    // Smooth, luminous water-depth shading:
-    // 1.0x (128) keeps exact original palette color; dense regions deepen into
-    // rich saturated pigment (never charred black craters); thinned rear lifts gently.
-    float delta = (max(1.0, density * 255.0) - 128.0) / 127.0;
-    float mag = clamp((abs(delta) - 0.015) / 0.72, 0.0, 1.0);
-    float d = sign(delta) * pow(mag, 0.82);
-    if (d > 0.0) {
-      float deepen = uTroopShade.y * d;
-      float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-      vec3 rich = mix(vec3(luma), color.rgb, 1.0 + 0.60 * deepen);
-      color.rgb = clamp(rich * (1.0 - 0.40 * deepen), 0.0, 1.0);
-    } else if (d < 0.0) {
-      float thin = uTroopShade.z * (-d);
-      color.rgb = mix(color.rgb, mix(color.rgb, vec3(0.96, 0.98, 1.0), 0.56), thin);
+    // Three-state crisp tactical shading driven directly by the continuous field:
+    // - Normal (~1.0x, byte 128): 100% pure clean palette color (zero texture noise)
+    // - Fortified / Heavy (>1.25x): rich pigment + tight 4x4 orthogonal shield micro-grid
+    //   with a subtle warm corner bevel (tactile fortress weave, never a muddy bruise)
+    // - Weak / Exposed (<0.75x): pale hollow wash + wide 8px-pitch 45° white diagonal lines
+    //   (orthogonal dark-grid vs diagonal pale-stripes — unmistakably separated at any zoom)
+    float rawDelta = (max(1.0, density * 255.0) - 128.0) / 127.0;
+    if (rawDelta > 0.045) {
+      float heavy = clamp(uTroopShade.y, 0.0, 1.0) * smoothstep(0.045, 0.34, rawDelta);
+      if (heavy > 0.0) {
+        float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 rich = mix(vec3(luma), color.rgb, 1.0 + 0.42 * heavy);
+        color.rgb = clamp(rich * (1.0 - 0.14 * heavy), 0.0, 1.0);
+
+        int gx = tc.x & 3;
+        int gy = tc.y & 3;
+        if (gx == 0 || gy == 0) {
+          color.rgb *= 1.0 - 0.34 * heavy;
+        } else if (gx == 1 && gy == 1) {
+          color.rgb = mix(color.rgb, vec3(1.0, 0.98, 0.91), 0.30 * heavy);
+        }
+      }
+    } else if (rawDelta < -0.22) {
+      float weak = clamp(uTroopShade.z, 0.0, 1.0) * smoothstep(0.22, 0.68, -rawDelta);
+      if (weak > 0.0) {
+        color.rgb = mix(color.rgb, vec3(0.96, 0.98, 1.0), 0.34 * weak);
+        float stripe = smoothstep(0.20, 0.68, weak);
+        int diag = ((tc.x - tc.y) % 10 + 10) % 10;
+        if (stripe > 0.0 && diag == 0) {
+          color.rgb = mix(color.rgb, vec3(1.0, 1.0, 1.0), 0.24 * stripe);
+        }
+      }
     }
   }
 

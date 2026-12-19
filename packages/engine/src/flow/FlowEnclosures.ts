@@ -24,8 +24,8 @@ export interface EnclosureSwallow {
  * than instant-swallow to prevent 1-pixel peninsula-slicing exploits.
  */
 export class FlowEnclosures {
-  private readonly marks: Uint32Array;
-  private readonly queue: Uint32Array;
+  private marks?: Uint32Array;
+  private queue?: Uint32Array;
   private readonly sides = [0, 0, 0, 0];
   private readonly adjacent = [0, 0, 0, 0];
   private epoch = 0;
@@ -33,10 +33,15 @@ export class FlowEnclosures {
   constructor(
     private readonly game: Game,
     private readonly field: FlowField,
-  ) {
-    const size = game.map().width() * game.map().height();
-    this.marks = new Uint32Array(size);
-    this.queue = new Uint32Array(size);
+  ) {}
+
+  private ensureScratch(): { marks: Uint32Array; queue: Uint32Array } {
+    if (!this.marks || !this.queue) {
+      const size = this.game.map().width() * this.game.map().height();
+      this.marks = new Uint32Array(size);
+      this.queue = new Uint32Array(size);
+    }
+    return { marks: this.marks, queue: this.queue };
   }
 
   /** Fast O(1) gate rejecting >99% of ordinary border advances. */
@@ -65,13 +70,14 @@ export class FlowEnclosures {
 
   settle(candidates: ReadonlyMap<number, TileRef[]>): EnclosureSwallow[] {
     if (!candidates.size) return [];
+    const { marks } = this.ensureScratch();
     const map = this.game.map();
     const swallows: EnclosureSwallow[] = [];
     for (const [id, front] of candidates) {
       const attacker = this.game.playerBySmallID(id);
       if (!attacker.isPlayer() || !attacker.isAlive()) continue;
       if (this.epoch + front.length * 4 >= 0xffffffff) {
-        this.marks.fill(0);
+        marks.fill(0);
         this.epoch = 0;
       }
       const previous = this.epoch;
@@ -81,7 +87,7 @@ export class FlowEnclosures {
         for (let i = 0; i < n; i++) {
           const seed = this.sides[i];
           if (
-            this.marks[seed] > previous ||
+            marks[seed] > previous ||
             map.ownerID(seed) === id ||
             !map.isLand(seed) ||
             map.isImpassable(seed)
@@ -133,7 +139,8 @@ export class FlowEnclosures {
     id: number,
     previous: number,
   ): number {
-    const { marks, queue, adjacent } = this;
+    const { marks, queue } = this.ensureScratch();
+    const { adjacent } = this;
     const epoch = ++this.epoch;
     let tail = 1;
     queue[0] = seed;
@@ -165,7 +172,7 @@ export class FlowEnclosures {
   ): EnclosureSwallow | undefined {
     const map = this.game.map();
     const attackerID = attacker.smallID();
-    const { queue } = this;
+    const { queue } = this.ensureScratch();
     const pocket = new Set<TileRef>();
     const enemies = new Map<
       number,

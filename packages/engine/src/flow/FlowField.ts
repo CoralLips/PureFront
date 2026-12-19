@@ -601,18 +601,66 @@ export class FlowField {
     return totals;
   }
 
-  exportDensityView(players: readonly Player[]): Uint8Array {
+  exportDensityView(
+    players: readonly Player[],
+    viewer?: Player | null,
+  ): Uint8Array {
     const pixels = new Uint8Array(this.topo.width * this.topo.height);
+    let viewerStrength = 0;
+    let viewerTotalMass = 0;
+    const viewerID =
+      viewer && viewer.isAlive() && viewer.numTilesOwned() > 0
+        ? viewer.smallID()
+        : 0;
+    if (viewerID > 0 && viewer) {
+      const vTiles = viewer.numTilesOwned();
+      const vWidth = Math.max(8, 1.4 * Math.sqrt(vTiles));
+      viewerTotalMass = this.totalMass(viewerID);
+      viewerStrength = viewerTotalMass / vWidth;
+    }
+
     for (const p of players) {
       if (!p.isAlive() || !p.numTilesOwned()) continue;
       const id = p.smallID();
       const mean = this.totalMass(id) / p.numTilesOwned();
       if (mean <= 0) continue;
+      const isEnemy =
+        viewerID > 0 &&
+        id !== viewerID &&
+        viewerStrength > 0 &&
+        viewerTotalMass > 0;
       const { labels, banks } = this.balances(id);
+      const bankRelScale = new Map<number, number>();
       const codes = new Map<number, number>();
       for (const [key, bank] of banks) {
         bank.projection ??= projectRegion(this, p, bank);
-        codes.set(key, encodeDensityRatio(bank.projection.base / mean));
+        let rel = 1;
+        if (isEnemy && bank.tiles > 0) {
+          const bankMass =
+            bank.mass +
+            bank.projection.holds.reduce((s, h) => s + h.reserve, 0);
+          const bankStrength =
+            bankMass / Math.max(8, 1.4 * Math.sqrt(bank.tiles));
+          const ratioVsViewer = bankStrength / viewerStrength;
+          const massVsViewer = bankMass / viewerTotalMass;
+          if (ratioVsViewer < 0.56 && massVsViewer < 0.58) {
+            // Genuinely weak relative to the viewer on BOTH front density and
+            // total bank army (cut-off pockets, depleted or much smaller foes).
+            const weakSignal = Math.max(ratioVsViewer, massVsViewer);
+            rel = Math.max(0.22, weakSignal / 0.85);
+          } else if (ratioVsViewer > 1.85 && massVsViewer > 1.35) {
+            // Overwhelmingly stronger rival bank reads as fortified iron wall.
+            rel = Math.min(2.2, 1 + (ratioVsViewer - 1.85) * 0.55);
+          }
+        }
+        bankRelScale.set(key, rel);
+        const rawBase = bank.projection.base / mean;
+        const effectiveBase = isEnemy
+          ? rel < 1
+            ? Math.min(rawBase, rel)
+            : Math.max(rawBase, rel)
+          : rawBase;
+        codes.set(key, encodeDensityRatio(effectiveBase));
       }
       if (labels)
         p.tiles().forEach((t) => {
@@ -624,10 +672,23 @@ export class FlowField {
           pixels[t] = base;
         });
       }
-      for (const bank of banks.values()) {
+      for (const [key, bank] of banks) {
         const { base, local } = bank.projection!;
+        const rel = bankRelScale.get(key) ?? 1;
         for (const [t, extra] of local) {
-          pixels[t] = encodeDensityRatio((base + extra) / mean);
+          const raw = (base + extra) / mean;
+          let effective = raw;
+          if (isEnemy) {
+            if (raw > 1.15) {
+              // Preserve local fortified stronghold contrast even on a smaller rival.
+              effective = rel > 1 ? Math.max(raw, rel) : raw;
+            } else if (rel < 1) {
+              effective = Math.min(raw, rel);
+            } else if (rel > 1) {
+              effective = Math.max(raw, rel);
+            }
+          }
+          pixels[t] = encodeDensityRatio(effective);
         }
       }
     }

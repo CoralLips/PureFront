@@ -100,8 +100,13 @@ export class LocalServer {
       this.eventBus.on(QuickResultVisibilityEvent, this.onQuickResult);
     }
     this.turnCheckInterval = setInterval(() => {
-      const turnIntervalMs =
-        ClientEnv.turnIntervalMs() * this.replaySpeedMultiplier;
+      // Accelerate the first 3 spawn-setup ticks in QuickPlay so AI spawn
+      // circles land immediately upon entering the map instead of waiting 300ms.
+      const fastQuickSpawnWarmup =
+        this.lobbyConfig.quickPlay && !this.isReplay && this.turns.length < 3;
+      const turnIntervalMs = fastQuickSpawnWarmup
+        ? 10
+        : ClientEnv.turnIntervalMs() * this.replaySpeedMultiplier;
       const backlog = Math.max(0, this.turns.length - this.turnsExecuted);
       const allowReplayBacklog =
         this.replaySpeedMultiplier === ReplaySpeedMultiplier.fastest &&
