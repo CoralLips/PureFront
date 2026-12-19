@@ -81,13 +81,17 @@ html[data-territory] body:not(.page-open) main-layout > main > div {
   gap: 10px;
 }
 .territory-map-head {
+  height: 40px;
   margin-bottom: 16px;
 }
 .territory-map-head h2 {
   margin: 0;
   font-size: clamp(21px, 2.1vw, 32px);
   font-weight: 670;
-  line-height: 1.25;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .territory-home .territory-shuffle {
   color: #bcd6e9;
@@ -210,6 +214,10 @@ territory-preview canvas {
   background-color: #10253a;
   box-shadow: 3px 3px 0 #050f19;
   min-height: 44px;
+  box-sizing: border-box;
+}
+.territory-map-controls button {
+  height: 44px;
 }
 .territory-map-controls button:hover,
 .territory-settings select:hover:not(:disabled) {
@@ -232,6 +240,7 @@ territory-preview canvas {
 }
 .territory-launch {
   width: min(100%, 435px);
+  min-width: 0;
   justify-self: center;
 }
 .territory-title-row {
@@ -239,6 +248,7 @@ territory-preview canvas {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  height: 58px;
   margin: 0 0 clamp(14px, 1.8vw, 24px);
 }
 .territory-lang-toggle {
@@ -277,14 +287,21 @@ territory-preview canvas {
   margin: 0;
   font-size: clamp(36px, 3.8vw, 56px);
   font-weight: 750;
-  line-height: 1.06;
+  line-height: 1;
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
+.territory-rules {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  font-size: clamp(14px, 1.06vw, 17px);
+  height: 3.7em;
+}
 .territory-rule {
   margin: 0;
-  font-size: clamp(14px, 1.06vw, 17px);
-  line-height: 1.75;
+  font-size: inherit;
+  line-height: 1.7;
   color: #c6dced;
   text-wrap: pretty;
 }
@@ -300,7 +317,7 @@ territory-preview canvas {
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 51px;
+  height: 52px;
   padding: 5px 13px;
   color: #aac7dc;
   background: #051525b0;
@@ -347,6 +364,7 @@ territory-preview canvas {
 }
 .territory-settings select {
   width: 100%;
+  height: 54px;
   padding: 22px 8px 6px;
   color: inherit;
   font-size: 16px;
@@ -363,7 +381,7 @@ territory-preview canvas {
   margin-top: 17px;
   border: 2px solid #7cd4ff;
   background: #1496df;
-  min-height: 59px;
+  height: 59px;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -376,6 +394,11 @@ territory-preview canvas {
 .territory-go:active:not(:disabled) {
   transform: translateY(3px);
   box-shadow: 0 1px 0 #064d7a;
+}
+@media (max-width: 1180px) and (min-width: 801px) {
+  .territory-rules {
+    height: 5.2em;
+  }
 }
 @media (max-width: 800px) {
   .territory-page:not(.hidden) {
@@ -390,7 +413,12 @@ territory-preview canvas {
     width: 100%;
   }
   .territory-title-row {
+    height: 36px;
     margin-bottom: 10px;
+  }
+  .territory-rules {
+    height: auto;
+    min-height: 3.6em;
   }
   .territory-launch h1 {
     font-size: 31px;
@@ -399,18 +427,21 @@ territory-preview canvas {
     height: clamp(204px, min(54vw, 40dvh), 342px);
   }
   .territory-map-head {
+    height: 32px;
     margin-bottom: 10px;
   }
   .territory-map-controls {
     margin-top: 12px;
   }
   .territory-map-controls button {
+    height: 39px;
     min-height: 39px;
   }
   .territory-launch username-input {
     margin-top: 18px;
   }
   .territory-home .territory-go {
+    height: 52px;
     min-height: 52px;
     margin-top: 13px;
   }
@@ -433,25 +464,31 @@ territory-preview canvas {
     padding-block: 10px 20px;
   }
   .territory-title-row {
+    height: 32px;
     margin-bottom: 7px;
   }
   .territory-launch h1 {
     font-size: 25px;
   }
-  .territory-rule {
+  .territory-rules {
     font-size: 13px;
+    min-height: 3.2em;
+  }
+  .territory-rule {
     line-height: 1.55;
   }
   .territory-launch username-input {
     margin-top: 12px;
   }
   .territory-identity {
+    height: 41px;
     min-height: 41px;
   }
   .territory-settings {
     margin-top: 8px;
   }
   .territory-settings select {
+    height: 48px;
     padding-block: 19px 3px;
   }
 }

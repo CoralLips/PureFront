@@ -930,10 +930,12 @@ export class GameModeSelector extends LitElement {
             </button>
           </div>
         </div>
-        <p class="territory-rule">
-          ${translateText("quick_play.goal", { count })}
-        </p>
-        <p class="territory-rule">${translateText("quick_play.duel")}</p>
+        <div class="territory-rules">
+          <p class="territory-rule">
+            ${translateText("quick_play.goal", { count })}
+          </p>
+          <p class="territory-rule">${translateText("quick_play.duel")}</p>
+        </div>
         <username-input></username-input>
         <div class="territory-settings">
           <label>

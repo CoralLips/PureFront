@@ -2105,7 +2105,7 @@
     "choose": "Pick a map",
     "confirm_retry": "End this game and restart on the same map?",
     "difficulty": "AI difficulty",
-    "duel": "Click open land to expand or a neighboring rival to attack.",
+    "duel": "Click open land to expand, or a rival to attack.",
     "enclosure_gain": "Encircled  +{count} tiles",
     "enclosure_loss": "Cut off  −{count} tiles",
     "enclosure_shortfall": "Push fell short by {missing}. Tap inside to retry ({cost} troops total).",
