@@ -16,6 +16,12 @@ import { UseRealAttackLogic } from "./util/TestConfig";
 const north = 14;
 const south = 88;
 
+// These scenarios inspect QuickTroopFlow fronts, rallies and snapshots.
+// Snapshot restoration constructs a fresh instance of the same config class.
+class QuickTroopFlowConfig extends UseRealAttackLogic {
+  override flowV2 = false;
+}
+
 // Keep open land on the AI's eastern edge. A nation without a compelling
 // reason to defend would take that land instead of answering a human.
 async function board(
@@ -23,6 +29,7 @@ async function board(
   {
     quick = true,
     active = true,
+    flowV2 = false,
     gameID = "quick-defense",
     nationID = "East",
   } = {},
@@ -36,7 +43,7 @@ async function board(
     },
     [],
     undefined,
-    UseRealAttackLogic,
+    flowV2 ? UseRealAttackLogic : QuickTroopFlowConfig,
   );
   game.config().quickPlay = quick;
   const human = game.addPlayer(playerInfo("West", PlayerType.Human));
@@ -83,6 +90,39 @@ async function board(
 }
 
 describe("quick nation defense", () => {
+  it("executes a nation rally and an untargeted AI push together in FlowV2", async () => {
+    const { game, nation, human, ai, tick, invade } = await board(
+      Difficulty.Hard,
+      { flowV2: true },
+    );
+    const flow = game.flowV2!;
+    const id = nation.smallID();
+    nation.setTroops(1_000_000);
+    invade(120_000, 0);
+    game.addExecution(
+      new AttackExecution(200_000, nation, nation.id(), null, true, {
+        map: game.map(),
+        tile: game.ref(55, north),
+        strength: 75,
+      }),
+    );
+    tick();
+    const [hold] = flow.activeHolds(id);
+    expect(hold.reserve).toBeGreaterThan(0);
+    expect(ai["attackBehavior"].sendAttack(human, true)).toBe(true);
+    tick();
+    const [push] = flow.activePushes(id);
+    expect(push.targetID).toBe(human.smallID());
+    expect(push.aimTile).toBeUndefined();
+    expect(push.budgetRemaining).toBeGreaterThan(0);
+    expect(push.budgetRemaining).toBeLessThan(push.budgetInitial);
+    expect(flow.activeHolds(id)).toContain(hold);
+    expect(flow.field.computeExactMassByPlayer().get(id)).toBeCloseTo(
+      flow.field.totalMass(id),
+      5,
+    );
+  });
+
   it.each([
     Difficulty.Easy,
     Difficulty.Medium,

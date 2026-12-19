@@ -44,6 +44,7 @@ export function contacts(
   const source = dir.sourceTile;
   if (source !== undefined && map.ownerID(source) !== ownerID) return [];
   const targetID = dir.targetID;
+  const directions = new Map<TileRef, number>();
   const raw: { src: TileRef; dst: TileRef; dist: number }[] = [];
   let minDist = Infinity;
 
@@ -66,6 +67,7 @@ export function contacts(
       const dist = dir.aimTile !== undefined ? Math.sqrt(dx * dx + dy * dy) : 0;
       if (dist < minDist) minDist = dist;
       raw.push({ src, dst, dist });
+      if (targetID) directions.set(src, (directions.get(src) ?? 0) + 1);
     }
   });
 
@@ -84,8 +86,10 @@ export function contacts(
 
   // Concentration selects a continuous band of the real frontier. The
   // relative breadth shrinks continuously with focus.
-  const radius = Math.max(8, Math.min(24, Math.sqrt(dir.budgetInitial / 600)));
-  const reach = dir.arrived ? 2 * radius : radius;
+  const radius = Math.min(24, Math.sqrt(dir.budgetInitial / 600));
+  const reach = targetID
+    ? Math.max(8, 2 * radius)
+    : Math.max(8, radius) * (dir.arrived ? 2 : 1);
   // Compute the distance once, using only deterministic arithmetic.
   let span = reach;
   for (const c of raw) {
@@ -99,13 +103,27 @@ export function contacts(
     span = Math.max(span, c.dist);
   }
   const spread = 1 - focus;
-  const width = targetID
-    ? reach + (span - reach) * spread * spread * spread
-    : reach +
-      Math.sqrt(map.width() ** 2 + map.height() ** 2) * (spread * spread) ** 2;
+  const width = !focus
+    ? Infinity
+    : targetID
+      ? reach + (span * spread * spread) / focus
+      : reach +
+        Math.sqrt(map.width() ** 2 + map.height() ** 2) *
+          (spread * spread) ** 2;
+  let totalWeight = 0;
   for (const { src, dst, dist: separation } of raw) {
-    if (focus && separation > width) continue;
-    const weight = 1 - focus + focus / (1 + (separation / (reach * 0.6)) ** 2);
+    if (separation > width) continue;
+    // A corner shares one source pixel across its outgoing edges. The
+    // compact kernel reaches zero with zero slope at the edge of the band.
+    let weight: number;
+    if (targetID) {
+      const distanceSquared = (separation / width) ** 2;
+      weight = (1 - distanceSquared ** 2) ** 2 / directions.get(src)!;
+      if (!weight) continue;
+      totalWeight += weight;
+    } else {
+      weight = 1 - focus + focus / (1 + (separation / (reach * 0.6)) ** 2);
+    }
     result.push({
       srcTile: src,
       dstTile: dst,
@@ -115,6 +133,16 @@ export function contacts(
       weight,
       force: 0,
     });
+  }
+  if (targetID) {
+    // W is the entire connected departure front, before focusing. Each
+    // lane represents area/W tiles, so a uniform push has density B/area.
+    const area = field.region(ownerID, nearest.src).tiles;
+    const density = dir.budgetRemaining / area;
+    for (const ct of result) {
+      ct.weight /= totalWeight;
+      ct.force = density * (directions.size * ct.weight);
+    }
   }
   return result;
 }

@@ -13,7 +13,7 @@ const MIN_COST = landOccupationCost(TerrainType.Plains);
 // Only the stationary part of a defending force benefits from cover.
 const CLASH_RATE = 0.5;
 const ASSAULT_RATE = 0.35;
-const HOLDING_ADVANTAGE = 1.2;
+const HOLDING_ADVANTAGE = 1.3;
 
 interface Capture {
   primary: FrontContact;
@@ -32,11 +32,11 @@ function terrainResistance(terrain: TerrainType) {
       : 1.45;
 }
 
-// Time to dislodge a defender is based on local pressure. A live opponent
-// always gets a collision step before another tile can change hands.
-function advanceSpeed(advantage: number) {
-  if (advantage < 0) return 0.18 * Math.max(0, 1 + advantage / 0.45) ** 2;
-  return Math.min(1, 0.18 + 2.1 * advantage ** 2 * advantage);
+// Stationary troops absorb pressure. Opposing columns also cancel forward
+// momentum. This fraction is A/(A+D) against cover and max(0, adv) head-on.
+function advanceSpeed(force: number, home: number, reverse: number) {
+  const share = Math.max(0, force - reverse) / (force + home + reverse);
+  return Math.min(1, share * share * (2.3 - share));
 }
 
 /** Sample the front, balance losses, then pay for captures before changing any owners. */
@@ -75,7 +75,6 @@ export class FlowCombat {
     const { blockSize } = this.field.topo;
     // Same local muster window as the old bounded occupation search.
     const musterTiles = blockSize * blockSize * blockSize;
-    const engaged = new Map<TileRef, Map<PushDirective, number>>();
     for (const [ownerID, directives] of pushesByPlayer) {
       if (!playerByID.has(ownerID)) continue;
       for (const dir of directives) {
@@ -120,35 +119,40 @@ export class FlowCombat {
             dir,
             Math.min(MAX_MARCH_CARRY, this.marchCredit.get(dir) ?? 0) + pace,
           );
+
+          const weights = new Map<TileRef, number>();
+          for (const ct of line)
+            weights.set(ct.srcTile, (weights.get(ct.srcTile) ?? 0) + ct.weight);
+          let allocation = 0;
+          for (const ct of line) {
+            const density = dir.deployed
+              ? front.backing + front.extra.get(ct.srcTile)!
+              : this.field.deploymentDensity(ct.srcTile);
+            ct.force =
+              (density * ct.weight) /
+              Math.max(1 - dir.focus ** 2, weights.get(ct.srcTile)!);
+            allocation += ct.force * FRONT_BACKING_DEPTH;
+          }
+          // One order pays at most its actual locked strength across the entire line.
+          const scale =
+            allocation > dir.budgetRemaining
+              ? dir.budgetRemaining / allocation
+              : 1;
+          for (const ct of line) ct.force *= scale;
+        } else if (!dir.deployed) {
+          // Prior to transport, an order can only engage ranks already
+          // present at the source. Never amplify the locked pressure.
+          for (const ct of line)
+            ct.force = Math.min(
+              ct.force,
+              this.field.deploymentDensity(ct.srcTile),
+            );
         }
 
-        const weights = new Map<TileRef, number>();
-        for (const ct of line)
-          weights.set(ct.srcTile, (weights.get(ct.srcTile) ?? 0) + ct.weight);
-        let allocation = 0;
         for (const ct of line) {
-          const density = dir.deployed
-            ? front.backing + front.extra.get(ct.srcTile)!
-            : this.field.deploymentDensity(ct.srcTile);
-          ct.force =
-            (density * ct.weight) /
-            Math.max(1 - dir.focus ** 2, weights.get(ct.srcTile)!);
-          allocation += ct.force * FRONT_BACKING_DEPTH;
-        }
-        // One order pays at most its actual locked strength across the entire line.
-        const scale =
-          allocation > dir.budgetRemaining
-            ? dir.budgetRemaining / allocation
-            : 1;
-        for (const ct of line) {
-          ct.force *= scale;
           const list = byTarget.get(ct.dstTile);
           if (list) list.push(ct);
           else byTarget.set(ct.dstTile, [ct]);
-          const outgoing =
-            engaged.get(ct.srcTile) ?? new Map<PushDirective, number>();
-          outgoing.set(dir, (outgoing.get(dir) ?? 0) + ct.force);
-          engaged.set(ct.srcTile, outgoing);
         }
       }
     }
@@ -157,9 +161,6 @@ export class FlowCombat {
     const pushLoss = new Map<PushDirective, number>();
     const holdLoss = new Map<HoldDirective, number>();
     const freeLoss = new Map<Region, { id: number; loss: number }>();
-    const charge = (dir: PushDirective, loss: number) => {
-      pushLoss.set(dir, (pushLoss.get(dir) ?? 0) + loss);
-    };
     for (const [dst, list] of byTarget) {
       // Most tiles have a single contender. Sum adjacent sources before
       // comparing different nations, with a stable tie-break on contested land.
@@ -227,78 +228,66 @@ export class FlowCombat {
       const id = primary.defenderID;
       const bank = this.field.region(id, dst);
       const projection = this.field.projection(id, dst);
-      const outgoing = engaged.get(dst);
-      // Only uncommitted ranks can also hold ground. A column fighting on
-      // another edge does not get to fight here a second time.
-      const stationary = (d: PushDirective) => {
-        const front = projection.fronts.get(d)!;
-        return Math.max(
-          0,
-          front.backing + (front.extra.get(dst) ?? 0) - (outgoing?.get(d) ?? 0),
-        );
-      };
       let home = bank.mass / bank.tiles;
       for (const h of projection.holds)
         if (h.tiles.has(dst)) home += h.reserve / h.tiles.size;
-      for (const d of projection.fronts.keys()) home += stationary(d);
-      // Match opposite orders on the same physical edge. Each side pays
-      // only its own share of a meeting engagement, never two duels.
+
+      // Split the stationary ranks once across ALL incoming directions,
+      // including other nations. Match push locks only on the reverse edge.
+      let incoming = 0;
+      for (const ct of list) incoming += ct.force;
       let reverse = 0;
-      for (let i = 0; i < list.length; i++) {
-        const ct = list[i];
-        if (ct.attackerID !== primary.attackerID) continue;
-        if (list.findIndex((other) => other.srcTile === ct.srcTile) !== i)
-          continue;
-        const incoming = byTarget.get(ct.srcTile);
-        if (!incoming) continue;
-        for (const other of incoming) {
-          if (other.srcTile === dst) reverse += other.force;
+      let ranks = 0;
+      for (const ct of list) {
+        if (ct.force <= 0) continue;
+        let counter = 0;
+        const opposite = byTarget.get(ct.srcTile);
+        if (opposite) {
+          for (const other of opposite)
+            if (other.srcTile === dst) counter += other.force;
+          if (counter && list.length > 1) {
+            let along = 0;
+            for (const other of list)
+              if (other.srcTile === ct.srcTile) along += other.force;
+            counter *= ct.force / along;
+          }
+        }
+        if (ct.attackerID === primary.attackerID) reverse += counter;
+        const holding = home * (ct.force / incoming);
+        const defense = holding + counter;
+        if (!defense) continue;
+        const advantage = (ct.force - defense) / (ct.force + defense);
+        // Each direction pays its own push casualties. Charge the stationary
+        // fraction here too, but leave the counter to its reverse contact.
+        const exposed = FRONT_BACKING_DEPTH * Math.min(ct.force, defense);
+        const clash = exposed * (counter / defense) * CLASH_RATE;
+        const assault = exposed * (holding / defense) * ASSAULT_RATE;
+        // A narrow bank may have fewer than four ranks behind a lane.
+        const loss = Math.min(
+          ct.weight * ct.directive.budgetRemaining,
+          (clash + assault) * (1 - 0.58 * advantage),
+        );
+        pushLoss.set(ct.directive, (pushLoss.get(ct.directive) ?? 0) + loss);
+        if (holding > 0) {
+          ranks +=
+            (assault * (1 + 0.58 * advantage)) /
+            (home * resistance * HOLDING_ADVANTAGE);
         }
       }
-      // A tiny counter-order must not disable the rest of the garrison.
-      const holding = home * resistance * HOLDING_ADVANTAGE;
-      const opposition = reverse + holding;
-      const counterShare = opposition > 0 ? reverse / opposition : 0;
-      const advantage = (force - opposition) / (force + opposition);
-      // Both lines are exposed in a head-on collision. Only troops
-      // actually holding the position benefit from cover, once.
-      const clash =
-        FRONT_BACKING_DEPTH *
-        Math.min(force, opposition) *
-        (ASSAULT_RATE + (CLASH_RATE - ASSAULT_RATE) * counterShare);
-      const attackLoss = Math.min(
-        force * FRONT_BACKING_DEPTH,
-        clash * (1 - 0.58 * advantage),
-      );
-      if (attackLoss > 0) {
-        for (const ct of list) {
-          if (ct.attackerID !== primary.attackerID || ct.force <= 0) continue;
-          const loss = (attackLoss * ct.force) / force;
-
-          charge(ct.directive, loss);
-        }
-        if (holding > 0) {
-          const loss =
-            (clash * (1 - counterShare) * (1 + 0.58 * advantage)) /
-            (resistance * HOLDING_ADVANTAGE);
-          const ranks = Math.min(FRONT_BACKING_DEPTH, loss / home);
-          const account = freeLoss.get(bank) ?? { id, loss: 0 };
-          account.loss += (ranks * bank.mass) / bank.tiles;
-          freeLoss.set(bank, account);
-          for (const h of projection.holds)
-            if (h.tiles.has(dst))
-              holdLoss.set(
-                h,
-                (holdLoss.get(h) ?? 0) + (ranks * h.reserve) / h.tiles.size,
-              );
-          for (const d of projection.fronts.keys())
-            charge(d, ranks * stationary(d));
-        }
+      if (ranks > 0) {
+        const account = freeLoss.get(bank) ?? { id, loss: 0 };
+        account.loss += (ranks * bank.mass) / bank.tiles;
+        freeLoss.set(bank, account);
+        for (const h of projection.holds)
+          if (h.tiles.has(dst))
+            holdLoss.set(
+              h,
+              (holdLoss.get(h) ?? 0) + (ranks * h.reserve) / h.tiles.size,
+            );
       }
 
       const speed =
-        (counterShare * Math.min(1, Math.max(0, advantage) * 3) +
-          (1 - counterShare) * advanceSpeed(advantage)) *
+        (advanceSpeed(force, home * (force / incoming), reverse) / resistance) *
         Math.min(1, (force * FRONT_BACKING_DEPTH) / cost);
       const prev = this.progress.get(dst);
       const next =
