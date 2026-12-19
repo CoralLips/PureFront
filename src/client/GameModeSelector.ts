@@ -904,11 +904,8 @@ export class GameModeSelector extends LitElement {
         </div>
       </div>
       <div class="territory-launch">
-        <div class="territory-brand-bar">
-          <span class="territory-eyebrow">
-            <span class="territory-brand-mark" aria-hidden="true"></span>
-            ${translateText("quick_play.brand_sub")}
-          </span>
+        <div class="territory-title-row">
+          <h1>${translateText("quick_play.title")}</h1>
           <div
             class="territory-lang-toggle"
             role="group"
@@ -933,7 +930,6 @@ export class GameModeSelector extends LitElement {
             </button>
           </div>
         </div>
-        <h1>${translateText("quick_play.title")}</h1>
         <p class="territory-rule">
           ${translateText("quick_play.goal", { count })}
         </p>

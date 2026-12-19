@@ -234,29 +234,12 @@ territory-preview canvas {
   width: min(100%, 435px);
   justify-self: center;
 }
-.territory-brand-bar {
+.territory-title-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.territory-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: #79b8de;
-}
-.territory-brand-mark {
-  width: 8px;
-  height: 8px;
-  background: #58caff;
-  box-shadow: 0 0 0 2px #144363;
-  flex-shrink: 0;
+  gap: 16px;
+  margin: 0 0 clamp(14px, 1.8vw, 24px);
 }
 .territory-lang-toggle {
   display: inline-flex;
@@ -291,12 +274,12 @@ territory-preview canvas {
   color: #ffffff;
 }
 .territory-launch h1 {
-  margin: 0 0 clamp(14px, 1.8vw, 24px);
-  font-size: clamp(40px, 4.5vw, 66px);
+  margin: 0;
+  font-size: clamp(36px, 3.8vw, 56px);
   font-weight: 750;
   line-height: 1.06;
-  letter-spacing: 0.025em;
-  text-wrap: balance;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 .territory-rule {
   margin: 0;
@@ -406,12 +389,11 @@ territory-preview canvas {
   .territory-launch {
     width: 100%;
   }
-  .territory-brand-bar {
-    margin-bottom: 8px;
+  .territory-title-row {
+    margin-bottom: 10px;
   }
   .territory-launch h1 {
     font-size: 31px;
-    margin-bottom: 10px;
   }
   .territory-map-frame {
     height: clamp(204px, min(54vw, 40dvh), 342px);
@@ -450,9 +432,11 @@ territory-preview canvas {
   .territory-page:not(.hidden) {
     padding-block: 10px 20px;
   }
+  .territory-title-row {
+    margin-bottom: 7px;
+  }
   .territory-launch h1 {
     font-size: 25px;
-    margin-bottom: 7px;
   }
   .territory-rule {
     font-size: 13px;
