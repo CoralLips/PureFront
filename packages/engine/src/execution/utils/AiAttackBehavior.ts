@@ -12,7 +12,9 @@ import {
   snapshotType,
   Versioned,
   zNum,
+  zPlayerRef,
   zRef,
+  zTile,
 } from "@openfront/engine-lib/snapshot/SnapshotType";
 import { assertNever } from "@openfront/engine-lib/Util";
 import { z } from "zod";
@@ -27,7 +29,7 @@ import type {
 } from "../../snapshot/SnapshotContext";
 import { AttackExecution } from "../AttackExecution";
 import { hasHighStartingGold } from "../nation/NationUtils";
-import { planQuickPush } from "../nation/QuickDefense";
+import { type CounterAnchor, planQuickPush } from "../nation/QuickDefense";
 import { TransportShipExecution } from "../TransportShipExecution";
 import { closestTwoTiles } from "../Util";
 
@@ -60,6 +62,7 @@ export abstract class AiAttackBehavior {
     w: SnapshotWriter,
     botAttackTroopsSent: number,
     followedLandings: Attack[],
+    counterAnchor?: CounterAnchor,
   ): Versioned {
     return w.versioned(AiAttackBehaviorSnapshot, {
       botAttackTroopsSent,
@@ -67,6 +70,7 @@ export abstract class AiAttackBehavior {
       triggerRatio: this.triggerRatio,
       reserveRatio: this.reserveRatio,
       expandRatio: this.expandRatio,
+      ...(counterAnchor && { counterAnchor }),
     });
   }
 
@@ -129,6 +133,20 @@ export abstract class AiAttackBehavior {
       if (attack.troops() <= largestAttack) continue;
       largestAttack = attack.troops();
       largestAttacker = attack.attacker();
+    }
+    if (this.game.flowV2) {
+      for (const p of this.game.flowV2.incomingPressure(this.player)) {
+        if (p.remaining <= largestAttack) continue;
+        const enemy = this.game.playerBySmallID(p.enemyID);
+        if (
+          !enemy.isPlayer() ||
+          this.player.isFriendly(enemy) ||
+          this.ignoresAttacksFrom(enemy)
+        )
+          continue;
+        largestAttack = p.remaining;
+        largestAttacker = enemy;
+      }
     }
     if (largestAttacker !== undefined) {
       return largestAttacker;
@@ -194,7 +212,7 @@ export abstract class AiAttackBehavior {
     }
 
     const focus =
-      this.game.troopFlow &&
+      (this.game.troopFlow || this.game.flowV2) &&
       target.isPlayer() &&
       this.player.type() === PlayerType.Nation
         ? planQuickPush(this.game, this.player, target)
@@ -469,15 +487,20 @@ const AiAttackStateSchema = z.object({
   triggerRatio: zNum(),
   reserveRatio: zNum(),
   expandRatio: zNum(),
+  counterAnchor: z
+    .object({ enemyID: zPlayerRef(), rally: zTile(), budget: zNum() })
+    .optional(),
 });
 type AiAttackState = z.infer<typeof AiAttackStateSchema>;
 
 export const AiAttackBehaviorSnapshot = snapshotType({
   name: "AiAttackBehavior",
-  version: 2,
+  version: 3,
   schema: AiAttackStateSchema,
   migrations: {
     // v1 nations never followed up landings
     1: (d) => ({ ...d, followedLandings: [] }),
+    // v2 had no saved counterattack anchor.
+    2: (d) => d,
   },
 });

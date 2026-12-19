@@ -47,6 +47,9 @@ import {
 import { findJuiciestTarget, findRunawayLeader } from "./NationUtils";
 import type { NationWarshipBehavior } from "./NationWarshipBehavior";
 import {
+  type CounterAnchor,
+  planFlowBreakthrough,
+  planFlowCounter,
   planQuickDefense,
   planQuickFollowUp,
   planQuickPush,
@@ -70,6 +73,9 @@ export class NationAttackBehavior extends AiAttackBehavior {
   private botAttackTroopsSent: number = 0;
   // Our boat attacks (landed beachheads) already followed up by land, while they last
   private followedLandings: Attack[] = [];
+  // Keep the last defended position for one decision, even if the rally
+  // expires before this nation's turn comes around.
+  private counterAnchor?: CounterAnchor;
   // Only set during a maybeAttack call: our land neighbors
   private landNeighbors: Set<Player> | null = null;
 
@@ -88,7 +94,19 @@ export class NationAttackBehavior extends AiAttackBehavior {
   }
 
   snapshot(w: SnapshotWriter): Versioned {
-    return this.writeRecord(w, this.botAttackTroopsSent, this.followedLandings);
+    // Live spatial orders aren't serialized. Only persist a reply after the
+    // pressure has cleared, so loading cannot manufacture a withdrawal.
+    const anchor =
+      this.counterAnchor &&
+      this.game.flowV2?.incomingPressure(this.player).length
+        ? undefined
+        : this.counterAnchor;
+    return this.writeRecord(
+      w,
+      this.botAttackTroopsSent,
+      this.followedLandings,
+      anchor,
+    );
   }
 
   /** Fills a prototype-only shell; only assigns (see README). */
@@ -109,6 +127,7 @@ export class NationAttackBehavior extends AiAttackBehavior {
     this.landNeighbors = null;
     this.botAttackTroopsSent = s.botAttackTroopsSent;
     this.followedLandings = s.followedLandings.map((i) => r.attack(i));
+    this.counterAnchor = s.counterAnchor;
   }
 
   maybeAttack() {
@@ -144,7 +163,7 @@ export class NationAttackBehavior extends AiAttackBehavior {
     directed?: { tile: TileRef; strength: number },
   ): boolean {
     if (
-      !this.game.troopFlow ||
+      (!this.game.troopFlow && !this.game.flowV2) ||
       !target.isPlayer() ||
       (!directed && this.quickTactic !== "Breaker")
     )
@@ -161,50 +180,111 @@ export class NationAttackBehavior extends AiAttackBehavior {
   }
 
   private defendQuickFront(): boolean {
-    const flow = this.game.troopFlow;
-    if (!flow) return false;
+    const { troopFlow, flowV2 } = this.game;
+    if (!troopFlow && !flowV2) return false;
     const tactic = this.quickTactic;
-    const plan = planQuickDefense(this.game, this.player, flow, tactic);
+    const anchor = this.counterAnchor;
+    this.counterAnchor = undefined;
+    const plan = planQuickDefense(this.game, this.player, tactic);
     if (!plan) {
-      const follow = planQuickFollowUp(this.game, this.player, flow, tactic);
+      if (flowV2 && anchor) {
+        const counter = planFlowCounter(this.game, this.player, anchor);
+        return !!counter && this.sendFlowCounter(counter, anchor.rally, 0);
+      }
+      const follow = troopFlow
+        ? planQuickFollowUp(this.game, this.player, troopFlow, tactic)
+        : tactic === "Breaker"
+          ? planFlowBreakthrough(this.game, this.player)
+          : undefined;
       if (!follow) return false;
       const { enemy, tile, strength } = follow;
-      return this.sendLandAttack(enemy, undefined, enemy, { tile, strength });
+      const spare = flowV2
+        ? (reserve: number) =>
+            flowV2.field.freeMass(this.player.smallID()) - reserve
+        : undefined;
+      return this.sendLandAttack(enemy, spare, enemy, { tile, strength });
     }
-    const { attack, strength, rally, flank, incoming } = plan;
-    const map = this.game.map();
+    const { enemy, budget, strength, rally, flank, incoming } = plan;
     const army = this.player.troops();
-    const enemy = attack.attacker();
-    const order = (
-      target: Player,
-      tile: TileRef,
-      troops: number,
-      focus = strength,
-    ) =>
-      this.game.addExecution(
-        new AttackExecution(troops, this.player, target.id(), null, true, {
-          map,
-          tile,
-          strength: focus,
-        }),
-      );
     // A self-order moves existing reserves under the same rules as a click.
-    order(this.player, rally, Math.min(army / 2, attack.troops()));
+    const defense = Math.min(army / 2, budget);
+    // Higher focus shrinks a spatial rally. When splitting off a flank,
+    // use the difficulty tier for coverage so the shoulders stay defended.
+    const focus = flowV2 && flank !== undefined ? 100 - strength : strength;
+    this.orderQuickFront(this.player, rally, defense, focus);
+    if (flowV2 && tactic === "Counter")
+      this.counterAnchor = { enemyID: enemy.smallID(), rally, budget };
     if (flank === undefined) return true;
+    const flankFocus = tactic === "Breaker" ? 100 : 50;
+    if (flowV2) {
+      this.sendFlowCounter(
+        { enemy, tile: flank, strength: flankFocus, budget },
+        rally,
+        incoming,
+      );
+      return true;
+    }
     // Keep enough home to face every incoming army and respect the usual
     // reserve and neighbor caps. Don't send a token order on a long flank.
     const troops = this.calculateAttackTroops(
       enemy,
       (reserve) => {
         const spare = army - Math.max(incoming, reserve);
-        return spare < army * 0.05
-          ? 0
-          : Math.min(army / 4, spare, attack.troops());
+        return spare < army * 0.05 ? 0 : Math.min(army / 4, spare, budget);
       },
       enemy,
     );
-    if (troops !== null)
-      order(enemy, flank, troops, tactic === "Breaker" ? 100 : 50);
+    if (troops !== null) this.orderQuickFront(enemy, flank, troops, flankFocus);
+    return true;
+  }
+
+  private orderQuickFront(
+    target: Player,
+    tile: TileRef,
+    troops: number,
+    strength: number,
+  ) {
+    this.game.addExecution(
+      new AttackExecution(troops, this.player, target.id(), null, true, {
+        map: this.game.map(),
+        tile,
+        strength,
+      }),
+    );
+  }
+
+  private sendFlowCounter(
+    order: { enemy: Player; tile: TileRef; strength: number; budget: number },
+    rally: TileRef,
+    incoming: number,
+  ): boolean {
+    const { enemy, tile, strength, budget } = order;
+    const { field } = this.game.flowV2!;
+    const id = this.player.smallID();
+    const source = field.supply.departure(this.player, enemy.smallID(), tile);
+    if (
+      source === undefined ||
+      this.game.manhattanDist(source, tile) !== 1 ||
+      !this.player.canAttack(tile) ||
+      field.region(id, source) !== field.region(id, rally)
+    )
+      return false;
+    // The rally is still queued. Keep the entire live threat covered on
+    // this bank, even when it exceeds the half-army cap on the rally.
+    // A reply to a real attack is exempt from the 20% peacetime minimum.
+    const army = this.player.troops();
+    const localFreeAfterDefense =
+      field.freeMass(id, source) - (incoming > 0 ? budget : 0);
+    const spareAfterReserve = Math.min(
+      field.freeMass(id) - Math.max(incoming, this.reserveTroops(enemy)),
+      this.troopSendCap(enemy),
+    );
+    const troops = Math.floor(
+      Math.min(army * 0.25, localFreeAfterDefense, spareAfterReserve, budget),
+    );
+    if (troops < 1 || (incoming > 0 && troops < army * 0.05)) return false;
+    this.emojiBehavior.maybeSendAttackEmoji(enemy);
+    this.orderQuickFront(enemy, tile, troops, strength);
     return true;
   }
 
@@ -686,6 +766,9 @@ export class NationAttackBehavior extends AiAttackBehavior {
   }
 
   private retaliate(): boolean {
+    // Flow orders already had their one bounded response in defendQuickFront.
+    // A minor probe must never trigger the classic stack-cancelling attack.
+    if (this.game.flowV2) return false;
     const attacker = this.findIncomingAttackPlayer();
     if (attacker === null) return false;
     const { difficulty } = this.game.config().gameConfig();
@@ -790,7 +873,14 @@ export class NationAttackBehavior extends AiAttackBehavior {
   }
 
   private incomingTroops(target: Player): number {
-    return target.incomingAttacks().reduce((sum, a) => sum + a.troops(), 0);
+    let total = target
+      .incomingAttacks()
+      .reduce((sum, a) => sum + a.troops(), 0);
+    if (this.game.flowV2) {
+      for (const p of this.game.flowV2.incomingPressure(target))
+        total += p.remaining;
+    }
+    return total;
   }
 
   // Sort neighboring bots by density (troops / tiles) and attempt to attack many of them (Parallel attacks)
@@ -987,11 +1077,7 @@ export class NationAttackBehavior extends AiAttackBehavior {
           return false;
         }
 
-        const totalIncomingTroops = enemy
-          .incomingAttacks()
-          .reduce((sum, attack) => sum + attack.troops(), 0);
-
-        return totalIncomingTroops > enemy.troops() * 0.5;
+        return this.incomingTroops(enemy) > enemy.troops() * 0.5;
       }) ?? null
     );
   }
@@ -1153,7 +1239,11 @@ export class NationAttackBehavior extends AiAttackBehavior {
     if (this.game.config().gameConfig().gameMode === GameMode.Team)
       return false;
     // Nations under attack may retaliate freely
-    if (this.player.incomingAttacks().length > 0) return false;
+    if (
+      this.player.incomingAttacks().length > 0 ||
+      this.game.flowV2?.incomingPressure(this.player).length
+    )
+      return false;
     const { difficulty } = this.game.config().gameConfig();
     return (
       (difficulty === Difficulty.Hard ||
@@ -1175,16 +1265,12 @@ export class NationAttackBehavior extends AiAttackBehavior {
    * left out of the neighbor threat (the player being retaliated against).
    */
   private troopSendCap(ignore?: Player): number {
-    let cap = this.neighborTroopCap(ignore);
+    const cap = this.neighborTroopCap(ignore);
 
     // Nations under attack may retaliate with at least the incoming troops
-    const incoming = this.player.incomingAttacks();
-    if (incoming.length > 0) {
-      const totalIncoming = incoming.reduce((sum, a) => sum + a.troops(), 0);
-      cap = Math.max(cap, totalIncoming);
-    }
-
-    return cap;
+    return cap === Infinity
+      ? cap
+      : Math.max(cap, this.incomingTroops(this.player));
   }
 
   // troopSendCap() without the allowance for nations under attack

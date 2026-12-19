@@ -6,21 +6,17 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import { AttackExecution } from "@openfront/engine/execution/AttackExecution";
 import { NationExecution } from "@openfront/engine/execution/NationExecution";
+import { RetreatExecution } from "@openfront/engine/execution/RetreatExecution";
 import type { GameImpl, GameState } from "@openfront/engine/game/GameImpl";
 import { snapshotGameData } from "@openfront/engine/snapshot/GameSnapshot";
 import { describe, expect, it } from "vitest";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { playerInfo, setup } from "./util/Setup";
-import { expectSnapshotRoundTrip } from "./util/Snapshot";
+import { expectSnapshotRoundTrip, roundTrip } from "./util/Snapshot";
 import { UseRealAttackLogic } from "./util/TestConfig";
 
 const north = 14;
 const south = 88;
-
-// These scenarios inspect QuickTroopFlow fronts, rallies and snapshots.
-// Snapshot restoration constructs a fresh instance of the same config class.
-class QuickTroopFlowConfig extends UseRealAttackLogic {
-  override flowV2 = false;
-}
 
 // Keep open land on the AI's eastern edge. A nation without a compelling
 // reason to defend would take that land instead of answering a human.
@@ -30,6 +26,7 @@ async function board(
     quick = true,
     active = true,
     flowV2 = false,
+    river = -1,
     gameID = "quick-defense",
     nationID = "East",
   } = {},
@@ -50,7 +47,8 @@ async function board(
   const info = playerInfo(nationID, PlayerType.Nation);
   const nation = game.addPlayer(info);
   game.forEachTile((t) => {
-    if (game.x(t) < 50) human.conquer(t);
+    if (game.y(t) === river) game.setWater(t);
+    else if (game.x(t) < 50) human.conquer(t);
     else if (game.x(t) < 95) nation.conquer(t);
   });
   // No recruitment or opening expansion while we approach a scheduled turn.
@@ -89,40 +87,308 @@ async function board(
   return { game, human, nation, ai, tick, invade, peak, rate };
 }
 
-describe("quick nation defense", () => {
-  it("executes a nation rally and an untargeted AI push together in FlowV2", async () => {
-    const { game, nation, human, ai, tick, invade } = await board(
-      Difficulty.Hard,
-      { flowV2: true },
-    );
+describe("FlowV2 scheduled nation defense", () => {
+  it.each([
+    [Difficulty.Easy, false],
+    [Difficulty.Medium, false],
+    [Difficulty.Hard, true],
+    [Difficulty.Impossible, true],
+  ] as const)(
+    "%s waits for its turn, holds the north and flanks only with spare troops",
+    async (difficulty, flanks) => {
+      const { game, nation, human, tick, invade } = await board(difficulty, {
+        flowV2: true,
+      });
+      const flow = game.flowV2!;
+      const id = nation.smallID();
+      tick(20);
+      nation.setTroops(300_000);
+      invade();
+      tick(4);
+      expect(nation.incomingAttacks()).toHaveLength(0);
+      expect(flow.incomingPressure(nation)).toHaveLength(1);
+      expect(flow.activeHolds(id)).toHaveLength(0);
+      expect(flow.activePushes(id)).toHaveLength(0);
+      tick();
+      const [hold] = flow.activeHolds(id);
+      expect(game.y(hold.anchorTile)).toBeLessThan(35);
+      expect(hold.reserve).toBeGreaterThan(0);
+      const pushes = flow.activePushes(id);
+      expect(pushes).toHaveLength(flanks ? 1 : 0);
+      if (flanks) {
+        const [push] = pushes;
+        expect(push.targetID).toBe(human.smallID());
+        expect(game.y(push.aimTile!)).toBeGreaterThan(60);
+        // Smaller than the 20% peacetime minimum. This is a retaliation.
+        expect(push.budgetInitial).toBeLessThan(human.troops() * 0.2);
+        expect(push.budgetInitial).toBe(Math.floor(nation.troops() / 4));
+      }
+      tick(8);
+      expect(flow.defenseAt(hold.anchorTile)).toBeGreaterThan(
+        flow.defenseAt(game.ref(55, south)),
+      );
+      if (flanks)
+        expect(
+          [...nation.tiles()].some((t) => game.x(t) < 50 && game.y(t) > 60),
+        ).toBe(true);
+      expect(flow.field.computeExactMassByPlayer().get(id)).toBeCloseTo(
+        flow.field.totalMass(id),
+        5,
+      );
+    },
+  );
+
+  it("holds the main attack without opening a third front in the wilderness", async () => {
+    const { game, nation, tick, invade } = await board(Difficulty.Hard, {
+      flowV2: true,
+    });
+    tick(23);
+    nation.setTroops(300_000);
+    invade(140_000, 100, south);
+    invade(65_000, 100, north);
+    tick(2);
     const flow = game.flowV2!;
-    const id = nation.smallID();
-    nation.setTroops(1_000_000);
-    invade(120_000, 0);
-    game.addExecution(
-      new AttackExecution(200_000, nation, nation.id(), null, true, {
-        map: game.map(),
-        tile: game.ref(55, north),
-        strength: 75,
-      }),
-    );
-    tick();
-    const [hold] = flow.activeHolds(id);
-    expect(hold.reserve).toBeGreaterThan(0);
-    expect(ai["attackBehavior"].sendAttack(human, true)).toBe(true);
-    tick();
-    const [push] = flow.activePushes(id);
-    expect(push.targetID).toBe(human.smallID());
-    expect(push.aimTile).toBeUndefined();
-    expect(push.budgetRemaining).toBeGreaterThan(0);
-    expect(push.budgetRemaining).toBeLessThan(push.budgetInitial);
-    expect(flow.activeHolds(id)).toContain(hold);
-    expect(flow.field.computeExactMassByPlayer().get(id)).toBeCloseTo(
-      flow.field.totalMass(id),
-      5,
-    );
+    expect(flow.incomingPressure(nation)).toHaveLength(2);
+    const holds = flow.activeHolds(nation.smallID());
+    expect(holds).toHaveLength(1);
+    expect(game.y(holds[0].anchorTile)).toBeGreaterThan(65);
+    expect(flow.activePushes(nation.smallID())).toHaveLength(0);
   });
 
+  it("does not send a flank from depleted reserves", async () => {
+    const { game, nation, tick, invade } = await board(Difficulty.Impossible, {
+      flowV2: true,
+    });
+    tick(23);
+    nation.setTroops(70_000);
+    invade();
+    tick(2);
+    expect(game.flowV2!.activeHolds(nation.smallID())).toHaveLength(1);
+    expect(game.flowV2!.activePushes(nation.smallID())).toHaveLength(0);
+  });
+
+  it("lets an Expander keep expanding against a minor probe", async () => {
+    const { game, nation, tick, invade } = await board(Difficulty.Hard, {
+      flowV2: true,
+    });
+    tick(23);
+    nation.setTroops(300_000);
+    invade(18_000);
+    tick(2);
+    const flow = game.flowV2!;
+    expect(flow.incomingPressure(nation)).toHaveLength(1);
+    expect(flow.activeHolds(nation.smallID())).toHaveLength(0);
+    const [push] = flow.activePushes(nation.smallID());
+    expect(push.targetID).toBe(0);
+    expect(push.aimTile).toBeUndefined();
+  });
+
+  it.each([
+    [48, 230_000],
+    [70, 270_000],
+  ])(
+    "leaves the full defense budget on the invaded bank before flanking (river %i)",
+    async (river, troops) => {
+      const { game, nation, tick, invade } = await board(
+        Difficulty.Impossible,
+        {
+          flowV2: true,
+          river,
+        },
+      );
+      tick(23);
+      nation.setTroops(300_000);
+      invade(troops, 100, 1);
+      tick(2);
+      const flow = game.flowV2!;
+      const id = nation.smallID();
+      const [attack] = flow.incomingPressure(nation);
+      const [hold] = flow.activeHolds(id);
+      const [flank] = flow.activePushes(id);
+      if (river === 70)
+        expect(attack.remaining).toBeGreaterThan(nation.troops() / 2);
+      expect(game.y(flank.aimTile!)).toBeLessThan(river);
+      expect(flank.budgetInitial).toBeLessThan(nation.troops() / 4);
+      const left = flow.field.freeMass(id, hold.anchorTile) + hold.reserve;
+      expect(left).toBeGreaterThanOrEqual(attack.remaining);
+      expect(left).toBeLessThan(attack.remaining + 1);
+    },
+  );
+
+  it.each(["withdrawn", "cut", "depleted"])(
+    "keeps a Counter's north anchor past rally expiry and rechecks before replying (%s)",
+    async (outcome) => {
+      const { game, nation, human, tick, invade, rate } = await board(
+        Difficulty.Hard,
+        { flowV2: true, gameID: "tactics-0" },
+      );
+      const flow = game.flowV2!;
+      const id = nation.smallID();
+      tick(23);
+      nation.setTroops(300_000);
+      invade(18_000);
+      tick(2);
+      const [hold] = flow.activeHolds(id);
+      expect(rate).toBeGreaterThan(hold.holdTicks);
+      expect(game.y(hold.anchorTile)).toBeLessThan(35);
+      expect(flow.activePushes(id)).toHaveLength(0);
+      const [order] = flow.pushOrders(human);
+      game.addExecution(new RetreatExecution(human, order.id));
+      if (outcome === "cut") {
+        for (let y = 0; y < 35; y++) {
+          const tile = game.ref(49, y);
+          human.relinquish(tile);
+          game.setWater(tile);
+        }
+      }
+      tick(rate - 1);
+      expect(flow.incomingPressure(nation)).toHaveLength(0);
+      expect(flow.activeHolds(id)).toHaveLength(0);
+      expect(flow.activePushes(id)).toHaveLength(0);
+      if (outcome === "depleted") nation.setTroops(70_000);
+      const saved =
+        outcome === "withdrawn" ? await roundTrip(game, "plains") : null;
+      tick();
+      const [push] = flow.activePushes(id);
+      if (saved) {
+        expect(push.targetID).toBe(human.smallID());
+        expect(game.y(push.aimTile!)).toBeLessThan(35);
+        expect(push.budgetInitial).toBe(Math.floor(order.remaining));
+        saved.restored.executeNextTick();
+        const [resumed] = saved.restored.flowV2!.activePushes(id);
+        expect(resumed.aimTile).toBe(push.aimTile);
+        expect(resumed.budgetInitial).toBe(push.budgetInitial);
+      } else {
+        expect(push?.targetID).not.toBe(human.smallID());
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "keeps a Breaker on the breach after a focused flank (detached bank %s)",
+    async (split) => {
+      const { game, nation, human, tick, invade, rate } = await board(
+        Difficulty.Hard,
+        { flowV2: true, gameID: "quick-one" },
+      );
+      // An advance through the narrow enemy strip would be closer to the
+      // disconnected western army than to the current launch position.
+      if (split) {
+        for (let y = 0; y < 100; y++)
+          for (let x = 0; x < 45; x++) nation.conquer(game.ref(x, y));
+      }
+      tick(23);
+      nation.setTroops(300_000);
+      invade(65_000);
+      tick(2);
+      const flow = game.flowV2!;
+      const id = nation.smallID();
+      const [first] = flow.activePushes(id);
+      expect(first.focus).toBe(1);
+      expect(game.y(first.aimTile!)).toBeGreaterThan(60);
+      game.addExecution(
+        new RetreatExecution(human, flow.pushOrders(human)[0].id),
+      );
+      tick(rate - 1);
+      const before = flow.armyBreakdown(nation).attacking;
+      expect(before).toBeGreaterThan(0);
+      if (split) nation.setTroops(500_000);
+      tick();
+      expect(flow.armyBreakdown(nation).attacking).toBeGreaterThan(before);
+      for (const push of flow.activePushes(id)) {
+        expect(push.targetID).toBe(human.smallID());
+        expect(game.y(push.aimTile!)).toBeGreaterThan(60);
+        if (split) expect(game.x(push.sourceTile!)).toBeGreaterThan(44);
+      }
+    },
+  );
+
+  it("does not treat an unsaved live push as an enemy withdrawal on load", async () => {
+    const { game, nation, human, tick, invade, rate } = await board(
+      Difficulty.Hard,
+      { flowV2: true, gameID: "tactics-0" },
+    );
+    tick(23);
+    nation.setTroops(300_000);
+    invade(18_000);
+    tick(2);
+    expect(game.flowV2!.activeHolds(nation.smallID())).toHaveLength(1);
+    expect(game.flowV2!.incomingPressure(nation)).toHaveLength(1);
+    const { restored } = await roundTrip(game, "plains");
+    for (let i = 0; i < rate; i++) restored.executeNextTick();
+    expect(
+      restored.flowV2!.activePushes(nation.smallID()).map((p) => p.targetID),
+    ).not.toContain(human.smallID());
+  });
+
+  it.each([false, true])(
+    "never projects a northern defense across a river (lost contact %s)",
+    async (cut) => {
+      const river = 16;
+      const { game, nation, tick, invade } = await board(Difficulty.Hard, {
+        flowV2: true,
+        river,
+      });
+      tick(23);
+      nation.setTroops(300_000);
+      invade(280_000);
+      tick();
+      const flow = game.flowV2!;
+      expect(flow.incomingPressure(nation)).toHaveLength(1);
+      if (cut) {
+        for (let y = 0; y < river; y++)
+          for (let x = 50; x < 55; x++) {
+            const t = game.ref(x, y);
+            if (game.owner(t) === nation) nation.relinquish(t);
+          }
+      }
+      tick();
+      const holds = flow.activeHolds(nation.smallID());
+      if (cut) {
+        expect(flow.incomingPressure(nation)).toHaveLength(0);
+        expect(holds).toHaveLength(0);
+      } else {
+        expect(holds).toHaveLength(1);
+        expect([...holds[0].tiles].every((t) => game.y(t) < river)).toBe(true);
+        expect(flow.activePushes(nation.smallID())).toHaveLength(0);
+      }
+    },
+  );
+
+  it.each([
+    Difficulty.Easy,
+    Difficulty.Medium,
+    Difficulty.Hard,
+    Difficulty.Impossible,
+  ])(
+    "%s preserves more of its starting land than an idle defender",
+    async (difficulty) => {
+      async function lost(active: boolean) {
+        const { game, nation, tick, invade } = await board(difficulty, {
+          flowV2: true,
+          active,
+        });
+        tick(23);
+        nation.setTroops(300_000);
+        const start = [...nation.tiles()];
+        invade();
+        tick(20);
+        // A successful counter on the far flank must not hide a failed defense.
+        return {
+          original: start.filter((t) => game.owner(t) !== nation).length,
+          net: start.length - nation.numTilesOwned(),
+        };
+      }
+      const idle = await lost(false);
+      const defended = await lost(true);
+      expect(idle.original).toBeGreaterThan(0);
+      expect(defended.original).toBeLessThan(idle.original * 0.85);
+      expect(defended.net).toBeLessThan(idle.net * 0.8);
+    },
+  );
+});
+
+describe("quick nation defense", () => {
   it.each([
     Difficulty.Easy,
     Difficulty.Medium,

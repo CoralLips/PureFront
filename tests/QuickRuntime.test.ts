@@ -2,9 +2,8 @@ import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import type { Game } from "@openfront/engine/game/Game";
 import { GameRunner } from "@openfront/engine/GameRunner";
 import { createHash } from "node:crypto";
-import { quickBoard } from "./util/QuickBoard";
+import { quickBoard, QuickTroopFlowConfig } from "./util/QuickBoard";
 import { restoreTestGame, roundTrip } from "./util/Snapshot";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 describe("quick-play turn input", () => {
   it("samples only at execution, preserves zero and clears a missing value", async () => {
@@ -58,7 +57,11 @@ describe("quick-play turn input", () => {
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
       "39bccb4e81fe0fd9c1c3d316dd31378dd1b78ea002bf98a8e92dc4076b0bcc6a",
     );
-    const game = await restoreTestGame(bytes, "big_plains", UseRealAttackLogic);
+    const game = await restoreTestGame(
+      bytes,
+      "big_plains",
+      QuickTroopFlowConfig,
+    );
     const loaded = runner(game);
     expect(game.quickRuntime.focusStrength).toBe(0);
     expect(Buffer.compare(loaded.snapshot("4288fb3"), bytes)).toBe(0);

@@ -1,7 +1,7 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import { Difficulty, Relation } from "@openfront/engine-api/game/GameTypes";
 import { simpleHash } from "@openfront/engine-lib/Util";
-import type { Attack, Game, Player } from "../../game/Game";
+import type { Game, Player } from "../../game/Game";
 import type { QuickTroopFlow } from "../../game/QuickTroopFlow";
 import { combatStride } from "../utils/QuickAttackPace";
 
@@ -36,15 +36,18 @@ export function planQuickPush(
   enemy: Player,
   tactic: QuickTactic = "Expander",
 ) {
-  const flow = game.troopFlow;
-  if (!flow || !enemy.numTilesOwned()) return;
+  const { troopFlow, flowV2 } = game;
+  if ((!troopFlow && !flowV2) || !enemy.numTilesOwned()) return;
   const { strength, samples } = tactics[game.config().gameConfig().difficulty];
   const breaker = tactic === "Breaker";
   if (
     !breaker &&
     (!samples ||
       !enemy.troops() ||
-      player.incomingAttacks().some((a) => a.attacker() === enemy))
+      player.incomingAttacks().some((a) => a.attacker() === enemy) ||
+      flowV2
+        ?.incomingPressure(player)
+        .some((p) => p.enemyID === enemy.smallID()))
   )
     return;
   const map = game.map();
@@ -67,7 +70,8 @@ export function planQuickPush(
       )
         continue;
       if (index++ % stride) break;
-      const troops = flow.defenseAt(enemy, away);
+      const troops =
+        flowV2?.defenseAt(away) ?? troopFlow?.defenseAt(enemy, away);
       if (troops === undefined && !breaker) return;
       const level = average
         ? Math.round((10 * (troops ?? average)) / average)
@@ -207,20 +211,113 @@ export function planQuickFollowUp(
   return counter;
 }
 
-// Only reconsider the front on the nation's normal decision tick. A probe
-// or an ordinary full-line attack shouldn't interrupt its expansion.
-export function planQuickDefense(
+export interface CounterAnchor {
+  enemyID: number;
+  rally: TileRef;
+  budget: number;
+}
+
+// Rallies last 45 ticks. The next decision can be later, so look for a
+// surviving shared edge reachable from the remembered position by land.
+export function planFlowCounter(
   game: Game,
   player: Player,
-  flow: QuickTroopFlow,
-  tactic: QuickTactic = "Expander",
+  anchor: CounterAnchor,
 ) {
-  const army = player.troops();
-  if (!army) return;
-  const counter = tactic === "Counter";
-  const minimum = Math.max(100, army * (counter ? counterShare : threatShare));
-  let threat: { attack: Attack; head: TileRef } | undefined;
+  const flow = game.flowV2;
+  if (!flow) return;
+  const { enemyID, rally, budget } = anchor;
+  const map = game.map();
+  const enemy = game.playerBySmallID(enemyID);
+  if (
+    !enemy.isPlayer() ||
+    !enemy.isAlive() ||
+    !player.canAttackPlayer(enemy) ||
+    player.relation(enemy) !== Relation.Hostile ||
+    flow.field.freeMass(player.smallID(), rally) < 1 ||
+    flow.activePushes(player.smallID()).some((p) => p.targetID === enemyID) ||
+    flow.incomingPressure(player).reduce((sum, p) => sum + p.remaining, 0) >=
+      Math.max(100, player.troops() * counterShare)
+  )
+    return;
+  const rear = map.bfs(
+    rally,
+    (m, t) =>
+      m.ownerID(t) === player.smallID() &&
+      m.isLand(t) &&
+      !m.isImpassable(t) &&
+      m.manhattanDist(rally, t) <= 8,
+  );
+  let nearest = Infinity;
+  let tile: TileRef | undefined;
+  const sides = [0, 0, 0, 0];
+  for (const home of rear) {
+    const n = map.neighbors4(home, sides);
+    for (let i = 0; i < n; i++) {
+      const away = sides[i];
+      if (map.ownerID(away) !== enemyID) continue;
+      const distance = map.euclideanDistSquared(rally, away);
+      if (distance >= nearest || !player.canAttack(away)) continue;
+      nearest = distance;
+      tile = away;
+    }
+  }
+  if (tile === undefined) return;
+  const { strength } = tactics[game.config().gameConfig().difficulty];
+  return { enemy, tile, strength, budget };
+}
+
+// A Breaker reinforces the current breach of its own live column.
+export function planFlowBreakthrough(game: Game, player: Player) {
+  const flow = game.flowV2;
+  if (!flow) return;
+  const { strength } = tactics[game.config().gameConfig().difficulty];
+  for (const push of flow.activePushes(player.smallID())) {
+    const head = push.sourceTile;
+    if (!push.targetID || head === undefined || push.budgetRemaining < 1)
+      continue;
+    const enemy = game.playerBySmallID(push.targetID);
+    if (!enemy.isPlayer() || !player.canAttackPlayer(enemy)) continue;
+    const bank = flow.field.region(player.smallID(), head);
+    if (bank.mass < 1) continue;
+    for (const tile of game.neighbors(head)) {
+      if (game.owner(tile) !== enemy || !player.canAttack(tile)) continue;
+      // A deep aim can be closer to a different island. Fall back to the
+      // contact only if dispatch would still draw from the original bank.
+      const lead = leadBreach(game.map(), head, tile, push.budgetRemaining);
+      for (const aim of [lead, tile]) {
+        const source = flow.field.supply.departure(player, push.targetID, aim);
+        if (
+          source !== undefined &&
+          flow.field.region(player.smallID(), source) === bank
+        )
+          return { enemy, tile: aim, strength: Math.max(75, strength) };
+      }
+    }
+  }
+}
+
+function mainThreat(game: Game, player: Player, minimum: number) {
+  let threat:
+    | { enemy: Player; head: TileRef; contact?: TileRef; budget: number }
+    | undefined;
   let incoming = 0;
+  if (game.flowV2) {
+    for (const p of game.flowV2.incomingPressure(player)) {
+      const enemy = game.owner(p.source);
+      if (!enemy.isPlayer() || player.isFriendly(enemy)) continue;
+      incoming += p.remaining;
+      if (p.remaining < minimum || (threat && p.remaining <= threat.budget))
+        continue;
+      threat = {
+        enemy,
+        head: p.source,
+        contact: p.contact,
+        budget: p.remaining,
+      };
+    }
+    return { threat, incoming };
+  }
   for (const attack of player.incomingAttacks()) {
     if (
       !attack.isActive() ||
@@ -232,51 +329,70 @@ export function planQuickDefense(
     incoming += attack.troops();
     if (
       attack.troops() < minimum ||
-      (threat && attack.troops() <= threat.attack.troops())
+      (threat && attack.troops() <= threat.budget)
     )
       continue;
     // The visible pressure on the map, never the opponent's destination.
-    const head = flow.visibleFront(attack);
+    const head = game.troopFlow?.visibleFront(attack);
     if (
       head !== undefined &&
       game.ownerID(head) === attack.attacker().smallID()
     )
-      threat = { attack, head };
+      threat = { enemy: attack.attacker(), head, budget: attack.troops() };
   }
+  return { threat, incoming };
+}
+
+// Only reconsider the front on the nation's normal decision tick.
+export function planQuickDefense(
+  game: Game,
+  player: Player,
+  tactic: QuickTactic = "Expander",
+) {
+  const army = player.troops();
+  if (!army) return;
+  const counter = tactic === "Counter";
+  const minimum = Math.max(100, army * (counter ? counterShare : threatShare));
+  const { threat, incoming } = mainThreat(game, player, minimum);
   if (!threat) return;
 
-  const { attack, head } = threat;
-  const enemy = attack.attacker();
+  const { enemy, head, budget } = threat;
+  const { flowV2, troopFlow } = game;
   const map = game.map();
   const { strength, samples } = tactics[game.config().gameConfig().difficulty];
   const border = player.borderTiles();
   // A second substantial attack calls for holding the remaining reserves.
   const canFlank =
-    !counter &&
-    samples > 0 &&
-    incoming - attack.troops() < minimum &&
-    incoming < army;
+    !counter && samples > 0 && incoming - budget < minimum && incoming < army;
   const stride = canFlank ? Math.ceil(border.size / samples) : 0;
   const minDistance = Math.max(12 ** 2, player.numTilesOwned() / 4);
   const average = enemy.troops() / enemy.numTilesOwned();
   const sides = [0, 0, 0, 0];
-  const nearby = map.bfs(
-    head,
-    (m, tile) =>
-      m.ownerID(tile) === enemy.smallID() && m.manhattanDist(head, tile) <= 8,
-  );
-  let contact: TileRef | undefined;
+  const nearby =
+    !flowV2 &&
+    map.bfs(
+      head,
+      (m, tile) =>
+        m.ownerID(tile) === enemy.smallID() && m.manhattanDist(head, tile) <= 8,
+    );
+  let contact = threat.contact;
+  const bank =
+    contact === undefined
+      ? undefined
+      : flowV2?.field.region(player.smallID(), contact);
   let nearest = Infinity;
   let flank: TileRef | undefined;
   let weakest = Infinity;
   let farthest = 0;
   let index = 0;
   for (const home of border) {
+    if (flowV2 && !stride) break;
     const distance = map.euclideanDistSquared(home, head);
     // The displayed head can lag one combat tick. Never project pressure
     // through a channel to an unrelated front of the same nation.
-    const near = distance <= 8 ** 2 && distance < nearest;
+    const near = nearby && distance <= 8 ** 2 && distance < nearest;
     if (!near && (!stride || distance < minDistance)) continue;
+    if (bank && flowV2?.field.region(player.smallID(), home) !== bank) continue;
     const n = map.neighbors4(home, sides);
     for (let i = 0; i < n; i++) {
       const away = sides[i];
@@ -295,7 +411,7 @@ export function planQuickDefense(
       // Sample only the shared edge. Treat the visible garrison as thin,
       // ordinary or reinforced. Never send a counter into the last group.
       if (index++ % stride) break;
-      const troops = flow.density(enemy, away);
+      const troops = flowV2?.defenseAt(away) ?? troopFlow!.density(enemy, away);
       if (troops > average * 1.1) break;
       const level = troops < average * 0.8 ? 0 : 1;
       if (level < weakest || (level === weakest && distance > farthest)) {
@@ -313,7 +429,10 @@ export function planQuickDefense(
   const rear = map.bfs(
     line,
     (m, tile) =>
-      m.ownerID(tile) === player.smallID() && m.manhattanDist(line, tile) <= 7,
+      m.ownerID(tile) === player.smallID() &&
+      m.isLand(tile) &&
+      !m.isImpassable(tile) &&
+      m.manhattanDist(line, tile) <= (flowV2 ? 3 : 7),
   );
   let rally = line;
   for (const tile of rear) {
@@ -324,5 +443,5 @@ export function planQuickDefense(
     )
       rally = tile;
   }
-  return { attack, incoming, strength, rally, flank };
+  return { enemy, budget, incoming, strength, rally, flank };
 }

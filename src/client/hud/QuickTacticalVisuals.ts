@@ -4,6 +4,7 @@ import type {
   GameUpdateViewData,
   QuickAttackReason,
   QuickDefenseAnchorUpdate,
+  QuickFrontVisual,
 } from "@openfront/engine-api/game/GameUpdates";
 import {
   GUARD_FULL_SAMPLES,
@@ -45,6 +46,10 @@ interface TimedRally {
   createdAt: number;
 }
 
+interface TimedFront extends QuickFrontVisual {
+  createdAt: number;
+}
+
 export interface TacticalCallout {
   tile: TileRef;
   tone: CalloutTone;
@@ -65,6 +70,13 @@ const CALLOUT_LIFETIME_MS = 1300;
 const CALLOUT_COOLDOWN_MS = 3000;
 const FRONT_QUIET_MS = 12_000;
 const FRONT_RADIUS = 32;
+const MAX_COMBAT_FRONTS = 6;
+const CONTACT_RADIUS = 12;
+const FRONT_DURATION_MS = {
+  clash: 600,
+  hold: 350,
+  breakthrough: 300,
+};
 
 const TONE_COLOR: Record<CalloutTone, string> = {
   danger: "#f87171",
@@ -85,6 +97,7 @@ const REASON_CONFIG: Partial<
 /**
  * Renders restrained quick-play battlefield cues on a viewport overlay:
  * - Brief guard brush strokes and rally pulse tints
+ * - Short, directional pulses at resolved combat edges
  * - High-signal floating callouts when fronts stall, get cut off, or break through
  * Defense anchors remain stored for inspection without drawing map clutter.
  */
@@ -100,6 +113,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private activeGuardSamples = 0;
   private rallies: TimedRally[] = [];
   private callouts: TacticalCallout[] = [];
+  private combatFronts: TimedFront[] = [];
   private anchors: QuickDefenseAnchorUpdate[] = [];
   private lastCalloutAt = -Infinity;
   private fronts: {
@@ -134,7 +148,6 @@ export class QuickPlayTacticalOverlayController implements Controller {
       }
     }
     this.eventBus.on(QuickTacticalVisualEvent, this.onVisualEvent);
-    this.scheduleFrame();
   }
 
   destroy() {
@@ -214,12 +227,19 @@ export class QuickPlayTacticalOverlayController implements Controller {
   ingestViewData(
     view: Pick<
       GameUpdateViewData,
-      "quickAttackFeedback" | "quickDefenseAnchors"
+      "quickAttackFeedback" | "quickDefenseAnchors" | "quickFronts"
     >,
     now = performance.now(),
   ) {
     if (!this.game.quickPlay || this.destroyed) return;
     const myID = this.game.myPlayer()?.id();
+    if (!myID || this.game.isSpectator()) {
+      // A player object can survive elimination. The pending RAF clears
+      // their last pulse before drawing the spectator's first frame.
+      this.combatFronts.length = 0;
+    } else if (this.ctx && view.quickFronts?.length) {
+      this.mergeFronts(view.quickFronts, now);
+    }
     if (!myID) return;
 
     if (Array.isArray(view.quickDefenseAnchors)) {
@@ -255,9 +275,45 @@ export class QuickPlayTacticalOverlayController implements Controller {
       }
     }
 
-    if (this.callouts.length > 0) {
+    if (this.callouts.length > 0 || this.combatFronts.length > 0) {
       this.scheduleFrame();
     }
+  }
+
+  // A new sample can move a contact. Keep its phase until the pulse finishes
+  // so a stream of worker ticks cannot pin it to the first animation frame.
+  private mergeFronts(samples: readonly QuickFrontVisual[], now: number) {
+    const next: TimedFront[] = [];
+    const nearby = (a: QuickFrontVisual, b: QuickFrontVisual) =>
+      (this.game.x(a.to) - this.game.x(b.to)) ** 2 +
+        (this.game.y(a.to) - this.game.y(b.to)) ** 2 <
+      CONTACT_RADIUS ** 2;
+    for (const sample of [...samples].sort(
+      (a, b) => b.intensity - a.intensity,
+    )) {
+      if (
+        sample.from === sample.to ||
+        next.some((f) => nearby(f, sample)) ||
+        !this.frontPosition(sample)
+      )
+        continue;
+      const prev = this.combatFronts.find((f) => nearby(f, sample));
+      const continuing =
+        prev?.kind === sample.kind &&
+        prev.attacking === sample.attacking &&
+        now - prev.createdAt < FRONT_DURATION_MS[sample.kind];
+      next.push({ ...sample, createdAt: continuing ? prev.createdAt : now });
+      if (next.length === MAX_COMBAT_FRONTS) break;
+    }
+    for (const prev of this.combatFronts) {
+      if (next.length === MAX_COMBAT_FRONTS) break;
+      if (
+        now - prev.createdAt < FRONT_DURATION_MS[prev.kind] &&
+        !next.some((f) => nearby(f, prev))
+      )
+        next.push(prev);
+    }
+    this.combatFronts = next;
   }
 
   // Reinforcements may have their own IDs. Keep a single recent report for
@@ -298,6 +354,7 @@ export class QuickPlayTacticalOverlayController implements Controller {
   private scheduleFrame() {
     if (
       this.destroyed ||
+      !this.ctx ||
       this.rafId !== null ||
       typeof requestAnimationFrame !== "function"
     ) {
@@ -310,6 +367,9 @@ export class QuickPlayTacticalOverlayController implements Controller {
   }
 
   private prune(now: number) {
+    this.combatFronts = this.combatFronts.filter(
+      (f) => now - f.createdAt < FRONT_DURATION_MS[f.kind],
+    );
     this.guardPoints = this.guardPoints.filter(
       (p) => now - p.createdAt < GUARD_LIFETIME_MS,
     );
@@ -335,14 +395,14 @@ export class QuickPlayTacticalOverlayController implements Controller {
     const now = performance.now();
     this.prune(now);
 
-    const hasWork =
+    const hasOtherWork =
       this.guardPoints.length > 0 ||
       this.quickCharges.length > 0 ||
       this.rallies.length > 0 ||
       this.callouts.length > 0;
 
     if (!this.ctx || !this.canvas) return;
-    if (!hasWork) {
+    if (!hasOtherWork && !this.combatFronts.length) {
       if (!this.lastCleared) {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         this.lastCleared = true;
@@ -363,14 +423,87 @@ export class QuickPlayTacticalOverlayController implements Controller {
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, vw, vh);
-    this.lastCleared = false;
-
     this.drawGuardStrokes(ctx, now);
     this.drawQuickCharges(ctx, now);
     this.drawRallies(ctx, now);
+    const hasVisibleFront = this.drawFronts(ctx, now);
     this.drawCallouts(ctx, now);
 
-    this.scheduleFrame();
+    if (!hasVisibleFront) this.combatFronts.length = 0;
+    this.lastCleared = !hasOtherWork && !hasVisibleFront;
+    if (!this.lastCleared) this.scheduleFrame();
+  }
+
+  // The contact is halfway between tile centres. Project again on each RAF
+  // to follow the camera, but keep the strokes in CSS pixels at every zoom.
+  private frontPosition(front: QuickFrontVisual) {
+    const x = (this.game.x(front.from) + this.game.x(front.to) + 1) / 2;
+    const y = (this.game.y(front.from) + this.game.y(front.to) + 1) / 2;
+    const pos = this.transformHandler.worldToScreenCoordinates(new Cell(x, y));
+    return pos.x < -18 ||
+      pos.x > window.innerWidth + 18 ||
+      pos.y < -18 ||
+      pos.y > window.innerHeight + 18
+      ? null
+      : pos;
+  }
+
+  private drawFronts(ctx: CanvasRenderingContext2D, now: number) {
+    if (!this.combatFronts.length) return false;
+    const drawn: { x: number; y: number }[] = [];
+    for (const front of this.combatFronts) {
+      const pos = this.frontPosition(front);
+      if (!pos) continue;
+      // At low zoom even distinct map sectors can land on the same stroke.
+      if (drawn.some((p) => (p.x - pos.x) ** 2 + (p.y - pos.y) ** 2 < 24 ** 2))
+        continue;
+      drawn.push(pos);
+      const dx = this.game.x(front.to) - this.game.x(front.from);
+      const dy = this.game.y(front.to) - this.game.y(front.from);
+      const strength = Math.max(0, Math.min(1, front.intensity));
+      const half = 8 + 8 * strength;
+      const t = (now - front.createdAt) / FRONT_DURATION_MS[front.kind];
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(Math.atan2(dy, dx));
+      ctx.lineCap = "round";
+      ctx.lineWidth = 1.5 + strength;
+      if (front.kind === "clash") {
+        const pressure = Math.sin(Math.PI * t) ** 2;
+        const gap = 1.5 + (1 - pressure) * half * 0.48;
+        const mySide = front.attacking ? -1 : 1;
+        ctx.globalAlpha = 0.7 + 0.3 * pressure;
+        for (const side of [-1, 1]) {
+          ctx.strokeStyle = side === mySide ? "#adf7ff" : "#ffb5a3";
+          ctx.beginPath();
+          ctx.moveTo(side * gap, -half);
+          ctx.lineTo(side * gap, half);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = pressure ** 6;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(0, 0, 1 + 2 * strength, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (front.kind === "hold") {
+        // Positive local X is always inside the defender's territory.
+        ctx.strokeStyle = "#ffc34f";
+        ctx.globalAlpha = Math.min(1, 0.5 + 3 * t, 2 * (1 - t));
+        ctx.beginPath();
+        ctx.arc(half + 2, 0, half, Math.PI * 0.6, Math.PI * 1.4);
+        ctx.stroke();
+      } else {
+        const edge = half * (2 * t - 1);
+        ctx.strokeStyle = "#c3faff";
+        ctx.globalAlpha = 1 - t * t;
+        ctx.beginPath();
+        ctx.moveTo(edge - 2, -half);
+        ctx.quadraticCurveTo(edge + 2, 0, edge - 2, half);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    return drawn.length > 0;
   }
 
   private drawGuardStrokes(ctx: CanvasRenderingContext2D, now: number) {

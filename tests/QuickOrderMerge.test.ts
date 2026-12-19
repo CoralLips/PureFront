@@ -6,10 +6,9 @@ import {
 import { AttackExecution } from "@openfront/engine/execution/AttackExecution";
 import { RetreatExecution } from "@openfront/engine/execution/RetreatExecution";
 import { describe, expect, it } from "vitest";
-import { quickBoard } from "./util/QuickBoard";
+import { quickBoard, QuickTroopFlowConfig } from "./util/QuickBoard";
 import { playerInfo, setup } from "./util/Setup";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 const north = 36;
 const south = 163;
@@ -24,7 +23,7 @@ async function arena({ vacant = false, ai = false } = {}) {
     },
     [],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const west = game.addPlayer(
@@ -64,7 +63,7 @@ async function pocketArena() {
     { customAllianceDuration: 0, disabledUnits: Object.values(UnitType) },
     [],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const a = game.addPlayer(playerInfo("A", PlayerType.Human));

@@ -6,6 +6,7 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import type { FlowEngine } from "@openfront/engine/flow/FlowEngine";
+import { FlowFrontVisuals } from "@openfront/engine/flow/FlowFrontVisuals";
 import type { Player } from "@openfront/engine/game/Game";
 import { describe, expect, it, vi } from "vitest";
 import { setup } from "../util/Setup";
@@ -14,11 +15,13 @@ import { UseRealAttackLogic } from "../util/TestConfig";
 async function flowBoard({
   river = false,
   empty = false,
+  westType = PlayerType.Human,
   westTroops = 200_000,
   eastTroops = 200_000,
 }: {
   river?: boolean;
   empty?: boolean;
+  westType?: PlayerType;
   westTroops?: number;
   eastTroops?: number;
 } = {}) {
@@ -26,7 +29,7 @@ async function flowBoard({
     "big_plains",
     { customAllianceDuration: 0, disabledUnits: Object.values(UnitType) },
     [
-      new PlayerInfo("West", PlayerType.Human, "client01", "player01"),
+      new PlayerInfo("West", westType, "client01", "player01"),
       new PlayerInfo("East", PlayerType.Human, "client02", "player02"),
     ],
     undefined,
@@ -134,6 +137,53 @@ async function flowBoard({
 }
 
 describe("FlowV2 spatial troop flow engine", () => {
+  it("reports only the strongest connected edge per live order without changing the field", async () => {
+    const { west, east, flow, tile, pushWest, assertConserved } =
+      await flowBoard({ river: true });
+    const north = pushWest(98, 40_000);
+    const south = pushWest(102, 30_000);
+    flow.view();
+    const before = flow.armyBreakdown(west);
+    const contacts = flow.incomingPressure(east);
+    expect(contacts).toHaveLength(2);
+    for (const [i, order] of [north, south].entries()) {
+      const y = i === 0 ? 98 : 102;
+      const line = flow.field
+        .projection(west.smallID(), order.sourceTile!)
+        .fronts.get(order)!.line;
+      expect(contacts[i]).toEqual({
+        enemyID: west.smallID(),
+        orderID: order.id,
+        remaining: order.budgetRemaining,
+        source: tile(99, y),
+        contact: tile(100, y),
+        force: Math.max(...line.map((edge) => edge.force)),
+      });
+    }
+    expect(flow.defenseAt(tile(99, 100))).toBe(0);
+    expect(flow.armyBreakdown(west)).toEqual(before);
+    expect(flow.view()).toBeUndefined();
+    flow.cancelPush(west, `flow:${north.id}`);
+    expect(flow.incomingPressure(east)).toEqual([contacts[1]]);
+    assertConserved();
+  });
+
+  it("charges an exact nation push entirely to free troops even on a held departure line", async () => {
+    const { west, flow, tile, tick, pushWest, assertConserved } =
+      await flowBoard({ westType: PlayerType.Nation });
+    const id = west.smallID();
+    const wall = flow.issueHold(west, tile(99, 30), 120_000, 100)!;
+    tick(8);
+    const { reserve, targetReserve } = wall;
+    const before = flow.field.freeMass(id);
+    expect(reserve).toBeGreaterThan(0);
+    const push = pushWest(30, 17_321);
+    expect(push.budgetInitial).toBe(17_321);
+    expect(flow.field.freeMass(id)).toBeCloseTo(before - 17_321, 6);
+    expect(wall).toMatchObject({ reserve, targetReserve });
+    assertConserved();
+  });
+
   it("quotes a second push without spending, extending a lane or dirtying the view", async () => {
     const { west, east, flow, tile, pushWest, assertConserved } =
       await flowBoard({ westTroops: 1_000_000 });
@@ -1212,7 +1262,7 @@ describe("FlowV2 spatial troop flow engine", () => {
     const { FlowTopology } =
       await import("@openfront/engine/flow/FlowTopology");
     const { FlowField } = await import("@openfront/engine/flow/FlowField");
-    const { FlowTransport } =
+    const { FlowTransport, contacts } =
       await import("@openfront/engine/flow/FlowTransport");
 
     const W = 2000;
@@ -1233,6 +1283,8 @@ describe("FlowV2 spatial troop flow engine", () => {
       ref: (x: number, y: number) => y * W + x,
       x: (r: number) => r % W,
       y: (r: number) => Math.floor(r / W),
+      euclideanDistSquared: (a: number, b: number) =>
+        ((a % W) - (b % W)) ** 2 + (Math.floor(a / W) - Math.floor(b / W)) ** 2,
       isLand: () => true,
       isImpassable: () => false,
       ownerID: (r: number) => ownerBuf[r],
@@ -1329,5 +1381,28 @@ describe("FlowV2 spatial troop flow engine", () => {
     expect(topo.numCells).toBe(56_250);
     // Must stay comfortably inside a 10Hz (100ms) tick budget!
     expect(avgMs).toBeLessThan(40);
+
+    // Isolate just the additional work on four full-width combat fronts.
+    // Reuse projected contacts, just as the combat pass does. The median
+    // of timed batches keeps a single GC pause out of the tick estimate.
+    const visuals = new FlowFrontVisuals(fakeMap);
+    const line = [...pushes.values()].flatMap(([d]) =>
+      contacts(field, players[d.ownerID - 1], { ...d, focus: 0 }),
+    );
+    expect(line).toHaveLength(2000);
+    const batches: number[] = [];
+    for (let batch = 0; batch < 13; batch++) {
+      const start = performance.now();
+      for (let tick = 0; tick < 20; tick++) {
+        visuals.beginTick();
+        for (const edge of line) visuals.resisted(edge, edge.force, false);
+        visuals.forViewer(1);
+      }
+      if (batch > 1) batches.push((performance.now() - start) / 20);
+    }
+    const frontMs = batches.sort((a, b) => a - b)[5];
+    console.log(`[Flow fronts] 2000 contacts: ${frontMs.toFixed(3)} ms/tick`);
+    expect(visuals.forViewer(1)).toHaveLength(6);
+    expect(frontMs).toBeLessThan(0.3);
   });
 });

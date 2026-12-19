@@ -9,6 +9,12 @@ import type { Player } from "@openfront/engine/game/Game";
 import { setup } from "./Setup";
 import { UseRealAttackLogic } from "./TestConfig";
 
+// This fixture exposes g.troopFlow. Pin the classic implementation on
+// construction so snapshot round trips recreate the same engine as well.
+export class QuickTroopFlowConfig extends UseRealAttackLogic {
+  override flowV2 = false;
+}
+
 // Two 20,000-cell territories, 20,000 displayed troops each. No growth,
 // decisions, protection or extra executions during these combat comparisons.
 export async function quickBoard({
@@ -24,7 +30,7 @@ export async function quickBoard({
       new PlayerInfo("East", PlayerType.Human, "client02", "player02"),
     ],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   g.config().quickPlay = !classic;
   const west = g.player("player01"),

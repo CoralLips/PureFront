@@ -173,20 +173,63 @@ describe("local wavefront stepping", () => {
     expect(g.ownerID(g.ref(101, 0))).toBe(west.smallID());
     expect(g.ownerID(fortified)).toBe(east.smallID());
     expect(wall!.reserve).toBeLessThan(reserve);
+    expect(
+      g
+        .flowV2!.frontVisuals(west)
+        .some((cue) => cue.kind === "breakthrough" && g.x(cue.to) === 101),
+    ).toBe(true);
     checkMass();
   });
 
-  it("keeps the whole force on a shared lane with one border scan", async () => {
+  it("does not promote an unpaid second wave into a breakthrough", async () => {
+    const { g, west, east, tick, checkMass } = await plains();
+    west.conquer(g.ref(99, 100));
+    east.conquer(g.ref(100, 100));
+    east.conquer(g.ref(101, 100));
+    // Enough for two plains payments before attrition, only one afterwards.
+    west.setTroops(33);
+    east.setTroops(3);
+    tick();
+    const flow = g.flowV2!;
+    flow.issuePush(west, east.smallID(), west.troops());
+    tick();
+    expect(west.numTilesOwned()).toBe(2);
+    expect(g.owner(g.ref(101, 100))).toBe(east);
+    expect(flow.field.totalMass(west.smallID())).toBeLessThan(PLAINS_COST);
+    for (const player of [west, east]) {
+      expect(flow.frontVisuals(player).map((f) => f.kind)).not.toContain(
+        "breakthrough",
+      );
+    }
+    checkMass();
+  });
+
+  it("keeps combat, visuals and AI pressure on one shared border scan", async () => {
     const { g, west, east, tick, flow, order, checkMass } = await front(10);
     flow.cancelPush(west, `flow:${order.id}`);
     for (const y of [40, 160])
       flow.issuePush(west, east.smallID(), 1_000_000, g.ref(140, y));
     expect(flow.activePushes(west.smallID())).toHaveLength(2);
     const scan = vi.spyOn(west, "borderTiles");
+    const mapScan = vi.spyOn(g.map(), "forEachTile");
     const before = west.numTilesOwned();
     tick();
+    const balances = [flow.armyBreakdown(west), flow.armyBreakdown(east)];
+    const fronts = flow.frontVisuals(west);
+    expect(fronts.length).toBeGreaterThan(0);
+    const pressure = flow.incomingPressure(east);
+    expect(pressure).toHaveLength(2);
+    expect(flow.incomingPressure(west)).toEqual([]);
+    expect(flow.defenseAt(pressure[0].contact)).toBeGreaterThan(0);
+    expect(flow.frontVisuals(west)).toEqual(fronts);
+    expect(flow.incomingPressure(east)).toEqual(pressure);
+    expect([flow.armyBreakdown(west), flow.armyBreakdown(east)]).toEqual(
+      balances,
+    );
     expect(scan).toHaveBeenCalledTimes(1);
+    expect(mapScan).not.toHaveBeenCalled();
     scan.mockRestore();
+    mapScan.mockRestore();
     expect(west.numTilesOwned() - before).toBe(2 * g.height());
     checkMass();
   });

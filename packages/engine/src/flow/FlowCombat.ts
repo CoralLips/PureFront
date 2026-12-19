@@ -1,5 +1,6 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
 import { TerrainType } from "@openfront/engine-api/game/GameTypes";
+import type { QuickFrontVisual } from "@openfront/engine-api/game/GameUpdates";
 import {
   landOccupationCost,
   STARTING_MANPOWER,
@@ -7,6 +8,7 @@ import {
 import type { Game, Player } from "../game/Game";
 import type { HoldDirective, PushDirective } from "./FlowDirectives";
 import type { FlowField, Region } from "./FlowField";
+import { FlowFrontVisuals } from "./FlowFrontVisuals";
 import type { Contact as FrontContact, Front } from "./FlowTransport";
 import { WildernessWave, wildernessTilesPerTick } from "./FlowWilderness";
 
@@ -26,6 +28,10 @@ interface Capture {
   marchTime: number;
   arrival?: number;
   remaining: number;
+  /** An assault can still be stopped during the occupation payment pass. */
+  resistedLoss?: number;
+  otherLosses?: [FrontContact, number][];
+  guarded?: boolean;
 }
 
 function terrainResistance(terrain: TerrainType) {
@@ -48,6 +54,7 @@ function advanceSpeed(force: number, home: number, reverse: number) {
 
 /** Sample the front, balance losses, then pay for captures before changing any owners. */
 export class FlowCombat {
+  private readonly fronts: FlowFrontVisuals;
   private readonly marchCredit = new WeakMap<PushDirective, number>();
   private readonly waves = new WeakMap<PushDirective, WildernessWave>();
   /** Accumulated fractional capture progress on contested tiles, keyed by dstTile. */
@@ -59,10 +66,17 @@ export class FlowCombat {
   constructor(
     private readonly game: Game,
     private readonly field: FlowField,
-  ) {}
+  ) {
+    this.fronts = new FlowFrontVisuals(field.map);
+  }
+
+  frontVisuals(viewerID: number): QuickFrontVisual[] {
+    return this.fronts.forViewer(viewerID);
+  }
 
   clearTileProgress(tile: TileRef): void {
     this.progress.delete(tile);
+    this.fronts.forget(tile);
   }
 
   /**
@@ -72,6 +86,7 @@ export class FlowCombat {
     players: readonly Player[],
     pushesByPlayer: Map<number, PushDirective[]>,
   ): void {
+    this.fronts.beginTick();
     const map = this.game.map();
     const playerByID = new Map<number, Player>();
     for (const p of players) {
@@ -124,10 +139,11 @@ export class FlowCombat {
     const seen = new Set<TileRef>();
     for (let step = 0; step < MAX_SUBWAVES && byTarget.size; step++) {
       const paid = this.resolveWave(byTarget, unfunded);
-      for (const { primary: ct } of paid) {
+      for (const { primary: ct, cost } of paid) {
         advanced.add(ct.directive);
         this.progress.delete(ct.dstTile);
         playerByID.get(ct.attackerID)!.conquer(ct.dstTile);
+        if (ct.defenderID) this.fronts.captured(ct, cost);
       }
       if (!paid.length || step + 1 === MAX_SUBWAVES) break;
       for (const tile of byTarget.keys()) seen.add(tile);
@@ -353,8 +369,12 @@ export class FlowCombat {
       const bank = this.field.region(id, dst);
       const holds = this.field.holds.get(id) ?? [];
       let home = bank.mass / bank.tiles;
-      for (const h of holds)
-        if (h.tiles.has(dst)) home += h.reserve / h.tiles.size;
+      let guarded = false;
+      for (const h of holds) {
+        if (!h.tiles.has(dst)) continue;
+        home += h.reserve / h.tiles.size;
+        guarded ||= h.reserve > 0;
+      }
 
       // Split the stationary ranks once across ALL incoming directions,
       // including other nations. Match push locks only on the reverse edge.
@@ -391,6 +411,9 @@ export class FlowCombat {
       const done = prev?.attackerID === primary.attackerID ? prev.value : 0;
       const dt =
         speed > 0 ? Math.min(available, (1 - done) / speed) : available;
+      const next = done + speed * available;
+      let resistedLoss = 0;
+      let otherLosses: Capture["otherLosses"];
       let ranks = 0;
       for (const ct of list) {
         if (ct.force <= 0) continue;
@@ -410,6 +433,17 @@ export class FlowCombat {
           (clash + assault) * (1 - 0.58 * advantage),
         );
         pushLoss.set(ct.directive, (pushLoss.get(ct.directive) ?? 0) + loss);
+        if (loss > 0) {
+          // Counterpushes collide even if one eventually breaks through.
+          // A stationary defense must also keep its tile to count.
+          if (next < 1 || counter > 0)
+            this.fronts.resisted(ct, loss, next < 1 && guarded);
+          // If payment fails, each contender sees only its own losses.
+          if (next >= 1 && (!counter || guarded)) {
+            if (ct === primary) resistedLoss = loss;
+            else (otherLosses ??= []).push([ct, loss]);
+          }
+        }
         if (holding > 0) {
           ranks +=
             (assault * (1 + 0.58 * advantage)) /
@@ -428,7 +462,6 @@ export class FlowCombat {
             );
       }
 
-      const next = done + speed * available;
       if (next >= 1)
         pending.push({
           primary,
@@ -436,6 +469,9 @@ export class FlowCombat {
           priority: primary.weight,
           marchTime: 0,
           remaining: available - dt,
+          resistedLoss,
+          otherLosses,
+          guarded,
         });
       else if (speed > 0)
         this.progress.set(dst, { attackerID: primary.attackerID, value: next });
@@ -466,7 +502,14 @@ export class FlowCombat {
       const dir = ct.directive;
       const credit = this.marchCredit.get(dir) ?? 0;
       if (!ct.defenderID && credit < cap.marchTime) continue;
-      if (dir.budgetRemaining < cap.cost) continue;
+      if (dir.budgetRemaining < cap.cost) {
+        if (cap.resistedLoss)
+          this.fronts.resisted(ct, cap.resistedLoss, !!cap.guarded);
+        if (cap.otherLosses)
+          for (const [edge, loss] of cap.otherLosses)
+            this.fronts.resisted(edge, loss, !!cap.guarded);
+        continue;
+      }
 
       // Preserve the finite local muster limit for very thin wilderness
       // fronts. Occupation is paid only from this directive, never the rear.

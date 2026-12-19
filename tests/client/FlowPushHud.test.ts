@@ -194,9 +194,12 @@ describe("Flow push progress HUD & cancellation", () => {
       // Combat already ran in the same tick, so compare the original lock.
       expect(south.budgetInitial).toBe(300_000);
       expect(flow.armyBreakdown(west).free).toBe(300_000);
+      const quickFronts = flow.frontVisuals(west);
+      expect(quickFronts.length).toBeGreaterThan(0);
       expect(publish).toHaveBeenCalledWith(
         expect.objectContaining({
           quickArmy: flow.armyBreakdown(west),
+          quickFronts,
           quickPushOrders: flow.pushOrders(west),
         }),
       );

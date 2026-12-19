@@ -72,6 +72,18 @@ export interface QuickPushOrderUpdate {
   focus: number;
 }
 
+/** A resolved contact involving the local player. Direction is always
+ * attacker to defender, including when the viewer is defending. */
+export interface QuickFrontVisual {
+  from: TileRef;
+  to: TileRef;
+  kind: "clash" | "hold" | "breakthrough";
+  /** Relative strength in [0, 1]. */
+  intensity: number;
+  /** True if the local player is attacking. */
+  attacking: boolean;
+}
+
 export interface GameUpdateViewData {
   tick: number;
   updates: GameUpdates;
@@ -89,6 +101,8 @@ export interface GameUpdateViewData {
   quickAttackFeedback?: QuickAttackFeedbackUpdate[];
   /** Own live positions only. An empty list clears the previous frame. */
   quickDefenseAnchors?: QuickDefenseAnchorUpdate[];
+  /** This tick's combat cues only. The live overlay owns their animation. */
+  quickFronts?: QuickFrontVisual[];
   /** Active FlowV2 push directives for the local viewer (empty clears). */
   quickPushOrders?: QuickPushOrderUpdate[];
   /** Local viewer's disjoint balances in engine units, before display rounding. */

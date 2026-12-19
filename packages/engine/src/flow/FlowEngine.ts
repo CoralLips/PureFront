@@ -7,6 +7,7 @@ import {
   GameUpdateType,
   type GameUpdateViewData,
   type QuickDefenseAnchorUpdate,
+  type QuickFrontVisual,
   type QuickPushOrderUpdate,
 } from "@openfront/engine-api/game/GameUpdates";
 import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
@@ -15,12 +16,21 @@ import { FlowCombat } from "./FlowCombat";
 import type { HoldDirective, PushDirective } from "./FlowDirectives";
 import { FlowField } from "./FlowField";
 import { FLOW_BLOCK_SIZE, FlowTopology } from "./FlowTopology";
-import { contacts, FlowTransport } from "./FlowTransport";
+import { type Contact, contacts, FlowTransport } from "./FlowTransport";
 
 const GUARD_HOLD_TICKS = 200; // 20s at 10Hz
 const RALLY_HOLD_TICKS = 45; // 4.5s at 10Hz
 const MAX_HOLDS_PER_PLAYER = 6;
 const MAX_PUSHES_PER_PLAYER = 12;
+
+export interface IncomingPressure {
+  enemyID: number;
+  orderID: number;
+  remaining: number;
+  source: TileRef;
+  contact: TileRef;
+  force: number;
+}
 
 /** Coordinates spatial orders, their bank-local reserves and simultaneous combat. */
 export class FlowEngine {
@@ -228,9 +238,16 @@ export class FlowEngine {
       sliderRatio === undefined
         ? Math.min(available, Math.floor(budgetTroops))
         : Math.min(1, sliderRatio) * available;
-    const holds = (this.field.holds.get(ownerID) ?? []).filter(
-      (h) => h.reserve > 0 && this.field.region(ownerID, h.anchorTile) === bank,
-    );
+    // A human can launch from a painted line. A nation's exact-count
+    // counter-order must leave its newly mustered defense intact.
+    const holds =
+      owner.type() === PlayerType.Human
+        ? (this.field.holds.get(ownerID) ?? []).filter(
+            (h) =>
+              h.reserve > 0 &&
+              this.field.region(ownerID, h.anchorTile) === bank,
+          )
+        : [];
     let available = bank.mass;
     const holdIds: number[] = [];
     // A wider reinforcement can reach another painted section. Include
@@ -599,9 +616,55 @@ export class FlowEngine {
     }
   }
 
-  /**
-   * Read active directives (for tests / diagnostics).
-   */
+  /** One actual edge per order, so a wide front never multiplies its budget.
+   * Projection already restricts the line to the column's connected bank. */
+  incomingPressure(defender: Player): IncomingPressure[] {
+    const result: IncomingPressure[] = [];
+    if (!defender.isAlive()) return result;
+    const id = defender.smallID();
+    const { map } = this.field;
+    for (const [enemyID, orders] of this.field.pushes) {
+      for (const order of orders) {
+        if (order.targetID !== id || order.budgetRemaining <= 0) continue;
+        const src = order.sourceTile;
+        if (src === undefined || map.ownerID(src) !== enemyID) continue;
+        const enemy = this.game.playerBySmallID(enemyID);
+        if (!enemy.isPlayer() || !enemy.isAlive() || defender.isFriendly(enemy))
+          continue;
+        const front = this.field.projection(enemyID, src).fronts.get(order);
+        if (!front) continue;
+        let peak: Contact | undefined;
+        for (const edge of front.line) {
+          if (
+            edge.force > (peak?.force ?? 0) &&
+            map.ownerID(edge.srcTile) === enemyID &&
+            map.ownerID(edge.dstTile) === id
+          )
+            peak = edge;
+        }
+        if (peak)
+          result.push({
+            enemyID,
+            orderID: order.id,
+            remaining: order.budgetRemaining,
+            source: peak.srcTile,
+            contact: peak.dstTile,
+            force: peak.force,
+          });
+      }
+    }
+    return result;
+  }
+
+  defenseAt(tile: TileRef): number {
+    return this.field.tileDensity(tile);
+  }
+
+  frontVisuals(viewer: Player): QuickFrontVisual[] {
+    return viewer.isAlive() ? this.combat.frontVisuals(viewer.smallID()) : [];
+  }
+
+  /** Read active directives (for tests / diagnostics). */
   activePushes(ownerID: number): readonly PushDirective[] {
     this.reconcileBanks();
     return this.field.pushes.get(ownerID) ?? [];
