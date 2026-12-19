@@ -8,6 +8,11 @@ import { gamePortal } from "src/client/GamePortal";
 import { PauseGameIntentEvent } from "src/client/Transport";
 import { responseHasLinkedIdentity } from "../../AccountIdentity";
 import { ClientEnv } from "../../ClientEnv";
+import {
+  activeQuickLang,
+  dispatchQuickLang,
+  renderQuickMechanicsList,
+} from "../../components/QuickMechanicsGuide";
 import { Controller } from "../../Controller";
 import {
   AlternateViewEvent,
@@ -377,6 +382,7 @@ export class SettingsModal extends LitElement implements Controller {
       this.userSettings.audioVolume("master") * 100,
     );
     const isMuted = volumePercent === 0;
+    const lang = activeQuickLang();
     const onText = translateText("user_setting.on");
     const offText = translateText("user_setting.off");
     const toggleRows = [
@@ -433,13 +439,48 @@ export class SettingsModal extends LitElement implements Controller {
                 ${translateText("main.settings")}
               </h2>
             </div>
-            <button
-              type="button"
-              class="px-2 py-0.5 text-slate-300 hover:text-white border border-transparent hover:border-[#4b7da1] rounded-[2px] text-xl font-bold leading-none cursor-pointer"
-              @click=${() => this.closeModal()}
-            >
-              ×
-            </button>
+            <div class="flex items-center gap-2.5">
+              <div
+                class="inline-flex items-center border-2 border-[#4a7da1] rounded-[2px] bg-[#0a1a29] p-[2px] gap-[2px]"
+                role="group"
+                data-quick-lang-toggle
+                aria-label=${translateText("quick_play.lang_switch_label")}
+              >
+                <button
+                  type="button"
+                  data-quick-lang="zh-CN"
+                  aria-pressed=${lang === "zh-CN"}
+                  @click=${() => dispatchQuickLang("zh-CN")}
+                  class="min-w-[30px] h-[22px] px-1.5 text-[11px] font-bold leading-none rounded-[1px] cursor-pointer transition-colors ${
+                    lang === "zh-CN"
+                      ? "bg-[#1496df] text-white"
+                      : "bg-transparent text-[#8eb3cc] hover:bg-[#14324c] hover:text-white"
+                  }"
+                >
+                  中
+                </button>
+                <button
+                  type="button"
+                  data-quick-lang="en"
+                  aria-pressed=${lang === "en"}
+                  @click=${() => dispatchQuickLang("en")}
+                  class="min-w-[30px] h-[22px] px-1.5 text-[11px] font-bold leading-none rounded-[1px] cursor-pointer transition-colors ${
+                    lang === "en"
+                      ? "bg-[#1496df] text-white"
+                      : "bg-transparent text-[#8eb3cc] hover:bg-[#14324c] hover:text-white"
+                  }"
+                >
+                  EN
+                </button>
+              </div>
+              <button
+                type="button"
+                class="px-2 py-0.5 text-slate-300 hover:text-white border border-transparent hover:border-[#4b7da1] rounded-[2px] text-xl font-bold leading-none cursor-pointer"
+                @click=${() => this.closeModal()}
+              >
+                ×
+              </button>
+            </div>
           </div>
 
           <div class="p-4 flex flex-col gap-4 text-xs sm:text-sm">
@@ -526,6 +567,15 @@ export class SettingsModal extends LitElement implements Controller {
                   `,
                 )}
               </div>
+            </section>
+
+            <section class="space-y-1.5">
+              <div
+                class="text-[11px] font-bold uppercase tracking-wider text-cyan-300"
+              >
+                ${translateText("quick_play.guide_title")}
+              </div>
+              ${renderQuickMechanicsList()}
             </section>
 
             <section class="space-y-1.5" data-quick-controls>

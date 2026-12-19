@@ -28,7 +28,7 @@
           }
           document.querySelector('link[rel="manifest"]').remove();
           document.querySelector('link[rel="icon"]').href =
-            "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#081d31"/><path fill="#58caff" d="m5 9 7-3 8 3 7-3v17l-7 3-8-3-7 3z"/><path fill="#1f86bd" d="m12 6 8 3v17l-8-3z"/></svg>');
+            "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#081b2d"/><rect x="4" y="4" width="24" height="24" fill="#f26444" shape-rendering="crispEdges"/><path fill="#f5fbff" shape-rendering="crispEdges" d="M4 4h18v6h2v8h-6v6h-6v4H4z"/><path fill="#1fa7f0" shape-rendering="crispEdges" d="M4 4h16v8h2v4h-6v6h-6v6H4z"/><path fill="#5fd0ff" shape-rendering="crispEdges" d="M4 4h16v2H6v22H4z"/></svg>');
         } else {
           document.documentElement.setAttribute("data-classic", "");
           document.querySelector("title").dataset.i18n = "main.title";

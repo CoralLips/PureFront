@@ -2170,7 +2170,18 @@
     "hl_swallow": "Pocket crushed · {troops}",
     "hl_swallow_clean": "Pocket cleared",
     "hl_hold_stop": "Line held",
-    "preview_interact_hint": "Paint land · live skirmish"
+    "preview_interact_hint": "Paint land · live skirmish",
+    "guide_button": "How to play",
+    "guide_title": "Core mechanics",
+    "guide_close": "Close",
+    "mech_rally_title": "Fortify & rally",
+    "mech_rally_desc": "Click own land to rally; nearby points fuse.",
+    "mech_focus_title": "Focus breakthrough",
+    "mech_focus_desc": "Raise focus to pierce deep or flank behind.",
+    "mech_cutoff_title": "Cut supply",
+    "mech_cutoff_desc": "Sever rival land links; striped pockets fold fast.",
+    "mech_swallow_title": "Encircle & swallow",
+    "mech_swallow_desc": "Enclose a pocket 360° with enough troops to swallow it whole."
   },
   "radial_menu": {
     "delete_unit_description": "Click to delete the nearest unit",

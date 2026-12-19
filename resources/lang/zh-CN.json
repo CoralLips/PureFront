@@ -71,7 +71,18 @@
     "hl_swallow": "合围吞并 · {troops}",
     "hl_swallow_clean": "合围吞并",
     "hl_hold_stop": "防线顶住",
-    "preview_interact_hint": "点涂陆地 · 实时势力推演"
+    "preview_interact_hint": "点涂陆地 · 实时势力推演",
+    "guide_button": "玩法说明",
+    "guide_title": "玩法速览",
+    "guide_close": "关闭",
+    "mech_rally_title": "重兵集结",
+    "mech_rally_desc": "单击自家领土集结，多点自动连片成防线。",
+    "mech_focus_title": "集中突破",
+    "mech_focus_desc": "调高集中度尖刺破口，或双翼合围切后。",
+    "mech_cutoff_title": "断流虚弱",
+    "mech_cutoff_desc": "切断敌军陆路即断补给，斜纹区极易击穿。",
+    "mech_swallow_title": "合围吞并",
+    "mech_swallow_desc": "360° 围死敌军且兵力充足时直接整块吞并。"
   },
   "room_list": {
     "waiting": "等待房主开始",

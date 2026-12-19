@@ -415,6 +415,27 @@ describe("standalone untimed quick play", () => {
       language.remove();
     }
   });
+
+  it("opens and dismisses the minimalist 4-item mechanics guide modal on the homepage", async () => {
+    await mount(true);
+    expect(selector.querySelector("[data-quick-guide-modal]")).toBeNull();
+
+    selector
+      .querySelector<HTMLButtonElement>("[data-quick-guide-open]")!
+      .click();
+    await selector.updateComplete;
+
+    const modal = selector.querySelector("[data-quick-guide-modal]");
+    expect(modal).not.toBeNull();
+    expect(modal!.querySelectorAll(".quick-mechanic-row")).toHaveLength(4);
+    expect(modal!.querySelectorAll(".quick-mechanic-icon svg")).toHaveLength(4);
+
+    selector
+      .querySelector<HTMLButtonElement>("[data-quick-guide-close]")!
+      .click();
+    await selector.updateComplete;
+    expect(selector.querySelector("[data-quick-guide-modal]")).toBeNull();
+  });
 });
 
 describe("shared room actions and compact room browser", () => {

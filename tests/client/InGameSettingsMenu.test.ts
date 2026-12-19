@@ -334,6 +334,28 @@ describe("in-game menu opens the shared settings modal", () => {
     expect(controlsSection).not.toBeNull();
     expect(controlsSection!.textContent).toContain("quick_play.ctrl_focus_key");
     expect(controlsSection!.textContent).toContain("quick_play.ctrl_ratio_key");
+    const mechanics = menu.querySelector("[data-quick-mechanics]");
+    expect(mechanics).not.toBeNull();
+    expect(mechanics!.querySelectorAll(".quick-mechanic-row")).toHaveLength(4);
+    const langEvents: string[] = [];
+    const onLang = (e: Event) => {
+      langEvents.push((e as CustomEvent<{ lang: string }>).detail.lang);
+    };
+    window.addEventListener("language-selected", onLang);
+    try {
+      const zhBtn = menu.querySelector<HTMLButtonElement>(
+        '[data-quick-lang="zh-CN"]',
+      )!;
+      const enBtn = menu.querySelector<HTMLButtonElement>(
+        '[data-quick-lang="en"]',
+      )!;
+      expect(zhBtn).not.toBeNull();
+      expect(enBtn).not.toBeNull();
+      zhBtn.click();
+      expect(langEvents).toEqual(["zh-CN"]);
+    } finally {
+      window.removeEventListener("language-selected", onLang);
+    }
     expect(menu.querySelector("[data-quick-exit]")!).not.toBeNull();
 
     // Switching back to a classic game restores full modifiers, dev tools,

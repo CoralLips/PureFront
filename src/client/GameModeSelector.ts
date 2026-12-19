@@ -23,6 +23,11 @@ import {
 import "./components/IOSAddToHomeScreenBanner";
 import "./components/LanConnectionInfo";
 import {
+  activeQuickLang,
+  dispatchQuickLang,
+  renderQuickMechanicsList,
+} from "./components/QuickMechanicsGuide";
+import {
   getDesktopUpdateState,
   isDesktopShell,
   multiplayerAllowed,
@@ -49,8 +54,8 @@ import {
 } from "./ServerList";
 import type { SinglePlayerModal } from "./SinglePlayerModal";
 import { terrainMapFileLoader } from "./TerrainMapFileLoader";
-import { isTerritoryHome } from "./TerritoryHome";
 import "./components/TerritoryPreview";
+import { isTerritoryHome } from "./TerritoryHome";
 import "./styles/territory.css";
 import { lastUserMeResponse } from "./UserMeBroadcast";
 import { type UsernameInput } from "./UsernameInput";
@@ -328,6 +333,7 @@ export class GameModeSelector extends LitElement {
     return remembered ? quickMapFor(remembered as GameMapType) : getQuickMap();
   }
   @state() private choosingMap = false;
+  @state() private showingGuide = false;
   @state() private launchingSolo = false;
   @state() private lobbies: PublicGames | null = null;
   @state() private inputValid: boolean = true;
@@ -728,29 +734,11 @@ export class GameModeSelector extends LitElement {
       </div>`;
   }
 
-  private activeQuickLang(): "zh-CN" | "en" {
-    const langEl = document.querySelector("lang-selector") as {
-      currentLang?: string;
-    } | null;
-    const raw =
-      langEl?.currentLang ??
-      localStorage.getItem("lang") ??
-      (typeof navigator !== "undefined" ? navigator.language : "en");
-    return raw.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
-  }
-
-  private setQuickLang(lang: "zh-CN" | "en") {
-    if (this.activeQuickLang() === lang) return;
-    window.dispatchEvent(
-      new CustomEvent("language-selected", { detail: { lang } }),
-    );
-  }
-
   private renderTerritoryHome() {
     const map = this.quickMap;
     const name = getMapName(map) ?? map;
     const busy = this.launchingSolo;
-    const lang = this.activeQuickLang();
+    const lang = activeQuickLang();
     const recommended = quickOpponentCount(map);
     const count =
       this.quickOpponents === "default" ? recommended : this.quickOpponents;
@@ -785,7 +773,12 @@ export class GameModeSelector extends LitElement {
       class="territory-home"
       data-quick-play
       @keydown=${(event: KeyboardEvent) => {
-        if (event.key === "Escape" && this.choosingMap) this.closeMapList();
+        if (event.key !== "Escape") return;
+        if (this.showingGuide) {
+          void this.closeQuickGuide();
+        } else if (this.choosingMap) {
+          void this.closeMapList();
+        }
       }}
     >
       <div class="territory-atlas">
@@ -916,7 +909,7 @@ export class GameModeSelector extends LitElement {
               type="button"
               data-quick-lang="zh-CN"
               aria-pressed=${lang === "zh-CN"}
-              @click=${() => this.setQuickLang("zh-CN")}
+              @click=${() => dispatchQuickLang("zh-CN")}
             >
               中
             </button>
@@ -924,7 +917,7 @@ export class GameModeSelector extends LitElement {
               type="button"
               data-quick-lang="en"
               aria-pressed=${lang === "en"}
-              @click=${() => this.setQuickLang("en")}
+              @click=${() => dispatchQuickLang("en")}
             >
               EN
             </button>
@@ -1010,8 +1003,71 @@ export class GameModeSelector extends LitElement {
           </svg>
           ${translateText(busy ? "game_settings.starting" : "quick_play.play")}
         </button>
+        <div class="territory-guide-row">
+          <button
+            type="button"
+            class="territory-guide-trigger"
+            data-quick-guide-open
+            aria-expanded=${this.showingGuide}
+            @click=${() => this.openQuickGuide()}
+          >
+            <span class="territory-guide-badge" aria-hidden="true">?</span>
+            ${translateText("quick_play.guide_button")}
+          </button>
+        </div>
       </div>
+      ${
+        this.showingGuide
+          ? html`<div
+              class="territory-guide-backdrop"
+              data-quick-guide-backdrop
+              @click=${(e: MouseEvent) => {
+                if (e.target === e.currentTarget) void this.closeQuickGuide();
+              }}
+            >
+              <div
+                class="territory-guide-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label=${translateText("quick_play.guide_title")}
+                data-quick-guide-modal
+              >
+                <div class="territory-guide-head">
+                  <h3>${translateText("quick_play.guide_title")}</h3>
+                  <button
+                    type="button"
+                    class="territory-guide-close"
+                    data-quick-guide-close
+                    aria-label=${translateText("quick_play.guide_close")}
+                    @click=${() => this.closeQuickGuide()}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div class="territory-guide-body">
+                  ${renderQuickMechanicsList()}
+                </div>
+              </div>
+            </div>`
+          : nothing
+      }
     </section>`;
+  }
+
+  private async openQuickGuide() {
+    this.showingGuide = true;
+    await this.updateComplete;
+    this.querySelector<HTMLElement>("[data-quick-guide-close]")?.focus({
+      preventScroll: true,
+    });
+  }
+
+  private async closeQuickGuide() {
+    this.showingGuide = false;
+    await this.updateComplete;
+    this.querySelector<HTMLElement>("[data-quick-guide-open]")?.focus({
+      preventScroll: true,
+    });
   }
 
   private async toggleMapList() {
