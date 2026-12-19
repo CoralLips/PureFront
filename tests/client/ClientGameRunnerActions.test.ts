@@ -241,7 +241,7 @@ describe("left click", () => {
 });
 
 describe("quick play", () => {
-  it("keeps repeated clicks, a map drag and a guard stroke distinct from pointer to order", async () => {
+  it("keeps repeated clicks, map drags, and single-click own-land rallies distinct from pointer to order", async () => {
     vi.useFakeTimers();
     const canvas = document.createElement("canvas");
     const { runner, eventBus, gameView, myPlayer, uiState } = makeRunner({
@@ -298,17 +298,22 @@ describe("quick play", () => {
       expect(drag).toHaveBeenCalledOnce();
       expect(orders).toHaveLength(2);
 
+      // Holding and dragging on own land still pans the map cleanly (no long-press guard ring).
       pointer("pointerdown", 40);
       vi.advanceTimersByTime(400);
       pointer("pointermove", 62);
       vi.advanceTimersByTime(100);
       pointer("pointerup", 73);
       vi.advanceTimersByTime(500);
-      expect(drag).toHaveBeenCalledOnce();
+      expect(drag).toHaveBeenCalledTimes(2);
+      expect(orders).toHaveLength(2);
+
+      // Clean click on own land dispatches a rally immediately.
+      pointer("pointerdown", 40);
+      pointer("pointerup", 40);
+      await vi.advanceTimersByTimeAsync(0);
       expect(orders.slice(2)).toEqual([
-        new SendAttackIntentEvent("me", 50, 40 as TileRef, 100, "start"),
-        new SendAttackIntentEvent("me", 50, 62 as TileRef, 100, "move"),
-        new SendAttackIntentEvent("me", 50, 73 as TileRef, 100, "move"),
+        new SendAttackIntentEvent("me", 50, 40 as TileRef, 100),
       ]);
     } finally {
       runner.stop();

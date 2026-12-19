@@ -999,7 +999,9 @@ export class ClientGameRunner {
   }
 
   public start() {
-    this.soundManager.playBackgroundMusic();
+    if (!this.lobby.quickPlay) {
+      this.soundManager.playBackgroundMusic();
+    }
     console.log("starting client game");
 
     this.isActive = true;

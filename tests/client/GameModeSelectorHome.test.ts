@@ -362,6 +362,59 @@ describe("standalone untimed quick play", () => {
     control("start").click();
     expect(quick).not.toHaveBeenCalled();
   });
+
+  it("toggles homepage language between zh-CN and en via the compact pill", async () => {
+    const language = Object.assign(document.createElement("lang-selector"), {
+      currentLang: "zh-CN",
+      translations: Object.fromEntries(
+        Object.entries(zh.quick_play).map(([k, v]) => [`quick_play.${k}`, v]),
+      ),
+    });
+    document.body.append(language);
+    const events: string[] = [];
+    const onSelect = (e: Event) => {
+      events.push((e as CustomEvent<{ lang: string }>).detail.lang);
+    };
+    window.addEventListener("language-selected", onSelect);
+    try {
+      await mount(true);
+      const zhBtn = selector.querySelector<HTMLButtonElement>(
+        '[data-quick-lang="zh-CN"]',
+      )!;
+      const enBtn = selector.querySelector<HTMLButtonElement>(
+        '[data-quick-lang="en"]',
+      )!;
+      expect(selector.querySelector("h1")?.textContent).toBe("极简战线");
+      expect(zhBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(enBtn.getAttribute("aria-pressed")).toBe("false");
+
+      // Clicking already-active language does nothing.
+      zhBtn.click();
+      expect(events).toEqual([]);
+
+      // Clicking EN emits language-selected for English.
+      enBtn.click();
+      expect(events).toEqual(["en"]);
+
+      // Simulate LangSelector applying English and requesting re-render.
+      language.currentLang = "en";
+      language.translations = Object.fromEntries(
+        Object.entries(en.quick_play).map(([k, v]) => [`quick_play.${k}`, v]),
+      );
+      selector.requestUpdate();
+      await selector.updateComplete;
+
+      expect(selector.querySelector("h1")?.textContent).toBe("PureFront");
+      expect(zhBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(enBtn.getAttribute("aria-pressed")).toBe("true");
+
+      zhBtn.click();
+      expect(events).toEqual(["en", "zh-CN"]);
+    } finally {
+      window.removeEventListener("language-selected", onSelect);
+      language.remove();
+    }
+  });
 });
 
 describe("shared room actions and compact room browser", () => {

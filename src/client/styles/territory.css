@@ -234,19 +234,79 @@ territory-preview canvas {
   width: min(100%, 435px);
   justify-self: center;
 }
+.territory-brand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.territory-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #79b8de;
+}
+.territory-brand-mark {
+  width: 8px;
+  height: 8px;
+  background: #58caff;
+  box-shadow: 0 0 0 2px #144363;
+  flex-shrink: 0;
+}
+.territory-lang-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 2px solid #4a7da1;
+  border-radius: 2px;
+  background: #0d2134;
+  box-shadow: 3px 3px 0 #050f19;
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.territory-home .territory-lang-toggle button {
+  min-width: 34px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 1px;
+  background: transparent;
+  color: #8eb3cc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+.territory-home .territory-lang-toggle button:hover:not([aria-pressed="true"]) {
+  color: #e6f5ff;
+  background: #14324c;
+}
+.territory-home .territory-lang-toggle button[aria-pressed="true"] {
+  background: #1496df;
+  color: #ffffff;
+}
 .territory-launch h1 {
-  margin: 0 0 clamp(16px, 2.2vw, 30px);
+  margin: 0 0 clamp(14px, 1.8vw, 24px);
   font-size: clamp(40px, 4.5vw, 66px);
   font-weight: 750;
-  line-height: 1.08;
+  line-height: 1.06;
   letter-spacing: 0.025em;
   text-wrap: balance;
 }
 .territory-rule {
+  margin: 0;
   font-size: clamp(14px, 1.06vw, 17px);
-  line-height: 1.8;
+  line-height: 1.75;
   color: #c6dced;
   text-wrap: pretty;
+}
+.territory-rule + .territory-rule {
+  margin-top: 2px;
 }
 .territory-launch username-input {
   display: block;
@@ -345,6 +405,9 @@ territory-preview canvas {
   }
   .territory-launch {
     width: 100%;
+  }
+  .territory-brand-bar {
+    margin-bottom: 8px;
   }
   .territory-launch h1 {
     font-size: 31px;

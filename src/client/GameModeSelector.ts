@@ -728,10 +728,29 @@ export class GameModeSelector extends LitElement {
       </div>`;
   }
 
+  private activeQuickLang(): "zh-CN" | "en" {
+    const langEl = document.querySelector("lang-selector") as {
+      currentLang?: string;
+    } | null;
+    const raw =
+      langEl?.currentLang ??
+      localStorage.getItem("lang") ??
+      (typeof navigator !== "undefined" ? navigator.language : "en");
+    return raw.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+  }
+
+  private setQuickLang(lang: "zh-CN" | "en") {
+    if (this.activeQuickLang() === lang) return;
+    window.dispatchEvent(
+      new CustomEvent("language-selected", { detail: { lang } }),
+    );
+  }
+
   private renderTerritoryHome() {
     const map = this.quickMap;
     const name = getMapName(map) ?? map;
     const busy = this.launchingSolo;
+    const lang = this.activeQuickLang();
     const recommended = quickOpponentCount(map);
     const count =
       this.quickOpponents === "default" ? recommended : this.quickOpponents;
@@ -885,6 +904,35 @@ export class GameModeSelector extends LitElement {
         </div>
       </div>
       <div class="territory-launch">
+        <div class="territory-brand-bar">
+          <span class="territory-eyebrow">
+            <span class="territory-brand-mark" aria-hidden="true"></span>
+            ${translateText("quick_play.brand_sub")}
+          </span>
+          <div
+            class="territory-lang-toggle"
+            role="group"
+            data-quick-lang-toggle
+            aria-label=${translateText("quick_play.lang_switch_label")}
+          >
+            <button
+              type="button"
+              data-quick-lang="zh-CN"
+              aria-pressed=${lang === "zh-CN"}
+              @click=${() => this.setQuickLang("zh-CN")}
+            >
+              中
+            </button>
+            <button
+              type="button"
+              data-quick-lang="en"
+              aria-pressed=${lang === "en"}
+              @click=${() => this.setQuickLang("en")}
+            >
+              EN
+            </button>
+          </div>
+        </div>
         <h1>${translateText("quick_play.title")}</h1>
         <p class="territory-rule">
           ${translateText("quick_play.goal", { count })}

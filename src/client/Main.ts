@@ -399,9 +399,12 @@ class Client {
     ]).then(
       ([{ audioMixer, initAudioMixer }, { startMenuMusic }]) => {
         if (audioMixer() === null) {
-          startMenuMusic(initAudioMixer(this.userSettings), {
-            gameInProgress: this.menuTornDown,
-          });
+          const mixer = initAudioMixer(this.userSettings);
+          if (!isTerritoryHome()) {
+            startMenuMusic(mixer, {
+              gameInProgress: this.menuTornDown,
+            });
+          }
         }
       },
       (err) => console.error("Menu audio failed to load:", err),
@@ -524,12 +527,14 @@ class Client {
     await customElements.whenDefined("mobile-nav-bar");
     await customElements.whenDefined("desktop-nav-bar");
 
-    const openFrontFont = new FontFace(
-      "OpenFront",
-      `url(${assetUrl("fonts/OpenFront.ttf")})`,
-    );
-    document.fonts.add(openFrontFont);
-    openFrontFont.load().catch(() => {});
+    if (!isTerritoryHome()) {
+      const openFrontFont = new FontFace(
+        "OpenFront",
+        `url(${assetUrl("fonts/OpenFront.ttf")})`,
+      );
+      document.fonts.add(openFrontFont);
+      openFrontFont.load().catch(() => {});
+    }
 
     // The tagged version only, so a player's version reads the same across web
     // and Steam. The build's full identity -- the commit on an untagged build,
