@@ -619,9 +619,38 @@ export class FlowField {
         });
       }
       for (const bank of banks.values()) {
-        const { base, local } = bank.projection!;
-        for (const [t, extra] of local)
-          pixels[t] = encodeDensityRatio((base + extra) / mean);
+        const { base, local, holds } = bank.projection!;
+        const activeHolds = holds.filter(
+          (h) => h.reserve > 0 && h.tiles.size > 0,
+        );
+        if (!activeHolds.length) {
+          for (const [t, extra] of local)
+            pixels[t] = encodeDensityRatio((base + extra) / mean);
+          continue;
+        }
+        const meta = activeHolds.map((h) => ({
+          h,
+          flat: h.reserve / h.tiles.size,
+          ax: this.map.x(h.anchorTile),
+          ay: this.map.y(h.anchorTile),
+          invR2: 1 / Math.max(9, h.tiles.size / Math.PI),
+        }));
+        for (const [t, extra] of local) {
+          let adjusted = extra;
+          const tx = this.map.x(t);
+          const ty = this.map.y(t);
+          for (let i = 0; i < meta.length; i++) {
+            const m = meta[i];
+            if (!m.h.tiles.has(t)) continue;
+            const dx = tx - m.ax;
+            const dy = ty - m.ay;
+            const norm = Math.min(1, (dx * dx + dy * dy) * m.invR2);
+            // Smooth radial feather so rallies read like pooled water instead of a hard stamped circle.
+            const falloff = (1 - norm) * (1 - norm) * 0.88 + 0.12;
+            adjusted += m.flat * (falloff - 1);
+          }
+          pixels[t] = encodeDensityRatio((base + Math.max(0, adjusted)) / mean);
+        }
       }
     }
     this.dirtyView = false;

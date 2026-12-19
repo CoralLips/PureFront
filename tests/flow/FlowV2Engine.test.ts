@@ -1154,9 +1154,15 @@ describe("FlowV2 spatial troop flow engine", () => {
     const beforeStep = even.west.numTilesOwned();
     for (const board of [even, threeToOne, fiveToOne]) board.tick();
     expect(even.west.numTilesOwned()).toBeGreaterThanOrEqual(beforeStep);
-    // Uniform regional backing gives all 200 lanes identical pressure.
+    // Uniform regional backing gives all 200 lanes identical pressure (flat straight line).
+    const rowsAdvanced = Math.floor(
+      (threeToOne.west.numTilesOwned() - 20_000) / 200,
+    );
+    expect(rowsAdvanced).toBeGreaterThanOrEqual(20);
     const front = Array.from({ length: 200 }, (_, y) =>
-      [114, 115].map((x) => threeToOne.g.ownerID(threeToOne.tile(x, y))),
+      [99 + rowsAdvanced, 100 + rowsAdvanced].map((x) =>
+        threeToOne.g.ownerID(threeToOne.tile(x, y)),
+      ),
     );
     expect(
       front.every(
@@ -1165,8 +1171,10 @@ describe("FlowV2 spatial troop flow engine", () => {
           next === threeToOne.east.smallID(),
       ),
     ).toBe(true);
-    expect(threeToOne.west.numTilesOwned() - 20000).toBe(3000);
-    expect(fiveToOne.west.numTilesOwned() - 20000).toBeGreaterThan(3000 * 1.15);
+    expect(threeToOne.west.numTilesOwned() - 20_000).toBe(rowsAdvanced * 200);
+    expect(fiveToOne.west.numTilesOwned() - 20_000).toBeGreaterThan(
+      (threeToOne.west.numTilesOwned() - 20_000) * 1.15,
+    );
     even.assertConserved();
     threeToOne.assertConserved();
     fiveToOne.assertConserved();

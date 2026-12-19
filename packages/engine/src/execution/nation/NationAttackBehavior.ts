@@ -215,7 +215,7 @@ export class NationAttackBehavior extends AiAttackBehavior {
     if (flowV2 && tactic === "Counter")
       this.counterAnchor = { enemyID: enemy.smallID(), rally, budget };
     if (flank === undefined) return true;
-    const flankFocus = tactic === "Breaker" ? 100 : 50;
+    const flankFocus = tactic === "Breaker" ? 100 : flowV2 ? 80 : 50;
     if (flowV2) {
       this.sendFlowCounter(
         { enemy, tile: flank, strength: flankFocus, budget },

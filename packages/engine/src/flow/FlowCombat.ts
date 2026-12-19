@@ -13,13 +13,13 @@ import type { Contact as FrontContact, Front } from "./FlowTransport";
 import { WildernessWave, wildernessTilesPerTick } from "./FlowWilderness";
 
 const MAX_WILDERNESS_SUBWAVES = 3;
-const MAX_COMBAT_SUBWAVES = 3;
+const MAX_COMBAT_SUBWAVES = 4;
 const FRONT_BACKING_DEPTH = 4;
 const ENGAGE_FRACTION = 0.04;
 const MAX_MARCH_CARRY = terrainResistance(TerrainType.Mountain);
 const MIN_COST = landOccupationCost(TerrainType.Plains);
 // Only the stationary part of a defending force benefits from cover.
-const CLASH_RATE = 0.5;
+const CLASH_RATE = 0.58;
 const ASSAULT_RATE = 0.35;
 const HOLDING_ADVANTAGE = 1.3;
 
@@ -40,8 +40,8 @@ function terrainResistance(terrain: TerrainType) {
   return terrain === TerrainType.Plains
     ? 1
     : terrain === TerrainType.Highland
-      ? 1.2
-      : 1.45;
+      ? 1.25
+      : 1.75;
 }
 
 // Stationary troops absorb pressure. Opposing columns also cancel forward
@@ -50,16 +50,20 @@ function advanceSpeed(force: number, home: number, reverse: number) {
   const denom = force + home + 1.25 * reverse;
   if (denom <= 0) return 0;
   const share = Math.max(0, force - reverse) / denom;
-  if (share <= 0.16) return 0;
-  // Crisp underdog resistance ramp (<0.40) into the exact 2-row breakthrough curve:
-  // - Outnumbered 1:3 (0.25): ~0.045 px/tick (brick wall)
-  // - Outnumbered 1:2 (0.33): ~0.15 px/tick (heavily resisted)
-  // - Fortified hold drops 1:1 attacker into <0.25 wall (~0.04 px/tick)
-  // - 2:1 sweeps briskly (~0.66), 4:1-10:1 tears open 1.05-2.00 px/tick breaches
-  const damp = Math.min(1, (share - 0.16) / 0.2);
-  const assault = 1.1 * share * share * (2 - share) * damp;
-  const t = Math.max(0, Math.min(1, (share - 0.65) / 0.25));
-  return assault + (2 - assault) * t * t * (0.4 + 0.6 * t * t * t);
+  // Physics-first high-dynamic-range tactical curve:
+  // - Outnumbered <= 1:3 (0.22-0.25): 0 (brick wall while taking casualties)
+  // - Outnumbered 1:2 (0.33): ~0.009 px/tick (wall)
+  // - Equal 1:1 (0.50): ~0.13 px/tick (~1.3 px/s heavy grind; any hold/counter halts to 0)
+  // - 1.5:1 (0.60): ~0.45 px/tick (steady pressure)
+  // - 2:1 (0.67): ~1.24 px/tick (12 px/s crisp flat sweep — ~10x faster than 1:1)
+  // - 3:1 (0.75): ~2.48 px/tick (25 px/s breakthrough — ~19x faster than 1:1)
+  // - 5:1+ (0.83+): ~3.42-3.60 px/tick (35 px/s surgical breach tear across 4 subwaves)
+  if (share <= 0.22) return 0;
+  const u = (share - 0.22) / 0.78;
+  const grind = 2.8 * u * u * u;
+  const t = Math.max(0, Math.min(1, (share - 0.56) / 0.34));
+  const rout = 3.55 * t * t * (3 - 2 * t);
+  return Math.min(3.6, grind + rout * (1 - grind / 3.8));
 }
 
 /** Sample the front, balance losses, then pay for captures before changing any owners. */
@@ -390,7 +394,7 @@ export class FlowCombat {
       let guarded = false;
       for (const h of holds) {
         if (!h.tiles.has(dst)) continue;
-        holdLine += (h.reserve * 3.0) / Math.max(4, Math.sqrt(h.tiles.size));
+        holdLine += (h.reserve * 4.0) / Math.max(4, Math.sqrt(h.tiles.size));
         guarded ||= h.reserve > 0;
       }
       // Guarded lines fight from prepared cover, giving a crisp tactical barrier.
@@ -477,7 +481,7 @@ export class FlowCombat {
         for (const h of holds) {
           if (!h.tiles.has(dst)) continue;
           const hLine =
-            (h.reserve * 3.0) / Math.max(4, Math.sqrt(h.tiles.size));
+            (h.reserve * 4.0) / Math.max(4, Math.sqrt(h.tiles.size));
           holdLoss.set(
             h,
             (holdLoss.get(h) ?? 0) + totalDefLoss * (hLine / home),

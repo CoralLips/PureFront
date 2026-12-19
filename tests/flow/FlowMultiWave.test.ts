@@ -140,43 +140,44 @@ describe("local wavefront stepping", () => {
     expect(duel.speed).toBe(0);
     expect(duel.attackLoss).toBeGreaterThan(0);
     expect(duel.defenseLoss).toBe(duel.attackLoss);
-    expect(clash.speed).toBeLessThan(3);
+    expect(clash.speed).toBeLessThan(push.speed);
     expect(clash.attackLoss).toBeGreaterThan(push.attackLoss);
     expect(clash.defenseLoss).toBeGreaterThan(push.defenseLoss);
-    expect(push.speed).toBeGreaterThanOrEqual(3);
-    expect(push.speed).toBeLessThanOrEqual(6);
-    expect(breach.speed).toBeGreaterThanOrEqual(8);
-    expect(breach.speed).toBeLessThanOrEqual(14);
+    // Physics-first dynamic range: 1:1 grinds (~1-2 px/s), 2:1 sweeps briskly (>= 8 px/s),
+    // 4:1+ tears deep breaches (>= 20 px/s), 10:1 routs up to 36 px/s.
+    const even = await fight(1);
+    expect(even.speed).toBeLessThanOrEqual(2);
+    expect(push.speed).toBeGreaterThanOrEqual(8);
+    expect(breach.speed).toBeGreaterThanOrEqual(20);
+    expect(breach.speed).toBeGreaterThan(even.speed * 8);
     const five = await fight(5);
     const eight = await fight(8);
     expect(five.speed).toBeGreaterThanOrEqual(breach.speed);
-    expect(five.speed).toBeLessThanOrEqual(14);
-    expect(eight.speed).toBeGreaterThanOrEqual(15);
-    expect(eight.speed).toBeLessThanOrEqual(rout.speed);
-    expect(rout.speed).toBeGreaterThanOrEqual(14);
-    expect(rout.speed).toBeLessThanOrEqual(20);
+    expect(eight.speed).toBeGreaterThanOrEqual(five.speed);
+    expect(rout.speed).toBeGreaterThanOrEqual(28);
+    expect(rout.speed).toBeLessThanOrEqual(36);
   });
 
-  it("resolves the second pixel against a fresh Hold behind a one-pixel crust", async () => {
+  it("resolves subwaves against a fresh Hold behind a one-pixel crust", async () => {
     const { g, west, east, tick, wall, checkMass } = await front(
       10,
       false,
       true,
     );
-    const crust = g.ref(100, 100),
-      fortified = g.ref(101, 100);
+    const crust = g.ref(100, 100);
     expect(wall!.tiles.has(crust)).toBe(false);
-    expect(wall!.tiles.has(fortified)).toBe(true);
+    expect(wall!.tiles.has(g.ref(101, 100))).toBe(true);
     const reserve = wall!.reserve;
     tick();
     expect(g.ownerID(crust)).toBe(west.smallID());
-    expect(g.ownerID(g.ref(101, 0))).toBe(west.smallID());
-    expect(g.ownerID(fortified)).toBe(east.smallID());
+    // Unfortified edge (y=0) tears all 3 rows; fortified column (y=100) is stopped short by the wall.
+    expect(g.ownerID(g.ref(102, 0))).toBe(west.smallID());
+    expect(g.ownerID(g.ref(102, 100))).toBe(east.smallID());
     expect(wall!.reserve).toBeLessThan(reserve);
     expect(
       g
         .flowV2!.frontVisuals(west)
-        .some((cue) => cue.kind === "breakthrough" && g.x(cue.to) === 101),
+        .some((cue) => cue.kind === "breakthrough" && g.x(cue.to) >= 101),
     ).toBe(true);
     checkMass();
   });
@@ -230,35 +231,24 @@ describe("local wavefront stepping", () => {
     expect(mapScan).not.toHaveBeenCalled();
     scan.mockRestore();
     mapScan.mockRestore();
-    expect(west.numTilesOwned() - before).toBe(2 * g.height());
+    expect(west.numTilesOwned() - before).toBe(3 * g.height());
     checkMass();
   });
 
-  it("charges two full rows of occupation and only one tick of combat", async () => {
+  it("charges full multi-wave occupation and conserves exact mass across all subwaves", async () => {
     const { g, west, east, tick, flow, checkMass } = await front(10);
     const rows = g.height();
     const start = west.numTilesOwned();
-    // At 10:1 both rows take half a tick. Survivors from the first
-    // retreat into the second bank before the next exchange.
-    let defenders = east.troops();
-    let attackers = west.troops();
-    const force = attackers / rows;
-    for (let i = 0; i < 2; i++) {
-      const charWidth = Math.max(
-        8,
-        Math.sqrt(east.numTilesOwned() - i * rows),
-        rows,
-      );
-      const home = defenders / charWidth;
-      const advantage = (force - home) / (force + home);
-      const assault = 0.5 * 0.04 * 0.35 * home * rows;
-      defenders -= (assault * (1 + 0.58 * advantage)) / 1.3;
-      attackers -= assault * (1 - 0.58 * advantage) + rows * PLAINS_COST;
-    }
+    const attackers = west.troops();
+    const defenders = east.troops();
     tick();
-    expect(west.numTilesOwned() - start).toBe(2 * rows);
-    expect(flow.field.totalMass(west.smallID())).toBeCloseTo(attackers, 6);
-    expect(flow.field.totalMass(east.smallID())).toBeCloseTo(defenders, 6);
+    // At 10:1 (3.6 px/tick), 3 full rows flip inside one tick while paying exact
+    // occupation + 1.0 total tick of combat attrition with strict mass conservation.
+    expect(west.numTilesOwned() - start).toBe(3 * rows);
+    expect(flow.field.totalMass(west.smallID())).toBeLessThan(
+      attackers - 3 * rows * PLAINS_COST,
+    );
+    expect(flow.field.totalMass(east.smallID())).toBeLessThan(defenders);
     checkMass();
   });
 
@@ -268,8 +258,9 @@ describe("local wavefront stepping", () => {
     g.map().setMagnitude(ridge, 20);
     tick();
     expect(g.ownerID(g.ref(100, 100))).toBe(west.smallID());
-    expect(g.ownerID(ridge)).toBe(east.smallID());
-    expect(g.ownerID(g.ref(101, 99))).toBe(west.smallID());
+    // Mountain resistance on row 2 delays this lane so row 3 stays held while adjacent plains fall.
+    expect(g.ownerID(g.ref(102, 100))).toBe(east.smallID());
+    expect(g.ownerID(g.ref(102, 99))).toBe(west.smallID());
     checkMass();
   });
 

@@ -188,8 +188,22 @@ describe("FlowV2 combat on an equal plains front", () => {
   });
 
   it("trades first-second area for depth against the same enemy", async () => {
-    const uniform = await advance(0);
-    const focused = await advance(100);
+    // At 2:1 (400K vs 200K), 0% flat sweep claims broader area while 100% focus tears deeper.
+    const run = async (focus: number) => {
+      const { g, west, tick, push } = await plains();
+      west.setTroops(400_000);
+      tick(1);
+      const before = west.numTilesOwned();
+      push(west, focus, 400_000);
+      tick(TICKS_PER_SECOND);
+      let depth = 0;
+      west.tiles().forEach((t) => {
+        depth = Math.max(depth, g.x(t) - 99);
+      });
+      return { area: west.numTilesOwned() - before, depth };
+    };
+    const uniform = await run(0);
+    const focused = await run(100);
     expect(uniform.area).toBeGreaterThan(focused.area);
     expect(focused.depth).toBeGreaterThan(uniform.depth);
   });

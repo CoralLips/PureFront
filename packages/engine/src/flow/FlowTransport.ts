@@ -103,10 +103,10 @@ export function contacts(
   }
 
   // Concentration selects a continuous band of the real frontier. For enemy
-  // combat, 100% focus forms a sharp surgical spearhead (8-20px half-width);
+  // combat, 100% focus forms a razor-sharp spearhead (5-12px half-width);
   // 0% sweeps evenly across the entire shared border.
   const reach = targetID
-    ? Math.max(8, Math.min(20, Math.sqrt(dir.budgetInitial / 450)))
+    ? Math.max(5, Math.min(12, Math.sqrt(dir.budgetInitial / 1500)))
     : Math.max(8, Math.min(24, Math.sqrt(dir.budgetInitial / 600))) *
       (dir.arrived ? 2 : 1);
   // Compute the distance once, using only deterministic arithmetic.

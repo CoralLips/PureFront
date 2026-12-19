@@ -394,8 +394,8 @@ describe("resolved quick-play fronts", () => {
     expect(flow.frontVisuals(west)).toContainEqual({ ...cue, attacking: true });
   });
 
-  it("requires a second paid forward step on a 5:1 push", async () => {
-    const { g, flow, west, east, tick } = await battle(5);
+  it("requires a second paid forward step on a 2.2:1 push", async () => {
+    const { g, flow, west, east, tick } = await battle(2.2);
     flow.issuePush(west, east.smallID(), west.troops());
     tick();
     expect(g.owner(g.ref(100, 100))).toBe(west);
