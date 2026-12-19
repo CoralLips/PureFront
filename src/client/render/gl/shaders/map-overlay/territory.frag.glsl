@@ -177,20 +177,20 @@ void main() {
     density = smoothTroopDensity(tc, owner);
   }
   if (density > 0.0) {
-    // Clean, unified water-depth shading:
-    // 1.0x (128) keeps exact original palette color; dense regions deepen cleanly
-    // with richer saturation; thinned regions gently lighten without dots or stripes.
+    // Smooth, luminous water-depth shading:
+    // 1.0x (128) keeps exact original palette color; dense regions deepen into
+    // rich saturated pigment (never charred black craters); thinned rear lifts gently.
     float delta = (max(1.0, density * 255.0) - 128.0) / 127.0;
-    float mag = clamp((abs(delta) - 0.015) / 0.48, 0.0, 1.0);
-    float d = sign(delta) * pow(mag, 0.72);
+    float mag = clamp((abs(delta) - 0.015) / 0.72, 0.0, 1.0);
+    float d = sign(delta) * pow(mag, 0.82);
     if (d > 0.0) {
       float deepen = uTroopShade.y * d;
       float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-      vec3 rich = mix(vec3(luma), color.rgb, 1.0 + 0.38 * deepen);
-      color.rgb = clamp(rich * (1.0 - 0.50 * deepen), 0.0, 1.0);
+      vec3 rich = mix(vec3(luma), color.rgb, 1.0 + 0.60 * deepen);
+      color.rgb = clamp(rich * (1.0 - 0.40 * deepen), 0.0, 1.0);
     } else if (d < 0.0) {
       float thin = uTroopShade.z * (-d);
-      color.rgb = mix(color.rgb, mix(color.rgb, vec3(0.96, 0.98, 1.0), 0.62), thin);
+      color.rgb = mix(color.rgb, mix(color.rgb, vec3(0.96, 0.98, 1.0), 0.56), thin);
     }
   }
 

@@ -1,4 +1,5 @@
 import type { TileRef } from "@openfront/engine-api/game/GameMap";
+import { PlayerType } from "@openfront/engine-api/game/GameTypes";
 import { pow } from "@openfront/engine-lib/DetMath";
 import type { Player } from "../game/Game";
 import type { HoldDirective, PushDirective } from "./FlowDirectives";
@@ -7,7 +8,8 @@ import type { FlowField, Region } from "./FlowField";
 export const FLOW_MAX_HOLD_DENSITY_RATIO = 4;
 const GATHER_TICKS = 4;
 const RELEASE_TICKS = 30;
-const COMBAT_GLOW_FALLOFF = [1, 0.72, 0.48, 0.28] as const;
+const HUMAN_COMBAT_GLOW_FALLOFF = [1, 0.82, 0.64, 0.46, 0.3, 0.16] as const;
+const AI_COMBAT_GLOW_FALLOFF = [1, 0.72, 0.48, 0.28] as const;
 const WILDERNESS_GLOW_FALLOFF = [1, 0.58] as const;
 
 export interface Contact {
@@ -75,7 +77,13 @@ export function contacts(
   if (source !== undefined && map.ownerID(source) !== ownerID) return [];
   const targetID = dir.targetID;
   const directions = new Map<TileRef, number>();
-  const raw: { src: TileRef; dst: TileRef; dist: number }[] = [];
+  const raw: {
+    src: TileRef;
+    dst: TileRef;
+    dist: number;
+    radialGap: number;
+    wrap: number;
+  }[] = [];
   let minDist = Infinity;
 
   const group = edges.get(targetID);
@@ -87,7 +95,7 @@ export function contacts(
     const dy = dir.aimTile !== undefined ? map.y(dst) - dir.aimY : 0;
     const dist = dir.aimTile !== undefined ? Math.sqrt(dx * dx + dy * dy) : 0;
     if (dist < minDist) minDist = dist;
-    raw.push({ src, dst, dist });
+    raw.push({ src, dst, dist, radialGap: 0, wrap: 0 });
     if (targetID) directions.set(src, (directions.get(src) ?? 0) + 1);
   }
 
@@ -108,9 +116,9 @@ export function contacts(
   //   so separation equals exact Euclidean distance from the closest contact,
   //   keeping 100% focus a razor-sharp 5-12px spearhead invariant to click depth.
   // - Inside the tangent hyperplane (concave bays, C-shapes, O-ring encirclements
-  //   wrapping around the click): proj < minDist, smoothly switching separation
-  //   to scaled radial gap (d - minDist) so all surrounding sides collapse inward
-  //   simultaneously toward the clicked center like a gravity well.
+  //   wrapping around the click): proj < minDist switches smoothly to a true
+  //   long-tail inverse-square gravity well (no 12px hard cutoff), so asymmetric
+  //   real-map encirclements pull all surrounding sides inward by proximity.
   const reach = targetID
     ? Math.max(5, Math.min(12, Math.sqrt(dir.budgetInitial / 1500)))
     : Math.max(8, Math.min(24, Math.sqrt(dir.budgetInitial / 600))) *
@@ -118,26 +126,26 @@ export function contacts(
   // Compute the distance once, using only deterministic arithmetic.
   let span = reach;
   for (const c of raw) {
+    const radialGap = Math.max(0, c.dist - minDist);
+    c.radialGap = radialGap;
     if (!focus) {
       c.dist = 0;
     } else if (dir.arrived || !hasDirection) {
-      c.dist = Math.max(0, c.dist - minDist);
+      c.dist = radialGap;
     } else {
       const cx = map.x(c.dst);
       const cy = map.y(c.dst);
       const proj = (cx - dir.aimX) * nearUx + (cy - dir.aimY) * nearUy;
+      const nearDist = Math.sqrt((cx - nearX) ** 2 + (cy - nearY) ** 2);
       if (proj >= minDist) {
-        c.dist = Math.sqrt((cx - nearX) ** 2 + (cy - nearY) ** 2);
+        c.dist = nearDist;
       } else {
-        const radialGap = Math.max(0, c.dist - minDist);
-        const wrap = Math.min(1, (minDist - proj) / Math.max(1, minDist * 0.5));
-        const smooth = wrap * wrap * (3 - 2 * wrap);
-        if (smooth >= 1) {
-          c.dist = radialGap * 0.75;
-        } else {
-          const nearDist = Math.sqrt((cx - nearX) ** 2 + (cy - nearY) ** 2);
-          c.dist = nearDist + smooth * (radialGap * 0.75 - nearDist);
-        }
+        const w = Math.min(1, (minDist - proj) / Math.max(1, minDist * 0.5));
+        const smooth = w * w * (3 - 2 * w);
+        c.wrap = smooth;
+        c.dist = targetID
+          ? nearDist
+          : nearDist + smooth * (radialGap * 0.75 - nearDist);
       }
     }
     span = Math.max(span, c.dist);
@@ -150,18 +158,30 @@ export function contacts(
       : reach +
         Math.sqrt(map.width() ** 2 + map.height() ** 2) *
           (spread * spread) ** 2;
+  const gravScale = Math.max(14, reach * 1.8) + spread * 48;
   let totalWeight = 0;
-  for (const { src, dst, dist: separation } of raw) {
-    if (separation > width) continue;
+  for (const { src, dst, dist: separation, radialGap, wrap } of raw) {
     // A corner shares one source pixel across its outgoing edges. The
     // compact kernel reaches zero with zero slope at the edge of the band.
     let weight: number;
     if (targetID) {
-      const distanceSquared = (separation / width) ** 2;
-      weight = (1 - distanceSquared ** 2) ** 2 / directions.get(src)!;
-      if (!weight) continue;
+      let flatWeight = 0;
+      if (separation <= width) {
+        const distanceSquared = (separation / width) ** 2;
+        flatWeight = (1 - distanceSquared ** 2) ** 2;
+      }
+      if (wrap > 0) {
+        const gravWeight = 1 / (1 + (radialGap / gravScale) ** 2);
+        weight =
+          (flatWeight + wrap * (gravWeight - flatWeight)) /
+          directions.get(src)!;
+      } else {
+        weight = flatWeight / directions.get(src)!;
+      }
+      if (!(weight > 1e-6)) continue;
       totalWeight += weight;
     } else {
+      if (separation > width) continue;
       weight = 1 - focus + focus / (1 + (separation / (reach * 0.6)) ** 2);
     }
     result.push({
@@ -216,8 +236,11 @@ export function projectRegion(
   const cap = (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean;
   let base = bank.mass / bank.tiles;
   for (const h of holds) {
-    for (const t of h.tiles)
-      local.set(t, (local.get(t) ?? 0) + h.reserve / h.tiles.size);
+    if (h.reserve <= 0 || !(h.weightSum > 0)) continue;
+    const scale = h.reserve / h.weightSum;
+    for (const [t, w] of h.weights) {
+      local.set(t, (local.get(t) ?? 0) + w * scale);
+    }
   }
 
   const { map, topo } = field;
@@ -252,7 +275,9 @@ export function projectRegion(
     }
     if (bonus > 0 && frontier.length > 0) {
       const falloff = d.targetID
-        ? COMBAT_GLOW_FALLOFF
+        ? player.type?.() === PlayerType.Human
+          ? HUMAN_COMBAT_GLOW_FALLOFF
+          : AI_COMBAT_GLOW_FALLOFF
         : WILDERNESS_GLOW_FALLOFF;
       for (let ring = 1; ring < falloff.length; ring++) {
         const ringBonus = bonus * falloff[ring];
@@ -316,11 +341,13 @@ export class FlowTransport {
   setHoldTarget(h: HoldDirective) {
     const bank = this.field.region(h.ownerID, h.anchorTile);
     const { mean } = localOrders(this.field, h.ownerID, bank);
+    const effectiveArea =
+      h.maxWeight > 0 ? h.weightSum / h.maxWeight : h.tiles.size;
     // Keep 5% headroom below the hard 4x safety clamp so distant combat
     // casualties do not trim unrelated holds.
     h.targetReserve = Math.min(
       (bank.mass + h.reserve) * h.share,
-      0.95 * (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean * h.tiles.size,
+      0.95 * (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean * effectiveArea,
     );
     this.muster(h);
   }
@@ -342,21 +369,31 @@ export class FlowTransport {
     const id = h.ownerID;
     const bank = this.field.region(id, h.anchorTile);
     const { mean, holds } = localOrders(this.field, id, bank);
-    let room = (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean;
-    const other = holds.filter((o) => o !== h && o.reserve > 0);
+    if (!(h.weightSum > 0) || !(h.maxWeight > 0)) {
+      if (h.reserve > 0) this.field.adjustFree(id, bank, h.reserve);
+      h.reserve = 0;
+      return;
+    }
+    const maxExtra = (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean;
+    const other = holds.filter(
+      (o) => o !== h && o.reserve > 0 && o.weightSum > 0,
+    );
+    let capReserve = maxExtra * (h.weightSum / h.maxWeight);
     if (other.length) {
-      for (const t of h.tiles) {
-        let atTile = (FLOW_MAX_HOLD_DENSITY_RATIO - 1) * mean;
-        for (const o of other)
-          if (o.tiles.has(t)) atTile -= o.reserve / o.tiles.size;
-        room = Math.min(room, atTile);
+      for (const [t, w] of h.weights) {
+        if (!(w > 0)) continue;
+        let atTile = maxExtra;
+        for (const o of other) {
+          const ow = o.weights.get(t);
+          if (ow) atTile -= (o.reserve * ow) / o.weightSum;
+        }
+        capReserve = Math.min(
+          capReserve,
+          (Math.max(0, atTile) * h.weightSum) / w,
+        );
       }
     }
-    next = Math.min(
-      next,
-      h.reserve + bank.mass,
-      Math.max(0, room) * h.tiles.size,
-    );
+    next = Math.min(next, h.reserve + bank.mass, Math.max(0, capReserve));
     if (next !== h.reserve) this.field.adjustFree(id, bank, h.reserve - next);
     h.reserve = next;
   }

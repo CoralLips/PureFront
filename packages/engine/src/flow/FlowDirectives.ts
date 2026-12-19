@@ -31,6 +31,12 @@ export interface HoldDirective {
   readonly ownerID: number;
   anchorTile: TileRef;
   readonly tiles: Set<TileRef>;
+  /** Smooth C1 kernel weight per tile, shared by combat defense and GPU shading. */
+  readonly weights: Map<TileRef, number>;
+  /** Exact sum of weights across `tiles` for O(1) mass-conserving normalization. */
+  weightSum: number;
+  /** Maximum per-tile weight in `weights` (used for peak density capping). */
+  maxWeight: number;
   readonly cells: Set<number>;
   /** Requested reserve share in (0, 0.7]. */
   share: number;

@@ -104,22 +104,21 @@ export class FlowSupply {
 
   /**
    * Return the closest departure shore plus any opposing/flanking own banks
-   * within gravitational pull of `aim`. Enables simultaneous multi-bank pincer
-   * attacks (e.g. both ends of a bridge or disconnected islands surrounding a
-   * pocket) while keeping parallel banks across a river independent and never
-   * transferring troops across water or cuts.
+   * within gravitational pull of `aim`, each with a continuous pull factor in
+   * (0, 1]. Enables wide simultaneous multi-bank pincer attacks (e.g. both ends
+   * of a bridge, strait, or asymmetric pocket) while keeping parallel banks
+   * across a river strictly independent and never transferring troops over water.
    */
   departures(
     owner: Player,
     target: number,
     aim: TileRef,
     focus: number,
-    budgetTroops: number,
-  ): TileRef[] {
+  ): { src: TileRef; pull: number }[] {
     const labels = this.track(owner);
     if (!labels) {
       const single = this.departure(owner, target, aim);
-      return single !== undefined ? [single] : [];
+      return single !== undefined ? [{ src: single, pull: 1 }] : [];
     }
     const { map, topo } = this.field;
     const byBank = new Map<number, { src: TileRef; distSq: number }>();
@@ -139,39 +138,39 @@ export class FlowSupply {
     });
     if (byBank.size <= 1) {
       const only = byBank.values().next().value;
-      return only ? [only.src] : [];
+      return only ? [{ src: only.src, pull: 1 }] : [];
     }
     const sorted = Array.from(byBank.values()).sort(
       (a, b) => a.distSq - b.distSq || a.src - b.src,
     );
     const primary = sorted[0];
     const minDist = Math.sqrt(primary.distSq);
-    const reach = target
-      ? Math.max(5, Math.min(12, Math.sqrt(Math.max(1, budgetTroops) / 1500)))
-      : Math.max(8, Math.min(24, Math.sqrt(Math.max(1, budgetTroops) / 600)));
-    const maxGap = focus
-      ? Math.max(18, reach * 2 + (1 - focus) * 36)
-      : Infinity;
     const aimX = map.x(aim);
     const aimY = map.y(aim);
     const pDx = map.x(primary.src) - aimX;
     const pDy = map.y(primary.src) - aimY;
-    const out: TileRef[] = [primary.src];
+    const out: { src: TileRef; pull: number }[] = [
+      { src: primary.src, pull: 1 },
+    ];
+    const maxDist = minDist * 4 + 100;
+    const gravScale = Math.max(28, minDist * 1.15);
     for (let i = 1; i < sorted.length; i++) {
       const cand = sorted[i];
       const dist = Math.sqrt(cand.distSq);
-      if (dist - minDist > maxGap) continue;
-      if (dist > minDist * 2.2 + 4) continue;
+      if (focus > 0 && dist > maxDist) continue;
       if (minDist > 0.5 && dist > 0.5) {
         const cDx = map.x(cand.src) - aimX;
         const cDy = map.y(cand.src) - aimY;
         const cosTheta = (pDx * cDx + pDy * cDy) / (minDist * dist);
         // Only engage additional disconnected banks when they truly flank or
-        // oppose the primary bank around the click (angle >= ~78°). Parallel
+        // oppose the primary bank around the click (angle >= ~75°). Parallel
         // banks separated by a river remain strictly independent.
-        if (cosTheta > 0.2) continue;
+        if (cosTheta > 0.25) continue;
       }
-      out.push(cand.src);
+      const gap = Math.max(0, dist - minDist - 2);
+      const pull =
+        focus > 0 ? Math.max(0.3, 1 / (1 + (gap / gravScale) ** 2)) : 1;
+      out.push({ src: cand.src, pull });
     }
     return out;
   }

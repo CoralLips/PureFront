@@ -509,13 +509,15 @@ export class FlowField {
       this.unpackCell(c);
     }
     if (oldID > 0) {
-      // A lost guard pixel retreats with its own share via the same friendly
-      // edges as free troops. Never compress the whole reserve into one dot.
+      // A lost guard/rally pixel retreats with its exact weighted share via the
+      // same friendly edges as free troops. Never compress into one dot.
       for (const h of this.holds.get(oldID) ?? []) {
-        if (!h.tiles.has(tile)) continue;
-        const released = h.reserve / h.tiles.size;
+        const w = h.weights.get(tile);
+        if (w === undefined) continue;
+        const frac = h.weightSum > 0 ? w / h.weightSum : 0;
+        const released = h.reserve * frac;
         h.reserve -= released;
-        h.targetReserve -= h.targetReserve / h.tiles.size;
+        h.targetReserve = Math.max(0, h.targetReserve - h.targetReserve * frac);
         this.tileTroops[tile] += released;
         this.freeByPlayer.set(oldID, this.freeMass(oldID) + released);
       }
@@ -623,37 +625,9 @@ export class FlowField {
         });
       }
       for (const bank of banks.values()) {
-        const { base, local, holds } = bank.projection!;
-        const activeHolds = holds.filter(
-          (h) => h.reserve > 0 && h.tiles.size > 0,
-        );
-        if (!activeHolds.length) {
-          for (const [t, extra] of local)
-            pixels[t] = encodeDensityRatio((base + extra) / mean);
-          continue;
-        }
-        const meta = activeHolds.map((h) => ({
-          h,
-          flat: h.reserve / h.tiles.size,
-          ax: this.map.x(h.anchorTile),
-          ay: this.map.y(h.anchorTile),
-          invR2: 1 / Math.max(9, h.tiles.size / Math.PI),
-        }));
+        const { base, local } = bank.projection!;
         for (const [t, extra] of local) {
-          let adjusted = extra;
-          const tx = this.map.x(t);
-          const ty = this.map.y(t);
-          for (let i = 0; i < meta.length; i++) {
-            const m = meta[i];
-            if (!m.h.tiles.has(t)) continue;
-            const dx = tx - m.ax;
-            const dy = ty - m.ay;
-            const norm = Math.min(1, (dx * dx + dy * dy) * m.invR2);
-            // Smooth radial feather so rallies read like pooled water instead of a hard stamped circle.
-            const falloff = (1 - norm) * (1 - norm) * 0.88 + 0.12;
-            adjusted += m.flat * (falloff - 1);
-          }
-          pixels[t] = encodeDensityRatio((base + Math.max(0, adjusted)) / mean);
+          pixels[t] = encodeDensityRatio((base + extra) / mean);
         }
       }
     }

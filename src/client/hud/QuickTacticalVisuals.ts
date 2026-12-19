@@ -325,8 +325,10 @@ export class QuickPlayTacticalOverlayController implements Controller {
         createdAt: now,
       });
       const text =
-        ev.kind === "swallow" && ev.magnitude >= 100
-          ? translateText(cfg.key, { troops: renderTroops(ev.magnitude) })
+        ev.kind === "swallow"
+          ? ev.magnitude >= 500
+            ? translateText(cfg.key, { troops: renderTroops(ev.magnitude) })
+            : translateText("quick_play.hl_swallow_clean")
           : translateText(cfg.key);
       this.lastCalloutAt = now;
       this.callouts = [{ tile: ev.tile, tone: cfg.tone, text, createdAt: now }];

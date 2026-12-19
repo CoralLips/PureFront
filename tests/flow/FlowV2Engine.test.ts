@@ -1610,4 +1610,194 @@ describe("FlowV2 spatial troop flow engine", () => {
     }
     expect(sawHoldStop).toBe(true);
   });
+
+  it("fuses nearby human rallies into a smooth continuous density ridge without sharp drops", async () => {
+    const { west, flow, tile, tick, assertConserved } = await flowBoard({
+      westTroops: 200_000,
+      eastTroops: 200_000,
+    });
+    const mean = west.troops() / west.numTilesOwned();
+    // Click two separate spots 34px apart along the frontline.
+    flow.issueHold(west, tile(85, 75), 40_000, 50);
+    flow.issueHold(west, tile(85, 109), 40_000, 50);
+    tick(6);
+
+    const rear = flow.field.tileDensity(tile(10, 100));
+    const topPeak = flow.field.tileDensity(tile(85, 75));
+    const bottomPeak = flow.field.tileDensity(tile(85, 109));
+    const midBridge = flow.field.tileDensity(tile(85, 92));
+    // Both peaks AND the midpoint between them form one continuous elevated ridge.
+    expect(topPeak).toBeGreaterThan(mean * 1.4);
+    expect(bottomPeak).toBeGreaterThan(mean * 1.4);
+    expect(midBridge).toBeGreaterThan(mean * 1.3);
+    expect(midBridge).toBeGreaterThan(rear * 1.5);
+    // Strict peak cap invariant: no tile exceeds 4x mean even under Metaball summation.
+    for (let y = 50; y <= 140; y++) {
+      expect(flow.field.tileDensity(tile(85, y))).toBeLessThanOrEqual(
+        mean * 4 + 1e-5,
+      );
+    }
+    assertConserved();
+  });
+
+  it("pulls asymmetric encirclements and wide multi-bank bridges continuously without a 12px/24px cliff", async () => {
+    // 1. Asymmetric single-bank pocket: West wall is 12px from click, East wall is 40px away (gap=28px > 12px).
+    const asym = await flowBoard({ westTroops: 300_000, eastTroops: 40_000 });
+    asym.g.forEachTile((t) => {
+      const x = asym.g.x(t);
+      const y = asym.g.y(t);
+      if (x >= 76 && x <= 128 && y >= 80 && y <= 120) asym.east.conquer(t);
+      else asym.west.conquer(t);
+    });
+    asym.west.setTroops(300_000);
+    asym.east.setTroops(40_000);
+    asym.flow.field.initializePlayers([asym.west, asym.east]);
+    asym.tick();
+
+    // Click off-center at (88, 100): 12px from West wall (76), 40px from East wall (128).
+    const push = asym.flow.issuePush(
+      asym.west,
+      asym.east.smallID(),
+      180_000,
+      asym.tile(88, 100),
+      100,
+    )!;
+    const front = asym.flow.field
+      .projection(asym.west.smallID(), push.sourceTile!)
+      .fronts.get(push)!;
+    let westForce = 0;
+    let eastForce = 0;
+    for (const ct of front.line) {
+      if (asym.g.x(ct.dstTile) === 76) westForce += ct.force;
+      if (asym.g.x(ct.dstTile) === 128) eastForce += ct.force;
+    }
+    // Closest wall pulls hardest, AND the far opposite wall 40px away still pulls inward!
+    expect(westForce).toBeGreaterThan(eastForce);
+    expect(eastForce).toBeGreaterThan(2_000);
+    asym.assertConserved();
+
+    // 2. Wide disconnected bridge: Left bank at x=69 (15px away), Right bank at x=144 (60px away, gap=45px > 24px).
+    const wide = await flowBoard({ westTroops: 200_000, eastTroops: 60_000 });
+    wide.g.forEachTile((t) => {
+      const x = wide.g.x(t);
+      if (x >= 70 && x < 144) wide.east.conquer(t);
+      else wide.west.conquer(t);
+    });
+    wide.west.setTroops(200_000);
+    wide.east.setTroops(60_000);
+    wide.flow.field.initializePlayers([wide.west, wide.east]);
+    wide.tick();
+
+    wide.flow.issuePush(
+      wide.west,
+      wide.east.smallID(),
+      100_000,
+      wide.tile(84, 100),
+      100,
+      0.5,
+    );
+    const active = wide.flow.activePushes(wide.west.smallID());
+    expect(active).toHaveLength(2);
+    const [leftPush, rightPush] = [...active].sort(
+      (a, b) => wide.g.x(a.sourceTile!) - wide.g.x(b.sourceTile!),
+    );
+    // Closer bank commits more than the farther bank, and both visibly squeeze inward.
+    expect(leftPush.budgetInitial).toBeGreaterThan(rightPush.budgetInitial);
+    expect(rightPush.budgetInitial).toBeGreaterThan(10_000);
+    wide.assertConserved();
+  });
+
+  it("instantly swallows a 360° self-enclosed enemy pocket when affordable, while coastline cuts stay split-only", async () => {
+    // 1. 360° self-enclosure: West wraps East's 10x10 pocket (x=100..109, y=100..109),
+    //    which connects to East's mainland (x=160..199) via a 1-pixel corridor at y=104
+    //    (x=110..159). Capturing gate tile (110, 104) seals a true 360° self-enclosure.
+    const { g, west, east, flow, tile, tick, assertConserved } =
+      await flowBoard({ westTroops: 300_000, eastTroops: 60_000 });
+    g.forEachTile((t) => {
+      const x = g.x(t);
+      const y = g.y(t);
+      const inPocket = x >= 100 && x <= 109 && y >= 100 && y <= 109;
+      const inCorridor = x >= 110 && x < 160 && y === 104;
+      const inEastMain = x >= 160;
+      if (inPocket || inCorridor || inEastMain) east.conquer(t);
+      else west.conquer(t);
+    });
+    west.setTroops(300_000);
+    east.setTroops(60_000);
+    flow.field.initializePlayers([west, east]);
+    tick();
+
+    const eastBefore = east.numTilesOwned();
+    flow.issuePush(west, east.smallID(), 180_000, tile(110, 104), 100);
+    // On the exact tick West cuts the corridor gate (110, 104), the 100-tile pocket
+    // is sealed 360° by West and swallowed in one shot (rather than marching 10px deep).
+    let sawSwallow = false;
+    let swallowedAtTick = -1;
+    for (let i = 1; i <= 5; i++) {
+      tick();
+      if (flow.highlights(west).some((e) => e.kind === "swallow")) {
+        sawSwallow = true;
+      }
+      if (g.ownerID(tile(105, 105)) === west.smallID()) {
+        swallowedAtTick = i;
+        break;
+      }
+    }
+    expect(swallowedAtTick).toBeGreaterThan(0);
+    expect(swallowedAtTick).toBeLessThanOrEqual(3);
+    expect(g.ownerID(tile(105, 105))).toBe(west.smallID());
+    expect(eastBefore - east.numTilesOwned()).toBeGreaterThanOrEqual(100);
+    expect(sawSwallow).toBe(true);
+    assertConserved();
+
+    // 2. Coastline cut: water along y=0..199 at x=150 pins East's coastal peninsula
+    //    (x=130..149, y=100..115). Cutting y=100 triggers "split" (NOT instant swallow),
+    //    and clearing the empty peninsula triggers "swallow" via vanishedTiles.
+    const coast = await flowBoard({ westTroops: 200_000, eastTroops: 80_000 });
+    coast.g.forEachTile((t) => {
+      const x = coast.g.x(t);
+      if (x >= 150) {
+        if (coast.g.ownerID(t) === coast.east.smallID())
+          coast.east.relinquish(t);
+        coast.g.setWater(t);
+      } else if (x >= 120) coast.east.conquer(t);
+      else coast.west.conquer(t);
+    });
+    coast.west.setTroops(200_000);
+    coast.east.setTroops(80_000);
+    coast.flow.field.initializePlayers([coast.west, coast.east]);
+    coast.flow.field.supply.track(coast.east);
+    coast.tick();
+
+    // Cut East from x=120..148 at y=100, leaving only (149, 100) next to the coastline.
+    for (let x = 120; x < 149; x++) coast.west.conquer(coast.tile(x, 100));
+    coast.tick();
+    coast.west.conquer(coast.tile(149, 100));
+    expect(
+      coast.flow.highlights(coast.west).some((e) => e.kind === "split"),
+    ).toBe(true);
+    // Peninsula south of y=100 is NOT auto-swallowed by touching water!
+    expect(coast.g.ownerID(coast.tile(135, 130))).toBe(coast.east.smallID());
+
+    // Drain troops on the isolated southern peninsula, then clear all its tiles -> still triggers "swallow"!
+    coast.tick();
+    const southTiles: number[] = [];
+    coast.east.tiles().forEach((t) => {
+      if (coast.g.y(t) > 100) southTiles.push(t);
+    });
+    expect(southTiles.length).toBeGreaterThan(100);
+    const southBank = coast.flow.field.region(
+      coast.east.smallID(),
+      southTiles[0],
+    );
+    coast.flow.field.adjustFree(
+      coast.east.smallID(),
+      southBank,
+      -southBank.mass,
+    );
+    for (const t of southTiles) coast.west.conquer(t);
+    expect(
+      coast.flow.highlights(coast.west).some((e) => e.kind === "swallow"),
+    ).toBe(true);
+  });
 });

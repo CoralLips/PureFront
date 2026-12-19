@@ -68,6 +68,7 @@
     "fb_returned_troops": "{reason} · 退回 {troops} 兵",
     "hl_split": "断流 · 孤立",
     "hl_swallow": "合围吞并 · {troops}",
+    "hl_swallow_clean": "合围吞并",
     "hl_hold_stop": "防线顶住",
     "preview_interact_hint": "点涂陆地 · 实时势力推演"
   },

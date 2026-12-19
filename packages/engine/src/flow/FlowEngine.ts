@@ -17,6 +17,7 @@ import type { GuardPaint } from "@openfront/engine-api/game/QuickGuard";
 import type { Game, Player } from "../game/Game";
 import { FlowCombat } from "./FlowCombat";
 import type { HoldDirective, PushDirective } from "./FlowDirectives";
+import { FlowEnclosures } from "./FlowEnclosures";
 import { FlowField } from "./FlowField";
 import { FLOW_BLOCK_SIZE, FlowTopology } from "./FlowTopology";
 import { type Contact, contacts, FlowTransport } from "./FlowTransport";
@@ -28,6 +29,7 @@ const MAX_HOLDS_PER_PLAYER = 6;
 const MAX_PUSHES_PER_PLAYER = 12;
 const HIGHLIGHT_MIN_SPLIT_TILES = 80;
 const HIGHLIGHT_MIN_SWALLOW_TROOPS = 1_000;
+const HIGHLIGHT_MIN_SWALLOW_TILES = 30;
 const HIGHLIGHT_MIN_HOLD_ABSORBED = 2_000;
 const HIGHLIGHT_HOLD_COOLDOWN_TICKS = 50;
 
@@ -46,10 +48,13 @@ export class FlowEngine {
   readonly field: FlowField;
   readonly transport: FlowTransport;
   readonly combat: FlowCombat;
+  private readonly enclosures: FlowEnclosures;
 
   private initialized = false;
   private nextDirectiveId = 1;
   private territoryChanged = false;
+  private trackingGates = false;
+  private readonly gateCandidates = new Map<number, TileRef[]>();
   private readonly tickHighlights = new Map<
     number,
     Map<QuickHighlightKind, QuickHighlightEvent>
@@ -63,6 +68,7 @@ export class FlowEngine {
     this.field = new FlowField(this.topo);
     this.transport = new FlowTransport(this.field);
     this.combat = new FlowCombat(game, this.field);
+    this.enclosures = new FlowEnclosures(game, this.field);
   }
 
   ensureInitialized(): void {
@@ -92,8 +98,32 @@ export class FlowEngine {
     // 3. Gather guards and project the locked columns onto the front.
     this.transport.stepAll(players, this.field.pushes, this.field.holds);
 
-    // 4. Simultaneous local frontier combat & pixel capture.
+    // 4. Simultaneous local frontier combat, pixel capture, and 360° self-enclosures.
+    this.gateCandidates.clear();
+    this.trackingGates = true;
     this.combat.resolve(players, this.field.pushes);
+    this.trackingGates = false;
+    if (this.gateCandidates.size > 0) {
+      this.reconcileBanks();
+      const swallows = this.enclosures.settle(this.gateCandidates);
+      for (const s of swallows) {
+        const attacker = this.game.playerBySmallID(s.attackerID);
+        if (
+          attacker.isPlayer() &&
+          attacker.type() === PlayerType.Human &&
+          (s.trappedTroops >= HIGHLIGHT_MIN_SWALLOW_TROOPS ||
+            s.tiles >= HIGHLIGHT_MIN_SWALLOW_TILES)
+        ) {
+          this.recordHighlight(
+            s.attackerID,
+            "swallow",
+            s.centroid,
+            s.trappedTroops,
+          );
+        }
+      }
+      this.gateCandidates.clear();
+    }
     this.reconcileBanks();
     for (const holds of this.field.holds.values())
       for (const h of holds) this.transport.limitHold(h);
@@ -141,43 +171,39 @@ export class FlowEngine {
     if (aimTile !== undefined && !validAim) return;
 
     const focus = Math.max(0, Math.min(1, focusStrength / 100));
-    const sources = validAim
+    const sources: { src: TileRef | undefined; pull: number }[] = validAim
       ? owner.type() === PlayerType.Human
-        ? this.field.supply.departures(
-            owner,
-            targetID,
-            aimTile,
-            focus,
-            budgetTroops,
-          )
+        ? this.field.supply.departures(owner, targetID, aimTile, focus)
         : (() => {
             const single = this.field.supply.departure(
               owner,
               targetID,
               aimTile,
             );
-            return single !== undefined ? [single] : [];
+            return single !== undefined ? [{ src: single, pull: 1 }] : [];
           })()
-      : [undefined];
+      : [{ src: undefined, pull: 1 }];
     if (!sources.length) return;
 
-    let totalQualifyingMass = 0;
+    let totalWeightedMass = 0;
     if (sliderRatio === undefined && sources.length > 1) {
-      for (const src of sources) {
+      for (const { src, pull } of sources) {
         if (src !== undefined)
-          totalQualifyingMass += this.field.freeMass(ownerID, src);
+          totalWeightedMass += this.field.freeMass(ownerID, src) * pull;
       }
     }
 
     let primary: PushDirective | undefined;
-    for (const src of sources) {
+    for (const { src, pull } of sources) {
       const bankBudget =
         sliderRatio === undefined && sources.length > 1 && src !== undefined
-          ? totalQualifyingMass > 0
-            ? (budgetTroops * this.field.freeMass(ownerID, src)) /
-              totalQualifyingMass
+          ? totalWeightedMass > 0
+            ? (budgetTroops * this.field.freeMass(ownerID, src) * pull) /
+              totalWeightedMass
             : 0
           : budgetTroops;
+      const bankRatio =
+        sliderRatio === undefined ? undefined : sliderRatio * pull;
       if (!(bankBudget > 0)) continue;
       const plan = this.planPush(
         owner,
@@ -185,7 +211,7 @@ export class FlowEngine {
         bankBudget,
         aimTile,
         focusStrength,
-        sliderRatio,
+        bankRatio,
         src,
       );
       if (!plan) continue;
@@ -381,12 +407,12 @@ export class FlowEngine {
     const isHumanRally = !isGuard && owner.type() === PlayerType.Human;
     const radius = isHumanRally
       ? Math.max(
-          8,
+          14,
           Math.min(
-            34,
+            42,
             Math.round(
               Math.sqrt(owner.numTilesOwned()) *
-                (0.28 - 0.1 * (focusStrength / 100)),
+                (0.34 - 0.08 * (focusStrength / 100)),
             ),
           ),
         )
@@ -425,8 +451,9 @@ export class FlowEngine {
         hold.share = Math.max(hold.share, share);
       }
     } else if (isHumanRally && list.length > 0) {
-      // Clicking near an existing own-land rally reinforces/deepens it cleanly.
-      const stackDistSq = (radius * 1.15) ** 2;
+      // Clicking within overlapping kernel reach seamlessly fuses into a single
+      // continuous defense ridge; farther clicks still fuse smoothly via kernel sum.
+      const stackDistSq = (radius * 1.4) ** 2;
       for (let i = list.length - 1; i >= 0; i--) {
         const existing = list[i];
         if (
@@ -452,6 +479,9 @@ export class FlowEngine {
         ownerID,
         anchorTile: tile,
         tiles: new Set(),
+        weights: new Map(),
+        weightSum: 0,
+        maxWeight: 0,
         cells: new Set(),
         share,
         reserve: 0,
@@ -537,6 +567,8 @@ export class FlowEngine {
     const cx = map.x(center);
     const cy = map.y(center);
     const r2 = radius * radius;
+    const invR2 = 1 / Math.max(1, r2);
+    const smoothKernel = hold.kind === "rally";
     const x0 = Math.max(0, cx - radius);
     const x1 = Math.min(map.width() - 1, cx + radius);
     const y0 = Math.max(0, cy - radius);
@@ -546,7 +578,8 @@ export class FlowEngine {
       const dy = y - cy;
       for (let x = x0; x <= x1; x++) {
         const dx = x - cx;
-        if (dx * dx + dy * dy > r2) continue;
+        const d2 = dx * dx + dy * dy;
+        if (smoothKernel ? d2 >= r2 : d2 > r2) continue;
         const t = map.ref(x, y);
         if (map.ownerID(t) !== ownerID) continue;
         if (labels && labels[t] !== labels[center]) continue;
@@ -554,6 +587,21 @@ export class FlowEngine {
         if (c < 0) continue;
         hold.tiles.add(t);
         hold.cells.add(c);
+        const prev = hold.weights.get(t) ?? 0;
+        let next: number;
+        if (smoothKernel) {
+          // C1 smooth compact polynomial kernel (zero slope at center & rim).
+          // Repeated clicks sum additively to fuse into a continuous defense ridge.
+          const u = 1 - d2 * invR2;
+          next = prev + u * u;
+        } else {
+          next = 1;
+        }
+        if (next !== prev) {
+          hold.weights.set(t, next);
+          hold.weightSum += next - prev;
+          if (next > hold.maxWeight) hold.maxWeight = next;
+        }
       }
     }
   }
@@ -605,17 +653,32 @@ export class FlowEngine {
     this.territoryChanged = true;
     const landChange = this.field.afterTileOwnerChange(tile, oldID, newID);
     if (
-      oldID > 0 &&
+      this.trackingGates &&
       newID > 0 &&
-      owner?.type() === PlayerType.Human &&
-      landChange?.split
+      this.enclosures.canSeal(tile, newID)
     ) {
-      let maxDetached = 0;
-      for (const piece of landChange.split.detached.values()) {
-        if (piece.length > maxDetached) maxDetached = piece.length;
+      let list = this.gateCandidates.get(newID);
+      if (!list) {
+        list = [];
+        this.gateCandidates.set(newID, list);
       }
-      if (maxDetached >= HIGHLIGHT_MIN_SPLIT_TILES) {
-        this.recordHighlight(newID, "split", tile, maxDetached);
+      list.push(tile);
+    }
+    if (oldID > 0 && newID > 0 && owner?.type() === PlayerType.Human) {
+      if (landChange?.split) {
+        let maxDetached = 0;
+        for (const piece of landChange.split.detached.values()) {
+          if (piece.length > maxDetached) maxDetached = piece.length;
+        }
+        if (maxDetached >= HIGHLIGHT_MIN_SPLIT_TILES) {
+          this.recordHighlight(newID, "split", tile, maxDetached);
+        }
+      }
+      if (
+        landChange?.vanishedTiles &&
+        landChange.vanishedTiles >= HIGHLIGHT_MIN_SWALLOW_TILES
+      ) {
+        this.recordHighlight(newID, "swallow", tile, 0);
       }
     }
     if (oldID > 0) {
@@ -629,6 +692,14 @@ export class FlowEngine {
         for (let i = holds.length - 1; i >= 0; i--) {
           const h = holds[i];
           if (!h.tiles.delete(tile)) continue;
+          const w = h.weights.get(tile) ?? 0;
+          h.weights.delete(tile);
+          h.weightSum = Math.max(0, h.weightSum - w);
+          if (w >= h.maxWeight) {
+            let peak = 0;
+            for (const val of h.weights.values()) if (val > peak) peak = val;
+            h.maxWeight = peak;
+          }
           if (h.anchorTile === tile) {
             h.closed = true;
             const next = h.tiles.values().next().value;
@@ -657,17 +728,28 @@ export class FlowEngine {
       for (const h of holds) {
         if (!h.tiles.size) continue;
         const bank = this.field.region(id, h.anchorTile);
-        const perTile = h.reserve / h.tiles.size;
+        const oldSum = h.weightSum;
         const size = h.tiles.size;
+        let detachedWeight = 0;
         for (const tile of h.tiles) {
           const region = this.field.region(id, tile);
           if (region === bank) continue;
+          const w = h.weights.get(tile) ?? 0;
+          const share = oldSum > 0 ? (h.reserve * w) / oldSum : 0;
           h.tiles.delete(tile);
-          this.field.adjustFree(id, region, perTile);
+          h.weights.delete(tile);
+          detachedWeight += w;
+          this.field.adjustFree(id, region, share);
         }
         if (h.tiles.size !== size) {
-          h.reserve = h.tiles.size * perTile;
-          h.targetReserve *= h.tiles.size / size;
+          const keepRatio =
+            oldSum > 0 ? Math.max(0, (oldSum - detachedWeight) / oldSum) : 0;
+          h.reserve *= keepRatio;
+          h.targetReserve *= keepRatio;
+          h.weightSum = Math.max(0, oldSum - detachedWeight);
+          let peak = 0;
+          for (const val of h.weights.values()) if (val > peak) peak = val;
+          h.maxWeight = peak;
           h.cells.clear();
           for (const t of h.tiles) h.cells.add(this.topo.tileToCell[t]);
           h.closed = true;

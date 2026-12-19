@@ -393,8 +393,11 @@ export class FlowCombat {
       let holdLine = 0;
       let guarded = false;
       for (const h of holds) {
-        if (!h.tiles.has(dst)) continue;
-        holdLine += (h.reserve * 4.0) / Math.max(4, Math.sqrt(h.tiles.size));
+        const w = h.weights.get(dst);
+        if (w === undefined || !(h.weightSum > 0)) continue;
+        const localScale = (w * h.tiles.size) / h.weightSum;
+        holdLine +=
+          (h.reserve * 4.0 * localScale) / Math.max(4, Math.sqrt(h.tiles.size));
         guarded ||= h.reserve > 0;
       }
       // Guarded lines fight from prepared cover, giving a crisp tactical barrier.
@@ -464,9 +467,12 @@ export class FlowCombat {
             this.fronts.resisted(ct, loss, next < 1 && guarded);
           if (next < 1 && guarded && holdLine > 0) {
             for (const h of holds) {
-              if (!h.tiles.has(dst)) continue;
+              const w = h.weights.get(dst);
+              if (w === undefined || !(h.weightSum > 0)) continue;
+              const localScale = (w * h.tiles.size) / h.weightSum;
               const hLine =
-                (h.reserve * 4.0) / Math.max(4, Math.sqrt(h.tiles.size));
+                (h.reserve * 4.0 * localScale) /
+                Math.max(4, Math.sqrt(h.tiles.size));
               h.absorbedLoss =
                 (h.absorbedLoss ?? 0) + loss * (hLine / holdLine);
             }
@@ -488,9 +494,12 @@ export class FlowCombat {
         account.loss += totalDefLoss * (freeLine / home);
         freeLoss.set(bank, account);
         for (const h of holds) {
-          if (!h.tiles.has(dst)) continue;
+          const w = h.weights.get(dst);
+          if (w === undefined || !(h.weightSum > 0)) continue;
+          const localScale = (w * h.tiles.size) / h.weightSum;
           const hLine =
-            (h.reserve * 4.0) / Math.max(4, Math.sqrt(h.tiles.size));
+            (h.reserve * 4.0 * localScale) /
+            Math.max(4, Math.sqrt(h.tiles.size));
           holdLoss.set(
             h,
             (holdLoss.get(h) ?? 0) + totalDefLoss * (hLine / home),

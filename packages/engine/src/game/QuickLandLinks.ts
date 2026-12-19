@@ -72,7 +72,12 @@ export interface LandSplit {
   edges: Map<number, TileRef>;
 }
 
-type LandChange = { split?: LandSplit; joined?: boolean };
+type LandChange = {
+  split?: LandSplit;
+  joined?: boolean;
+  /** Peak tile count of a detached component that just vanished while owner survives elsewhere. */
+  vanishedTiles?: number;
+};
 
 type LandOwner = Pick<Player, "smallID" | "tiles">;
 
@@ -81,6 +86,7 @@ type LandOwner = Pick<Player, "smallID" | "tiles">;
 export class QuickLandLinks {
   private readonly labels: Uint32Array;
   private readonly components = new Map<number, number>();
+  private readonly detachedPeak = new Map<number, number>();
   private readonly sides = [0, 0, 0, 0];
   private nextLabel = 1;
 
@@ -99,6 +105,9 @@ export class QuickLandLinks {
       labels[t] = 0;
     });
     let components = 0;
+    let largestLabel = 0;
+    let largestSize = 0;
+    const sizes: [number, number][] = [];
     player.tiles().forEach((seed) => {
       if (labels[seed]) return;
       components++;
@@ -116,7 +125,17 @@ export class QuickLandLinks {
           queue[tail++] = next;
         }
       }
+      sizes.push([label, tail]);
+      if (tail > largestSize) {
+        largestSize = tail;
+        largestLabel = label;
+      }
     });
+    if (components > 1) {
+      for (const [label, size] of sizes) {
+        if (label !== largestLabel) this.detachedPeak.set(label, size);
+      }
+    }
     this.components.set(id, components);
   }
 
@@ -205,7 +224,10 @@ export class QuickLandLinks {
       const id = p === main ? retained : this.nextLabel++;
       for (const t of p.tiles) labels[t] = id;
       edges.set(id, p.tiles[0]);
-      if (id !== retained) detached.set(id, p.tiles);
+      if (id !== retained) {
+        detached.set(id, p.tiles);
+        this.detachedPeak.set(id, p.tiles.length);
+      }
     }
     this.components.set(owner, this.components.get(owner)! + detached.size);
     return { retained, detached, edges };
@@ -251,8 +273,13 @@ export class QuickLandLinks {
       components.set(newId, current + 1);
     }
     if (oldId && components.has(oldId)) {
-      if (!count) components.set(oldId, components.get(oldId)! - 1);
-      else if (count > 1 && links < count - 1) {
+      if (!count) {
+        const remaining = components.get(oldId)! - 1;
+        components.set(oldId, remaining);
+        const peak = this.detachedPeak.get(retained) ?? 1;
+        this.detachedPeak.delete(retained);
+        if (remaining > 0) (change ??= {}).vanishedTiles = peak;
+      } else if (count > 1 && links < count - 1) {
         const split = this.split(tile, oldId, retained);
         if (split) (change ??= {}).split = split;
       }
