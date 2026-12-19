@@ -14,23 +14,14 @@ import { FlowCombat } from "./FlowCombat";
 import type { HoldDirective, PushDirective } from "./FlowDirectives";
 import { FlowField } from "./FlowField";
 import { FLOW_BLOCK_SIZE, FlowTopology } from "./FlowTopology";
-import { FlowTransport } from "./FlowTransport";
+import { contacts, FlowTransport } from "./FlowTransport";
 
 const GUARD_HOLD_TICKS = 200; // 20s at 10Hz
 const RALLY_HOLD_TICKS = 45; // 4.5s at 10Hz
 const MAX_HOLDS_PER_PLAYER = 6;
 const MAX_PUSHES_PER_PLAYER = 12;
 
-/**
- * Spatial Flow V2 Engine facade.
- *
- * Replaces off-map attack queues, dual troop ledgers, shadow pace maps, and
- * geometric merge heuristics with one unified spatial troop field:
- * - FlowTopology: static 8x8 passable-component macro graph (zero river leaks)
- * - FlowField: single-truth hybrid storage (homogeneous cells + mixed pixels)
- * - FlowTransport: pressure diffusion + geodesic potential-field advection
- * - FlowCombat: simultaneous single-counted local combat with occupation cost
- */
+/** Coordinates spatial orders, their bank-local reserves and simultaneous combat. */
 export class FlowEngine {
   readonly topo: FlowTopology;
   readonly field: FlowField;
@@ -39,8 +30,7 @@ export class FlowEngine {
 
   private initialized = false;
   private nextDirectiveId = 1;
-  private readonly pushesByPlayer = new Map<number, PushDirective[]>();
-  private readonly holdsByPlayer = new Map<number, HoldDirective[]>();
+  private territoryChanged = false;
   private lastViewTick = -1;
 
   constructor(
@@ -72,13 +62,17 @@ export class FlowEngine {
     }
 
     // 2. Age & prune expired Hold directives and lost tiles.
+    this.reconcileBanks();
     this.tickHolds();
 
-    // 3. Move water: natural diffusion + active Push/Hold potential advection.
-    this.transport.stepAll(players, this.pushesByPlayer, this.holdsByPlayer);
+    // 3. Gather guards and project the locked columns onto the front.
+    this.transport.stepAll(players, this.field.pushes, this.field.holds);
 
     // 4. Simultaneous local frontier combat & pixel capture.
-    this.combat.resolve(players, this.pushesByPlayer);
+    this.combat.resolve(players, this.field.pushes);
+    this.reconcileBanks();
+    for (const holds of this.field.holds.values())
+      for (const h of holds) this.transport.limitHold(h);
 
     // 5. Push exact conserved totals back to PlayerImpl's integer display ledger.
     for (const p of players) {
@@ -90,118 +84,154 @@ export class FlowEngine {
   }
 
   finishTick(): void {
+    this.reconcileBanks();
     // Sync any post-tick external troop changes (e.g. instant actions in unInitExecs).
     for (const p of this.game.players()) {
       this.field.syncFromPlayerLedger(p);
     }
   }
 
-  /**
-   * Issue an attack / expansion Push directive toward `targetID`.
-   * Frontline troops react immediately on the very next combat step; rear
-   * troops stream in via the geodesic potential field.
-   */
+  /** Engine/AI callers specify an absolute count. The input adapter can
+   * instead pass the human slider fraction of currently available reserves. */
   issuePush(
     owner: Player,
     targetID: number,
     budgetTroops: number,
     aimTile?: TileRef,
     focusStrength = 0,
+    sliderRatio?: number,
   ): PushDirective | undefined {
     this.ensureInitialized();
-    if (!owner.isAlive() || owner.numTilesOwned() === 0) return undefined;
+    if (!owner.isAlive() || !owner.numTilesOwned() || !(budgetTroops > 0))
+      return;
     const ownerID = owner.smallID();
     this.field.syncFromPlayerLedger(owner);
-    const totalMass = this.field.totalMass(ownerID);
+    this.reconcileBanks();
 
     const map = this.game.map();
-    const validAim =
+    if (
       aimTile !== undefined &&
-      map.isValidRef(aimTile) &&
-      map.isLand(aimTile) &&
-      !map.isImpassable(aimTile)
-        ? aimTile
-        : undefined;
-    const aimX = validAim !== undefined ? map.x(validAim) : 0;
-    const aimY = validAim !== undefined ? map.y(validAim) : 0;
+      (!map.isValidRef(aimTile) || this.topo.tileToCell[aimTile] < 0)
+    )
+      return;
+    const aimX = aimTile === undefined ? 0 : map.x(aimTile);
+    const aimY = aimTile === undefined ? 0 : map.y(aimTile);
     const focus = Math.max(0, Math.min(1, focusStrength / 100));
     const { supply } = this.field;
-    const sourceTile =
-      validAim === undefined
-        ? undefined
-        : supply.departure(owner, targetID, validAim);
-    if (validAim !== undefined && sourceTile === undefined) return undefined;
-    const labels = sourceTile === undefined ? undefined : supply.track(owner);
-    const available =
-      labels && sourceTile !== undefined
-        ? (supply.regions(owner, labels).get(labels[sourceTile])?.mass ?? 0)
-        : totalMass;
-    const budget = Math.min(available, Math.floor(budgetTroops));
-    if (budget < 1) return undefined;
-
-    let list = this.pushesByPlayer.get(ownerID);
-    if (!list) {
-      list = [];
-      this.pushesByPlayer.set(ownerID, list);
+    let sourceTile: TileRef | undefined;
+    if (aimTile !== undefined)
+      sourceTile = supply.departure(owner, targetID, aimTile);
+    else {
+      // AI orders have no aim but still spend from a single reachable shore.
+      const sides = [0, 0, 0, 0];
+      let best = -1;
+      owner.borderTiles().forEach((t) => {
+        const count = map.neighbors4(t, sides);
+        for (let i = 0; i < count; i++) {
+          if (
+            map.ownerID(sides[i]) !== targetID ||
+            this.topo.tileToCell[sides[i]] < 0
+          )
+            continue;
+          const available = this.field.freeMass(ownerID, t);
+          if (available > best || (available === best && t < sourceTile!)) {
+            best = available;
+            sourceTile = t;
+          }
+          break;
+        }
+      });
     }
-
-    for (const existing of list) {
-      if (
-        existing.targetID !== targetID ||
-        Math.abs(existing.focus - focus) >= 0.05
-      )
-        continue;
-      if (validAim !== undefined && sourceTile !== undefined) {
-        if (!supply.reinforce(owner, existing, sourceTile, validAim)) continue;
-      } else if (
-        existing.aimTile !== undefined ||
-        focus > 0.01 ||
-        existing.focus > 0.01
-      )
-        continue;
-
-      // Keep true spend (initial - remaining) unchanged, including when
-      // the order is already at local capacity. Do not restart the clock.
-      const added = Math.max(
-        0,
-        Math.min(budget, available - existing.budgetRemaining),
+    if (sourceTile === undefined) return;
+    const bank = this.field.region(ownerID, sourceTile);
+    const list = this.field.pushes.get(ownerID) ?? [];
+    // Lane matching may extend the aim. Stage it until the allocation succeeds.
+    let extension: PushDirective | undefined;
+    const existing = list.find((d) => {
+      if (d.targetID !== targetID || Math.abs(d.focus - focus) >= 0.05)
+        return false;
+      if (aimTile !== undefined) {
+        const candidate = { ...d };
+        if (!supply.reinforce(owner, candidate, sourceTile!, aimTile))
+          return false;
+        extension = candidate;
+        return true;
+      }
+      return (
+        d.aimTile === undefined &&
+        d.sourceTile !== undefined &&
+        this.field.region(ownerID, d.sourceTile) === bank
       );
-      existing.budgetInitial += added;
-      existing.budgetRemaining += added;
-      existing.idleTicks = 0;
-      return existing;
-    }
-
-    const dir: PushDirective = {
-      id: this.nextDirectiveId++,
+    });
+    const dir: PushDirective = existing ?? {
+      id: this.nextDirectiveId,
       ownerID,
       targetID,
-      aimTile: validAim,
+      aimTile,
       sourceTile,
       aimX,
       aimY,
       focus,
-      budgetInitial: budget,
-      budgetRemaining: budget,
-      arrived: validAim !== undefined && map.ownerID(validAim) === ownerID,
+      budgetInitial: 0,
+      budgetRemaining: 0,
+      arrived: aimTile !== undefined && map.ownerID(aimTile) === ownerID,
       idleTicks: 0,
       breachX: aimX,
       breachY: aimY,
       hasBreach: false,
     };
-
-    list.push(dir);
-    if (list.length > MAX_PUSHES_PER_PLAYER) {
-      list.shift();
+    const draw = (available: number) =>
+      sliderRatio === undefined
+        ? Math.min(available, Math.floor(budgetTroops))
+        : Math.min(1, sliderRatio) * available;
+    const holds = this.activeHolds(ownerID).filter(
+      (h) => h.reserve > 0 && this.field.region(ownerID, h.anchorTile) === bank,
+    );
+    let available = bank.mass;
+    const local: HoldDirective[] = [];
+    // A wider reinforcement can reach another painted section. Include
+    // only actual contacts and stop as soon as the eligible set is stable.
+    while (local.length < holds.length) {
+      const line = contacts(this.field, owner, {
+        ...(extension ?? dir),
+        budgetInitial: dir.budgetInitial + draw(available),
+      });
+      const before = local.length;
+      for (const h of holds) {
+        if (local.includes(h) || !line.some((ct) => h.tiles.has(ct.srcTile)))
+          continue;
+        local.push(h);
+        available += h.reserve;
+      }
+      if (before === local.length) break;
+    }
+    const budget = draw(available);
+    if (!(budget >= 1)) return existing;
+    const fraction = budget / available;
+    this.field.adjustFree(ownerID, bank, -bank.mass * fraction);
+    for (const h of local) {
+      h.reserve *= 1 - fraction;
+      h.targetReserve *= 1 - fraction;
+    }
+    if (extension) {
+      dir.aimTile = extension.aimTile;
+      dir.aimX = extension.aimX;
+      dir.aimY = extension.aimY;
+    }
+    dir.budgetInitial += budget;
+    dir.budgetRemaining += budget;
+    dir.idleTicks = 0;
+    if (!existing) {
+      this.nextDirectiveId++;
+      list.push(dir);
+      this.field.pushes.set(ownerID, list);
+      if (list.length > MAX_PUSHES_PER_PLAYER)
+        this.field.releasePush(list.shift()!);
     }
     return dir;
   }
 
-  /**
-   * Issue or extend a Hold / Guard / Rally directive on own territory.
-   * Troops flow into the painted region via the geodesic potential field and
-   * stay ready on the front for instant counterattack.
-   */
+  /** Issue or extend a bank-local guard or rally. */
   issueHold(
     owner: Player,
     tile: TileRef,
@@ -224,6 +254,7 @@ export class FlowEngine {
     }
 
     this.field.syncFromPlayerLedger(owner);
+    this.reconcileBanks();
     const total = Math.max(1, this.field.totalMass(ownerID));
     const share = Math.max(0.15, Math.min(0.7, requestedTroops / total));
     const radius = Math.max(
@@ -237,10 +268,10 @@ export class FlowEngine {
       ),
     );
 
-    let list = this.holdsByPlayer.get(ownerID);
+    let list = this.field.holds.get(ownerID);
     if (!list) {
       list = [];
-      this.holdsByPlayer.set(ownerID, list);
+      this.field.holds.set(ownerID, list);
     }
 
     const labels = this.field.supply.track(owner);
@@ -273,6 +304,8 @@ export class FlowEngine {
         tiles: new Set(),
         cells: new Set(),
         share,
+        reserve: 0,
+        targetReserve: 0,
         age: 0,
         holdTicks: isGuard ? GUARD_HOLD_TICKS : RALLY_HOLD_TICKS,
         kind: isGuard ? "guard" : "rally",
@@ -281,7 +314,7 @@ export class FlowEngine {
       };
       list.push(hold);
       if (list.length > MAX_HOLDS_PER_PLAYER) {
-        list.shift();
+        this.field.releaseHold(list.shift()!);
       }
     }
 
@@ -289,17 +322,17 @@ export class FlowEngine {
       this.recallNearest(ownerID, tile, labels);
     }
     this.stampHoldDisk(hold, tile, ownerID, radius, labels);
+    this.transport.setHoldTarget(hold);
     return hold;
   }
 
-  // A home tap reverses one local current. Use the moving contact, not a
-  // distant aim. The troops never left the field, so nothing is refunded.
+  // A home tap returns the closest column on this bank before rallying.
   private recallNearest(
     ownerID: number,
     tile: TileRef,
     labels?: Readonly<Uint32Array>,
   ) {
-    const pushes = this.pushesByPlayer.get(ownerID);
+    const pushes = this.field.pushes.get(ownerID);
     if (!pushes?.length) return;
     const map = this.game.map();
     let best = -1;
@@ -315,12 +348,12 @@ export class FlowEngine {
       }
     }
     if (best < 0) return;
-    pushes.splice(best, 1);
-    if (!pushes.length) this.pushesByPlayer.delete(ownerID);
+    this.field.releasePush(pushes.splice(best, 1)[0]);
+    if (!pushes.length) this.field.pushes.delete(ownerID);
   }
 
   interruptHoldStroke(owner: Player): void {
-    const list = this.holdsByPlayer.get(owner.smallID());
+    const list = this.field.holds.get(owner.smallID());
     if (!list) return;
     for (const h of list) h.closed = true;
   }
@@ -401,33 +434,15 @@ export class FlowEngine {
   }
 
   private tickHolds(): void {
-    const map = this.game.map();
-    for (const [ownerID, list] of this.holdsByPlayer) {
+    for (const [ownerID, list] of this.field.holds) {
       for (let i = list.length - 1; i >= 0; i--) {
         const h = list[i];
-        h.age++;
-        if (h.age >= h.holdTicks || h.tiles.size === 0) {
+        if (++h.age >= h.holdTicks) {
+          this.field.releaseHold(h);
           list.splice(i, 1);
-          continue;
-        }
-        // Keep anchor on an owned tile if front moved.
-        if (
-          !h.tiles.has(h.anchorTile) ||
-          map.ownerID(h.anchorTile) !== ownerID
-        ) {
-          h.closed = true;
-          let nextAnchor: TileRef | undefined;
-          for (const t of h.tiles) {
-            if (map.ownerID(t) === ownerID) {
-              nextAnchor = t;
-              break;
-            }
-          }
-          if (nextAnchor !== undefined) h.anchorTile = nextAnchor;
-          else list.splice(i, 1);
         }
       }
-      if (list.length === 0) this.holdsByPlayer.delete(ownerID);
+      if (!list.length) this.field.holds.delete(ownerID);
     }
   }
 
@@ -451,53 +466,133 @@ export class FlowEngine {
     if (!this.initialized) return;
     const oldID = previous.isPlayer() ? previous.smallID() : 0;
     const newID = owner ? owner.smallID() : 0;
+    if (oldID === newID) return;
+    this.territoryChanged = true;
+    this.field.afterTileOwnerChange(tile, oldID, newID);
     if (oldID > 0) {
-      const pushes = this.pushesByPlayer.get(oldID);
+      const pushes = this.field.pushes.get(oldID);
       if (pushes)
         for (const push of pushes) this.field.supply.displace(push, tile);
-      const holds = this.holdsByPlayer.get(oldID);
+      const holds = this.field.holds.get(oldID);
       if (holds) {
         const { tileToCell, cellTileOffset, cellTiles } = this.topo;
         const cell = tileToCell[tile];
-        for (const h of holds) {
+        for (let i = holds.length - 1; i >= 0; i--) {
+          const h = holds[i];
           if (!h.tiles.delete(tile)) continue;
-          // Clear the macro sink as soon as its final painted pixel falls.
+          if (h.anchorTile === tile) {
+            h.closed = true;
+            const next = h.tiles.values().next().value;
+            if (next === undefined) holds.splice(i, 1);
+            else h.anchorTile = next;
+          }
+          // Clear the cell as soon as its final painted pixel falls.
           let k = cellTileOffset[cell];
           const end = cellTileOffset[cell + 1];
           while (k < end && !h.tiles.has(cellTiles[k])) k++;
           if (k === end) h.cells.delete(cell);
         }
+        if (!holds.length) this.field.holds.delete(oldID);
       }
     }
-    this.field.afterTileOwnerChange(tile, oldID, newID);
+  }
+
+  // GameImpl updates borderTiles after afterTileChange. Reconcile once the
+  // batch is complete, before the next input, combat or HUD publication.
+  private reconcileBanks() {
+    if (!this.territoryChanged) return;
+    this.territoryChanged = false;
+    for (const owner of this.game.players()) {
+      const id = owner.smallID();
+      const holds = this.field.holds.get(id) ?? [];
+      for (const h of holds) {
+        if (!h.tiles.size) continue;
+        const bank = this.field.region(id, h.anchorTile);
+        const perTile = h.reserve / h.tiles.size;
+        const size = h.tiles.size;
+        for (const tile of h.tiles) {
+          const region = this.field.region(id, tile);
+          if (region === bank) continue;
+          h.tiles.delete(tile);
+          this.field.adjustFree(id, region, perTile);
+        }
+        if (h.tiles.size !== size) {
+          h.reserve = h.tiles.size * perTile;
+          h.targetReserve *= h.tiles.size / size;
+          h.cells.clear();
+          for (const t of h.tiles) h.cells.add(this.topo.tileToCell[t]);
+          h.closed = true;
+          this.field.invalidate(id);
+        }
+      }
+      const list = this.field.pushes.get(id);
+      if (!list) continue;
+      for (const d of list) {
+        if (
+          d.aimTile !== undefined &&
+          this.game.map().ownerID(d.aimTile) === id
+        )
+          d.arrived = true;
+      }
+      this.field.invalidate(id);
+      for (let i = list.length - 1; i >= 0; i--) {
+        const d = list[i];
+        const src = d.sourceTile;
+        const front =
+          src === undefined || this.game.map().ownerID(src) !== id
+            ? undefined
+            : this.field.projection(id, src).fronts.get(d);
+        if (!front?.line.length) {
+          list.splice(i, 1);
+          this.field.releasePush(d);
+          continue;
+        }
+        if (d.aimTile !== undefined) {
+          const map = this.game.map();
+          let best = Infinity;
+          for (const ct of front.line) {
+            const distance = map.euclideanDistSquared(d.aimTile, ct.dstTile);
+            if (distance < best) {
+              best = distance;
+              d.sourceTile = ct.srcTile;
+              if (d.focus && !d.arrived) {
+                d.breachX = map.x(ct.dstTile);
+                d.breachY = map.y(ct.dstTile);
+                d.hasBreach = true;
+              }
+            }
+          }
+        }
+      }
+      if (!list.length) this.field.pushes.delete(id);
+    }
   }
 
   /**
    * Read active directives (for tests / diagnostics).
    */
   activePushes(ownerID: number): readonly PushDirective[] {
-    return this.pushesByPlayer.get(ownerID) ?? [];
+    this.reconcileBanks();
+    return this.field.pushes.get(ownerID) ?? [];
   }
 
   activeHolds(ownerID: number): readonly HoldDirective[] {
-    return this.holdsByPlayer.get(ownerID) ?? [];
+    this.reconcileBanks();
+    return this.field.holds.get(ownerID) ?? [];
   }
 
-  /**
-   * Immediately stop an active FlowV2 push directive without removing any
-   * troops from the map; troops already at the front naturally diffuse back.
-   */
+  /** Return the remaining reserve on the column's current bank. */
   cancelPush(owner: Player, orderId: string): boolean {
     if (!orderId.startsWith("flow:")) return false;
     const numericId = Number(orderId.slice(5));
     if (!Number.isFinite(numericId)) return false;
     const ownerID = owner.smallID();
-    const list = this.pushesByPlayer.get(ownerID);
+    const list = this.field.pushes.get(ownerID);
     if (!list) return false;
     const idx = list.findIndex((d) => d.id === numericId);
     if (idx < 0) return false;
-    list.splice(idx, 1);
-    if (list.length === 0) this.pushesByPlayer.delete(ownerID);
+    this.field.releasePush(list.splice(idx, 1)[0]);
+    if (list.length === 0) this.field.pushes.delete(ownerID);
     return true;
   }
 
@@ -506,7 +601,7 @@ export class FlowEngine {
    * Does not create off-map Attack records or alter player.troops().
    */
   pushOrders(player: Player): QuickPushOrderUpdate[] {
-    const list = this.pushesByPlayer.get(player.smallID());
+    const list = this.activePushes(player.smallID());
     if (!list || list.length === 0 || !player.isAlive()) return [];
     const out: QuickPushOrderUpdate[] = [];
     for (const d of list) {
@@ -527,7 +622,7 @@ export class FlowEngine {
       if (p.type() !== PlayerType.Human || !p.isAlive() || !p.numTilesOwned()) {
         continue;
       }
-      const holds = this.holdsByPlayer.get(p.smallID());
+      const holds = this.field.holds.get(p.smallID());
       if (!holds || holds.length === 0) continue;
       const latest = holds[holds.length - 1];
       const total = this.field.totalMass(p.smallID());
@@ -561,7 +656,7 @@ export class FlowEngine {
    * Emit visual defense anchors for active Hold directives.
    */
   defenseAnchors(player: Player): QuickDefenseAnchorUpdate[] {
-    const holds = this.holdsByPlayer.get(player.smallID());
+    const holds = this.activeHolds(player.smallID());
     if (!holds || holds.length === 0 || !player.isAlive()) return [];
     const total = this.field.totalMass(player.smallID());
     const mean =

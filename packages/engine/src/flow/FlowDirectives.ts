@@ -12,9 +12,12 @@ export interface PushDirective {
   /** Locked concentration in [0, 1] at order issuance. */
   readonly focus: number;
   budgetInitial: number;
+  /** Surviving soldiers exclusively assigned to this order. */
   budgetRemaining: number;
   /** True once aimTile is captured by ownerID; switches 100% orders to radial spill. */
   arrived: boolean;
+  /** Whether the first spatial concentration step has run. */
+  deployed?: boolean;
   /** Missed contacts or unfunded marches since the last successful step. */
   idleTicks: number;
   /** Anchored breach target for 100% focus before arrival. */
@@ -31,6 +34,9 @@ export interface HoldDirective {
   readonly cells: Set<number>;
   /** Requested reserve share in (0, 0.7]. */
   share: number;
+  /** Locked troops, and the remaining target during initial muster. */
+  reserve: number;
+  targetReserve: number;
   age: number;
   readonly holdTicks: number;
   readonly kind: "guard" | "rally";

@@ -153,7 +153,8 @@ export class AttackExecution implements Execution {
       if (this._owner === this.target) {
         if (focus) {
           const troops =
-            this.startTroops ?? mg.config().attackAmount(this._owner, this._owner);
+            this.startTroops ??
+            mg.config().attackAmount(this._owner, this._owner);
           mg.flowV2.issueHold(
             this._owner,
             focus.focusTile,
@@ -181,6 +182,9 @@ export class AttackExecution implements Execution {
         budget,
         aim,
         strength,
+        this._owner.type() === PlayerType.Human && this.startTroops !== null
+          ? budget / Math.max(1, this._owner.troops())
+          : undefined,
       );
       this.updateRelation();
       this.active = false;

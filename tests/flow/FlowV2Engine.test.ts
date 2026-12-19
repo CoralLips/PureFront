@@ -58,6 +58,10 @@ async function flowBoard({
   const flow = g.flowV2 as FlowEngine;
   const exe = new Executor(g, "flow0001", "client01");
 
+  // Direct engine calls specify a count. Client orders below encode a ratio.
+  const pushWest = (y: number, troops: number) =>
+    flow.issuePush(west, east.smallID(), troops, tile(150, y), 100)!;
+
   const order = (
     p: Player,
     x: number,
@@ -97,8 +101,17 @@ async function flowBoard({
       if (!p.isAlive()) continue;
       const id = p.smallID();
       const expected = flow.field.totalMass(id);
+      expect(p.troops()).toBe(Math.round(expected));
       const actual = exact.get(id) ?? 0;
       expect(Math.abs(actual - expected)).toBeLessThan(1e-4);
+      const balances = [
+        flow.field.freeMass(id),
+        ...flow.activeHolds(id).map((h) => h.reserve),
+        ...flow.activePushes(id).map((d) => d.budgetRemaining),
+      ];
+      expect(Math.min(...balances)).toBeGreaterThanOrEqual(0);
+      const accounted = balances.reduce((sum, mass) => sum + mass, 0);
+      expect(Math.abs(accounted - expected)).toBeLessThan(1e-3);
     }
   };
 
@@ -110,12 +123,350 @@ async function flowBoard({
     tile,
     tick,
     order,
+    pushWest,
     regionMass,
     assertConserved,
   };
 }
 
 describe("FlowV2 spatial troop flow engine", () => {
+  it("locks the second slider order against free troops and merges only its own reinforcements", async () => {
+    const { west, flow, order, tick, assertConserved } = await flowBoard({
+      westTroops: 100_000,
+    });
+    const id = west.smallID();
+    order(west, 150, 30, 40_000);
+    order(west, 150, 160, 50_000);
+    tick();
+    const [north, south] = flow.activePushes(id);
+    expect([north.budgetInitial, south.budgetInitial]).toEqual([
+      40_000, 30_000,
+    ]);
+    expect(flow.field.freeMass(id)).toBeCloseTo(30_000, 6);
+    assertConserved();
+    const remaining = north.budgetRemaining;
+    order(west, 152, 161, west.troops() * 0.5);
+    tick();
+    expect(flow.activePushes(id)).toHaveLength(2);
+    expect(south.budgetInitial).toBe(45_000);
+    expect(north.budgetRemaining).toBeLessThanOrEqual(remaining);
+    expect(north.budgetInitial).toBe(40_000);
+    expect(flow.field.freeMass(id)).toBeCloseTo(15_000, 6);
+    assertConserved();
+  });
+
+  it("merges explicit reinforcements immediately without moving troops between fronts", async () => {
+    const { west, flow, pushWest, tick, assertConserved } = await flowBoard({
+      westTroops: 100_000,
+    });
+    const id = west.smallID();
+    const north = pushWest(30, 40_000);
+    const south = pushWest(160, 30_000);
+    expect(flow.field.freeMass(id)).toBeCloseTo(30_000, 6);
+    assertConserved();
+    tick();
+    const before = [north.budgetRemaining, south.budgetRemaining];
+    expect(pushWest(161, 15_000)).toBe(south);
+    expect(flow.activePushes(id)).toHaveLength(2);
+    expect(north.budgetRemaining).toBe(before[0]);
+    expect(south.budgetRemaining).toBeCloseTo(before[1] + 15_000, 6);
+    expect(flow.field.freeMass(id)).toBeCloseTo(15_000, 6);
+    assertConserved();
+  });
+
+  it("applies the slider fraction independently on each island", async () => {
+    const { west, flow, tile, order, tick, assertConserved } = await flowBoard({
+      river: true,
+      westTroops: 199_000,
+    });
+    const id = west.smallID();
+    order(west, 150, 30, west.troops() * 0.5);
+    order(west, 150, 160, west.troops() * 0.5);
+    tick();
+    const [north, south] = flow.activePushes(id);
+    expect(north.budgetInitial).toBeCloseTo(50_000, 6);
+    expect(south.budgetInitial).toBeCloseTo(49_500, 6);
+    expect(flow.field.freeMass(id, tile(50, 30))).toBeCloseTo(50_000, 6);
+    expect(flow.field.freeMass(id, tile(50, 160))).toBeCloseTo(49_500, 6);
+    assertConserved();
+  });
+
+  it("returns only the surviving reserve to its own bank on cancellation and recall", async () => {
+    const { west, flow, tile, pushWest, tick, assertConserved } =
+      await flowBoard({ river: true, westTroops: 199_000 });
+    const id = west.smallID();
+    const n = tile(50, 30);
+    const s = tile(50, 160);
+    const north = pushWest(30, 40_000);
+    const south = pushWest(160, 30_000);
+    tick();
+    const total = flow.field.totalMass(id);
+    const northMass = 60_000 + north.budgetRemaining;
+    const southMass = 69_000 + south.budgetRemaining;
+    expect(northMass).toBeLessThan(100_000);
+    expect(southMass).toBeLessThan(99_000);
+    expect(flow.cancelPush(west, `flow:${south.id}`)).toBe(true);
+    expect(flow.cancelPush(west, `flow:${south.id}`)).toBe(false);
+    expect(flow.field.freeMass(id, s)).toBeCloseTo(southMass, 6);
+    expect(flow.field.freeMass(id, n)).toBeCloseTo(60_000, 6);
+    assertConserved();
+
+    const rally = flow.issueHold(west, n, 20_000, 100)!;
+    expect(flow.activePushes(id)).toHaveLength(0);
+    expect(flow.field.freeMass(id, n) + rally.reserve).toBeCloseTo(
+      northMass,
+      6,
+    );
+    expect(flow.field.freeMass(id, s)).toBeCloseTo(southMass, 6);
+    expect(flow.field.totalMass(id)).toBeCloseTo(total, 6);
+    assertConserved();
+  });
+
+  it("releases a cut-off push on its own bank as soon as only the other bank still borders the target", async () => {
+    const { west, east, flow, tile, pushWest, tick, assertConserved } =
+      await flowBoard();
+    const id = west.smallID();
+    const north = pushWest(30, 40_000);
+    const south = pushWest(160, 30_000);
+    for (let x = 0; x < 100; x++) west.relinquish(tile(x, 100));
+    const n = tile(50, 30);
+    const s = tile(50, 160);
+    const northMass = flow.field.freeMass(id, n) + north.budgetRemaining;
+    const southFree = flow.field.freeMass(id, s);
+    const total = flow.field.totalMass(id);
+    const remaining = south.budgetRemaining;
+    for (let y = 0; y < 100; y++) east.relinquish(tile(100, y));
+    tick();
+    expect(flow.activePushes(id).map((p) => p.id)).toEqual([south.id]);
+    expect(south.budgetRemaining).toBeLessThan(remaining);
+    expect(flow.field.freeMass(id, n)).toBeCloseTo(northMass, 6);
+    expect(flow.field.freeMass(id, s)).toBeCloseTo(southFree, 6);
+    expect(total - flow.field.totalMass(id)).toBeCloseTo(
+      remaining - south.budgetRemaining,
+      6,
+    );
+    assertConserved();
+  });
+
+  it("uses only free troops remotely and takes the same fraction of free and guard troops locally", async () => {
+    const { west, flow, tile, pushWest, tick, assertConserved } =
+      await flowBoard();
+    const id = west.smallID();
+    const guard = flow.issueHold(west, tile(95, 30), 100_000, 100, "quick")!;
+    tick(8);
+    const reserve = guard.reserve;
+    const free = flow.field.freeMass(id);
+    expect(reserve).toBeGreaterThan(0);
+    const remote = pushWest(160, 20_000);
+    expect(guard.reserve).toBeCloseTo(reserve, 6);
+    expect(flow.field.freeMass(id)).toBeCloseTo(free - 20_000, 6);
+    assertConserved();
+
+    // A 10% probe out of the guarded line must leave 90% of both pools.
+    const local = pushWest(30, 18_000);
+    expect(local.budgetRemaining).toBeCloseTo(18_000, 6);
+    expect(remote.budgetRemaining).toBeCloseTo(20_000, 6);
+    expect(guard.reserve).toBeCloseTo(0.9 * reserve, 6);
+    expect(flow.field.freeMass(id)).toBeCloseTo(0.9 * (free - 20_000), 6);
+    assertConserved();
+  });
+
+  it("caps a gathering guard at 4x and releases its reserve over the last 30 ticks", async () => {
+    const { west, flow, tile, tick, assertConserved } = await flowBoard();
+    const id = west.smallID();
+    const guard = flow.issueHold(west, tile(95, 30), 140_000, 100, "quick")!;
+    const mean = west.troops() / west.numTilesOwned();
+    tick();
+    const first = flow.field.tileDensity(guard.anchorTile);
+    tick(7);
+    expect(flow.field.tileDensity(guard.anchorTile)).toBeGreaterThan(first);
+    for (const t of guard.tiles) {
+      expect(flow.field.tileDensity(t)).toBeLessThanOrEqual(4 * mean + 1e-6);
+    }
+    const plateau = guard.reserve;
+    expect(plateau).toBeGreaterThan(0);
+    tick(guard.holdTicks - 30 - guard.age);
+    expect(guard.reserve).toBeCloseTo(plateau, 6);
+    for (let i = 0; i < 30; i++) {
+      const before = flow.field.freeMass(id);
+      tick();
+      const released = flow.field.freeMass(id) - before;
+      expect(released).toBeGreaterThan(0);
+      expect(released).toBeLessThan(plateau / 10);
+      assertConserved();
+    }
+    expect(flow.activeHolds(id)).toHaveLength(0);
+    expect(flow.field.freeMass(id)).toBeCloseTo(200_000, 6);
+    expect(flow.field.tileDensity(guard.anchorTile)).toBeCloseTo(mean, 6);
+  });
+
+  it("distributes only new recruits by island area and never rebalances existing troops", async () => {
+    const { west, flow, tile, tick, assertConserved } = await flowBoard({
+      river: true,
+      westTroops: 199_000,
+    });
+    const id = west.smallID();
+    const n = tile(50, 30);
+    const s = tile(50, 160);
+    // Establish unequal densities on the 10,000 and 9,900 tile islands.
+    flow.field.addTileMass(n, id, 20_000);
+    flow.field.syncToPlayerLedger(west);
+    tick();
+    expect(flow.field.freeMass(id, n)).toBeCloseTo(120_000, 6);
+    expect(flow.field.freeMass(id, s)).toBeCloseTo(99_000, 6);
+    for (let i = 1; i <= 3; i++) {
+      west.addTroops(1_990);
+      tick();
+      expect(flow.field.freeMass(id, n)).toBeCloseTo(120_000 + 1_000 * i, 6);
+      expect(flow.field.freeMass(id, s)).toBeCloseTo(99_000 + 990 * i, 6);
+      assertConserved();
+    }
+  });
+
+  it("projects the active front while keeping the rear uniform across both orders", async () => {
+    const { west, flow, tile, pushWest, tick, regionMass, assertConserved } =
+      await flowBoard();
+    const id = west.smallID();
+    const north = pushWest(30, 50_000);
+    for (let step = 0; step < 12; step++) {
+      if (step === 4) pushWest(160, 50_000);
+      if (step === 8) flow.cancelPush(west, `flow:${north.id}`);
+      tick();
+      const rear = flow.field.tileDensity(tile(5, 30));
+      expect(flow.field.tileDensity(tile(5, 160))).toBeCloseTo(rear, 6);
+      expect(flow.field.tileDensity(tile(30, 90))).toBeCloseTo(rear, 6);
+      const [front] = flow.activePushes(id);
+      expect(flow.field.tileDensity(front.sourceTile!)).toBeGreaterThan(rear);
+      const pixels = flow.field.exportDensityView([west]);
+      expect(pixels[front.sourceTile!]).toBeGreaterThan(pixels[tile(5, 30)]);
+      expect(regionMass(west, () => true)).toBeCloseTo(
+        flow.field.totalMass(id),
+        4,
+      );
+      assertConserved();
+    }
+  });
+
+  it("keeps a full order's aim and budget unchanged when an unfunded click would extend its lane", async () => {
+    const { west, east, flow, tile, assertConserved } = await flowBoard();
+    const first = flow.issuePush(
+      west,
+      east.smallID(),
+      200_000,
+      tile(120, 75),
+      100,
+    )!;
+    expect(
+      flow.issuePush(west, east.smallID(), 50_000, tile(170, 75), 100),
+    ).toBe(first);
+    expect(first.aimTile).toBe(tile(120, 75));
+    expect(first.budgetInitial).toBe(200_000);
+    expect(flow.field.freeMass(west.smallID())).toBe(0);
+    assertConserved();
+  });
+
+  it("splits a painted guard at a cut and releases the disconnected part on its own bank", async () => {
+    const { g, west, flow, tile, tick, assertConserved } = await flowBoard();
+    const id = west.smallID();
+    const h = flow.issueHold(west, tile(80, 97), 120_000, 100, "quick")!;
+    tick(8);
+    const perTile = h.reserve / h.tiles.size;
+    const detached = [...h.tiles].filter((t) => g.y(t) > 100).length;
+    expect(detached).toBeGreaterThan(0);
+    for (let x = 0; x < 100; x++) west.relinquish(tile(x, 100));
+    const before = flow.field.freeMass(id, tile(80, 120));
+    tick();
+    expect([...h.tiles].every((t) => g.y(t) < 100)).toBe(true);
+    expect(h.reserve).toBeCloseTo(perTile * h.tiles.size, 6);
+    expect(flow.field.freeMass(id, tile(80, 120))).toBeCloseTo(
+      before + perTile * detached,
+      6,
+    );
+    expect(flow.field.totalMass(id)).toBeCloseTo(200_000, 6);
+    assertConserved();
+  });
+
+  it("draws from both overlapping guards on the local slider order without touching another guard", async () => {
+    const { west, flow, tile, tick, order, assertConserved } =
+      await flowBoard();
+    const id = west.smallID();
+    const [a, b, remote] = [32, 36, 160].map((y) =>
+      flow.issueHold(west, tile(94, y), 140_000, 100, "quick")!,
+    );
+    tick(8);
+    const before = [a.reserve, b.reserve, remote.reserve];
+    const free = flow.field.freeMass(id);
+    expect(Math.min(...before)).toBeGreaterThan(0);
+    expect(flow.field.tileDensity(tile(99, 34))).toBeLessThanOrEqual(40);
+    order(west, 150, 34, 20_000);
+    tick();
+    expect(flow.activePushes(id)[0].budgetInitial).toBeCloseTo(
+      (free + before[0] + before[1]) * 0.1,
+      6,
+    );
+    expect(a.reserve).toBeCloseTo(before[0] * 0.9, 6);
+    expect(b.reserve).toBeCloseTo(before[1] * 0.9, 6);
+    expect(remote.reserve).toBeCloseTo(before[2], 6);
+    expect(flow.field.freeMass(id)).toBeCloseTo(free * 0.9, 6);
+    assertConserved();
+  });
+
+  it("retreats a collapsing guard locally without a density spike or a stale anchor", async () => {
+    const { g, west, east, flow, tile, tick, assertConserved } =
+      await flowBoard();
+    const id = west.smallID();
+    const h = flow.issueHold(west, tile(99, 30), 140_000, 100, "quick")!;
+    tick(8);
+    const byColumn = [...h.tiles].sort((a, b) => g.x(b) - g.x(a));
+    const last = byColumn.pop()!;
+    const perTile = h.reserve / h.tiles.size;
+    for (const t of byColumn) east.conquer(t);
+    expect(h.reserve).toBeCloseTo(perTile, 6);
+    expect(flow.field.tileDensity(last)).toBeLessThanOrEqual(
+      (4 * west.troops()) / west.numTilesOwned(),
+    );
+    east.conquer(last);
+    expect(flow.activeHolds(id)).toHaveLength(0);
+    expect(flow.defenseAnchors(west)).toEqual([]);
+    expect(flow.field.freeMass(id)).toBeCloseTo(200_000, 6);
+    assertConserved();
+  });
+
+  it("keeps simultaneous attrition, growth, combat and cancellation balanced on every tick", async () => {
+    const { west, east, flow, tile, pushWest, tick, assertConserved } =
+      await flowBoard();
+    const id = west.smallID();
+    const hold = flow.issueHold(west, tile(95, 100), 140_000, 100, "quick")!;
+    tick(8);
+    const north = pushWest(30, 60_000);
+    const south = pushWest(160, 50_000);
+    const initial = [
+      hold.reserve,
+      north.budgetRemaining,
+      south.budgetRemaining,
+      flow.field.freeMass(id),
+    ];
+    west.removeTroops(20_000);
+    flow.finishTick();
+    expect(hold.reserve).toBeCloseTo(initial[0] * 0.9, 6);
+    expect(north.budgetRemaining).toBeCloseTo(initial[1] * 0.9, 6);
+    expect(south.budgetRemaining).toBeCloseTo(initial[2] * 0.9, 6);
+    expect(flow.field.freeMass(id)).toBeCloseTo(initial[3] * 0.9, 6);
+    flow.issuePush(east, id, 120_000, tile(60, 100), 100);
+    for (let step = 0; step < 30; step++) {
+      const before = flow.field.totalMass(id);
+      const free = flow.field.freeMass(id);
+      west.addTroops(113);
+      flow.finishTick();
+      expect(flow.field.freeMass(id)).toBeCloseTo(free + 113, 6);
+      if (step === 12)
+        expect(flow.cancelPush(west, `flow:${south.id}`)).toBe(true);
+      tick();
+      expect(flow.field.totalMass(id)).toBeLessThan(before + 113);
+      assertConserved();
+    }
+  });
+
   it("spends on the issuing tick and stops before any further capture on cancellation", async () => {
     const { g, west, flow, order, tick, assertConserved } = await flowBoard({
       empty: true,
@@ -452,7 +803,7 @@ describe("FlowV2 spatial troop flow engine", () => {
     assertConserved();
   });
 
-  it("shares overcommitted troops across multiple fronts without counting a loss", async () => {
+  it("caps an overcommitted second front without reducing the first order", async () => {
     const { west, east, flow, tile, tick, assertConserved } = await flowBoard();
     const push = (y: number) =>
       flow.issuePush(west, east.smallID(), 160000, tile(145, y), 100)!;
@@ -460,12 +811,18 @@ describe("FlowV2 spatial troop flow engine", () => {
     const south = push(165);
     expect(north.id).not.toBe(south.id);
     expect(west.troops()).toBe(200000);
+    expect(north.budgetRemaining).toBe(160_000);
+    expect(south.budgetRemaining).toBe(40_000);
+    expect(flow.field.freeMass(west.smallID())).toBeCloseTo(0, 6);
+    assertConserved();
     tick(3);
-    expect(north.budgetInitial).toBeCloseTo(100000);
-    expect(south.budgetInitial).toBeCloseTo(100000);
+    expect(north.budgetInitial).toBe(160_000);
+    expect(south.budgetInitial).toBe(40_000);
     const paid = [north, south].map((d) => d.budgetInitial - d.budgetRemaining);
     expect(paid.every((x) => x > 0)).toBe(true);
     expect(push(30).id).toBe(north.id);
+    expect(north.budgetInitial).toBe(160_000);
+    expect(south.budgetInitial).toBe(40_000);
     for (const [i, d] of [north, south].entries())
       expect(d.budgetInitial - d.budgetRemaining).toBeCloseTo(paid[i], 5);
     tick();
@@ -478,7 +835,7 @@ describe("FlowV2 spatial troop flow engine", () => {
     assertConserved();
   });
 
-  it("splits the surviving local reserve after a cut without borrowing from the rear", async () => {
+  it("keeps committed troops on the departure bank and splits only free troops after a cut", async () => {
     const { west, east, flow, tile, tick, regionMass, assertConserved } =
       await flowBoard({
         empty: true,
@@ -486,22 +843,21 @@ describe("FlowV2 spatial troop flow engine", () => {
     flow.issuePush(west, 0, 90000, tile(130, 15), 100);
     flow.issuePush(west, 0, 90000, tile(130, 85), 100);
     for (let x = 0; x < 100; x++) east.conquer(tile(x, 100));
-    // Surviving defenders of the cut retreat to both banks before accounting.
+    const id = west.smallID();
+    const northFree = flow.field.freeMass(id, tile(50, 15));
+    const southFree = flow.field.freeMass(id, tile(50, 185));
+    expect(northFree).toBeGreaterThan(0);
+    expect(southFree).toBeGreaterThan(0);
+    expect(northFree + southFree).toBeCloseTo(20_000, 5);
     const north = () => regionMass(west, (_x, y) => y < 100);
     const south = () => regionMass(west, (_x, y) => y > 100);
-    const before = [north(), south()];
     tick();
-    const pushes = flow.activePushes(west.smallID());
-    expect(pushes).toHaveLength(2);
-    expect(pushes.reduce((sum, p) => sum + p.budgetInitial, 0)).toBeCloseTo(
-      before[0],
-      5,
-    );
-    expect(pushes.reduce((sum, p) => sum + p.budgetRemaining, 0)).toBeCloseTo(
-      north(),
-      5,
-    );
-    expect(south()).toBeCloseTo(before[1], 5);
+    const pushes = flow.activePushes(id);
+    expect(pushes.map((p) => p.budgetInitial)).toEqual([90_000, 90_000]);
+    const locked = pushes.reduce((sum, p) => sum + p.budgetRemaining, 0);
+    expect(north()).toBeCloseTo(northFree + locked, 5);
+    expect(south()).toBeCloseTo(southFree, 5);
+    expect(flow.field.freeMass(id, tile(50, 15))).toBeCloseTo(northFree, 5);
     expect(pushes.every((p) => p.budgetRemaining > 0)).toBe(true);
     assertConserved();
   });
@@ -672,8 +1028,19 @@ describe("FlowV2 spatial troop flow engine", () => {
     expect(fiveGained).toBeGreaterThan(threeGained * 1.15);
     for (const board of [even, threeToOne, fiveToOne]) board.tick();
     expect(even.west.numTilesOwned() - 20000).toBe(1200);
-    expect(threeToOne.west.numTilesOwned() - 20000).toBe(2999);
-    expect(fiveToOne.west.numTilesOwned() - 20000).toBeGreaterThan(2999 * 1.15);
+    // Uniform regional backing gives all 200 lanes identical pressure.
+    const front = Array.from({ length: 200 }, (_, y) =>
+      [114, 115].map((x) => threeToOne.g.ownerID(threeToOne.tile(x, y))),
+    );
+    expect(
+      front.every(
+        ([last, next]) =>
+          last === threeToOne.west.smallID() &&
+          next === threeToOne.east.smallID(),
+      ),
+    ).toBe(true);
+    expect(threeToOne.west.numTilesOwned() - 20000).toBe(3000);
+    expect(fiveToOne.west.numTilesOwned() - 20000).toBeGreaterThan(3000 * 1.15);
     even.assertConserved();
     threeToOne.assertConserved();
     fiveToOne.assertConserved();
@@ -761,8 +1128,6 @@ describe("FlowV2 spatial troop flow engine", () => {
   });
 
   it("Performance benchmark: FlowEngine 10Hz tick budget on 2000x1800 macro scale", async () => {
-    // Construct a lightweight synthetic 1000x1000 terrain grid (15,625 8x8 cells)
-    // and extrapolate/measure direct FlowTopology + FlowField + FlowTransport cost.
     const { FlowTopology } =
       await import("@openfront/engine/flow/FlowTopology");
     const { FlowField } = await import("@openfront/engine/flow/FlowField");
@@ -811,7 +1176,20 @@ describe("FlowV2 spatial troop flow engine", () => {
     const players: Player[] = [];
     for (let i = 1; i <= 16; i++) {
       const id = i;
+      const x0 = ((id - 1) % 4) * 500;
+      const y0 = Math.floor((id - 1) / 4) * 450;
+      const border = Array.from(
+        { length: 500 },
+        (_, dx) => (y0 + 449) * W + x0 + dx,
+      );
       players.push({
+        tiles: () => ({
+          forEach: (visit: (t: number) => void) => {
+            for (let y = y0; y < y0 + 450; y++)
+              for (let x = x0; x < x0 + 500; x++) visit(y * W + x);
+          },
+        }),
+        borderTiles: () => border,
         smallID: () => id,
         isAlive: () => true,
         numTilesOwned: () => 500 * 450,
@@ -821,17 +1199,18 @@ describe("FlowV2 spatial troop flow engine", () => {
     field.initializePlayers(players);
     const transport = new FlowTransport(field);
 
-    // Give 4 active players PushDirectives to benchmark live BFS + 3-substep advection!
-    const pushes = new Map<
-      number,
-      import("@openfront/engine/flow/FlowDirectives").PushDirective[]
-    >();
+    // Exercise four real projections on 500-tile borders, including cold
+    // projection caches each tick (as on a constantly moving front).
+    const pushes = field.pushes;
     for (let id = 1; id <= 4; id++) {
+      const sourceTile = 449 * W + (id - 1) * 500 + 250;
+      field.adjustFree(id, field.region(id, sourceTile), -100_000);
       pushes.set(id, [
         {
           id,
           ownerID: id,
           targetID: id + 4,
+          sourceTile,
           aimTile: 450 * W + (id - 1) * 500 + 250,
           aimX: (id - 1) * 500 + 250,
           aimY: 450,
@@ -846,12 +1225,16 @@ describe("FlowV2 spatial troop flow engine", () => {
         },
       ]);
     }
-    const emptyHolds = new Map();
+    const emptyHolds = field.holds;
 
     // Warmup + 10 ticks timing.
     transport.stepAll(players, pushes, emptyHolds);
+    expect(field.tileDensity(449 * W + 250)).toBeGreaterThan(
+      field.tileDensity(250),
+    );
     const times: number[] = [];
     for (let k = 0; k < 10; k++) {
+      for (const id of pushes.keys()) field.invalidate(id);
       const s = performance.now();
       transport.stepAll(players, pushes, emptyHolds);
       times.push(performance.now() - s);

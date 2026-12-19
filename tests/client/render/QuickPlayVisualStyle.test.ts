@@ -113,7 +113,7 @@ describe("quick-play flat pixel visual style", () => {
     expect(settings.mapOverlay.territoryAlpha).toBe(0.84);
     expect(settings.mapOverlay.quickTroopDarken).toBe(0.56);
     expect(settings.mapOverlay.quickTroopLighten).toBe(0.52);
-    expect(settings.mapOverlay.quickTroopBlendMs).toBe(60);
+    expect(settings.mapOverlay.quickTroopBlendMs).toBe(190);
     expect(settings.theme.borderDarken).toBe(0.24);
     expect(settings.theme.focusedBorderColor).toBe("#ffffff");
 
@@ -122,6 +122,13 @@ describe("quick-play flat pixel visual style", () => {
     });
     expect(settings.terrain.oceanColor).toBe("#112233");
     expect(settings.terrain.flat).toBe(true);
+  });
+
+  it("leaves the configured density interpolation period intact", () => {
+    const settings = createRenderSettings();
+    settings.mapOverlay.quickTroopBlendMs = 150;
+    applyQuickPlayVisualStyle(settings);
+    expect(settings.mapOverlay.quickTroopBlendMs).toBe(150);
   });
 
   it("wires pure-color human and nation palettes into ThemeProvider without affecting classic resets", () => {

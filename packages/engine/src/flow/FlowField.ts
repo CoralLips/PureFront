@@ -1,23 +1,31 @@
 import type { GameMap, TileRef } from "@openfront/engine-api/game/GameMap";
 import type { Player } from "../game/Game";
+import type { HoldDirective, PushDirective } from "./FlowDirectives";
 import { FlowSupply } from "./FlowSupply";
-import { FlowTopology } from "./FlowTopology";
+import type { FlowTopology } from "./FlowTopology";
+import { projectRegion, type Projection } from "./FlowTransport";
 
 export const MIXED_OWNER = -1;
 
+export interface Region {
+  mass: number; // Free only. Locks live exclusively on the directives.
+  tiles: number;
+  projection?: Projection;
+}
+
+interface Accounts {
+  labels?: Readonly<Uint32Array>;
+  banks: Map<number, Region>;
+  pending: boolean;
+}
+
 /**
- * Single-source-of-truth spatial troop field with hybrid precision.
- *
- * - Homogeneous cells (inland, ~97% of the map): `cellOwner[c] === ownerSmallID`,
- *   all troops stored in a single scalar `cellTroops[c]`.
- * - Mixed / frontier cells (~3% of the map): `cellOwner[c] === MIXED_OWNER`,
- *   exact per-pixel troops stored in `tileTroops[tile]`.
- *
- * Every soldier belongs to exactly one tile or one homogeneous cell at all
- * times. There are no off-map attack troop pools or secondary regional ledgers.
+ * Connected banks hold exact free balances between ownership changes.
+ * The hybrid cells/pixels are a checkpoint of FREE troops for QuickLandLinks
+ * splits and joins. Never import density shading back into the ledger.
  */
 export class FlowField {
-  readonly supply = new FlowSupply(this);
+  readonly supply: Omit<FlowSupply, "limitBudgets"> = new FlowSupply(this);
   readonly map: GameMap;
   readonly cellOwner: Int16Array;
   readonly cellTroops: Float64Array;
@@ -29,8 +37,12 @@ export class FlowField {
   /** Per-player set of cells where this player owns at least one passable pixel. */
   private readonly playerCells = new Map<number, Set<number>>();
 
-  /** Exact conserved floating-point troop total per player smallID. */
-  private readonly playerMass = new Map<number, number>();
+  readonly pushes = new Map<number, PushDirective[]>();
+  readonly holds = new Map<number, HoldDirective[]>();
+  private readonly players = new Map<number, Player>();
+  private readonly accounts = new Map<number, Accounts>();
+  /** National free subtotal, also the fast path for a single bank. */
+  private readonly freeByPlayer = new Map<number, number>();
 
   /** Last integer `player.troops()` synced with PlayerImpl. */
   private readonly syncedLedger = new Map<number, number>();
@@ -45,7 +57,11 @@ export class FlowField {
     this.tileTroops = new Float64Array(topo.width * topo.height);
   }
 
-  markViewDirty(): void {
+  invalidate(id: number): void {
+    const accounts = this.accounts.get(id);
+    if (accounts) {
+      for (const bank of accounts.banks.values()) bank.projection = undefined;
+    }
     this.dirtyView = true;
   }
 
@@ -57,8 +73,96 @@ export class FlowField {
     return this.playerCells.get(smallID);
   }
 
-  totalMass(smallID: number): number {
-    return this.playerMass.get(smallID) ?? 0;
+  private balances(id: number) {
+    let current = this.accounts.get(id);
+    if (!current) {
+      const player = this.players.get(id)!;
+      const labels = this.supply.track(player);
+      const banks = labels
+        ? this.supply.regions(player, labels)
+        : new Map([
+            [0, { mass: this.freeMass(id), tiles: player.numTilesOwned() }],
+          ]);
+      current = { labels, banks, pending: false };
+      this.accounts.set(id, current);
+    }
+    return current;
+  }
+
+  region(id: number, tile: TileRef): Region {
+    const { labels, banks } = this.balances(id);
+    return banks.get(labels?.[tile] ?? 0)!;
+  }
+
+  freeMass(id: number, tile?: TileRef): number {
+    if (tile === undefined) return this.freeByPlayer.get(id) ?? 0;
+    return this.map.ownerID(tile) === id ? this.region(id, tile).mass : 0;
+  }
+
+  totalMass(id: number): number {
+    let mass = this.freeMass(id);
+    for (const h of this.holds.get(id) ?? []) mass += h.reserve;
+    for (const d of this.pushes.get(id) ?? []) mass += d.budgetRemaining;
+    return mass;
+  }
+
+  adjustFree(id: number, bank: Region, delta: number) {
+    const actual = Math.max(-bank.mass, delta);
+    bank.mass += actual;
+    bank.projection = undefined;
+    this.freeByPlayer.set(id, Math.max(0, this.freeMass(id) + actual));
+    this.balances(id).pending = true;
+    this.dirtyView = true;
+  }
+
+  releasePush(d: PushDirective) {
+    const src = d.sourceTile;
+    if (src !== undefined && this.map.ownerID(src) === d.ownerID)
+      this.adjustFree(
+        d.ownerID,
+        this.region(d.ownerID, src),
+        d.budgetRemaining,
+      );
+    d.budgetRemaining = 0;
+    this.invalidate(d.ownerID);
+  }
+
+  releaseHold(h: HoldDirective) {
+    if (this.map.ownerID(h.anchorTile) === h.ownerID)
+      this.adjustFree(
+        h.ownerID,
+        this.region(h.ownerID, h.anchorTile),
+        h.reserve,
+      );
+    h.reserve = 0;
+    this.invalidate(h.ownerID);
+  }
+
+  // Once per batch of flips, checkpoint each bank at its own density.
+  // A later cut can then sum the two sides without re-averaging islands.
+  private checkpoint(id: number) {
+    const current = this.accounts.get(id);
+    if (!current) return;
+    if (current.pending) {
+      const { cellTiles, cellTileOffset } = this.topo;
+      const density = (t: TileRef) => {
+        const region = current.banks.get(current.labels?.[t] ?? 0)!;
+        return region.mass / region.tiles;
+      };
+      for (const c of this.cellsOf(id) ?? []) {
+        const start = cellTileOffset[c],
+          end = cellTileOffset[c + 1];
+        if (this.cellOwner[c] === id) {
+          this.cellTroops[c] = density(cellTiles[start]) * (end - start);
+        } else {
+          for (let i = start; i < end; i++) {
+            const t = cellTiles[i];
+            if (this.map.ownerID(t) === id) this.tileTroops[t] = density(t);
+          }
+        }
+      }
+    }
+    this.accounts.delete(id);
   }
 
   private getOrCreateCells(smallID: number): Set<number> {
@@ -82,15 +186,20 @@ export class FlowField {
     tileTroops.fill(0);
     this.mixedCells.clear();
     this.playerCells.clear();
-    this.playerMass.clear();
+    this.freeByPlayer.clear();
     this.syncedLedger.clear();
+    this.players.clear();
+    this.accounts.clear();
+    this.pushes.clear();
+    this.holds.clear();
 
     const perPlayerTileDensity = new Map<number, number>();
     for (const p of players) {
       if (!p.isAlive() || !p.numTilesOwned()) continue;
       const id = p.smallID();
+      this.players.set(id, p);
       const troops = p.troops();
-      this.playerMass.set(id, troops);
+      this.freeByPlayer.set(id, troops);
       this.syncedLedger.set(id, troops);
       perPlayerTileDensity.set(id, troops / p.numTilesOwned());
     }
@@ -190,11 +299,7 @@ export class FlowField {
     }
   }
 
-  /**
-   * Synchronize external troop changes (e.g. PlayerExecution regeneration)
-   * proportionally across a player's owned pixels — so every isolated island
-   * recruits strictly according to its own territory size.
-   */
+  /** Only the new delta recruits by area. Negative cap attrition affects all states. */
   syncFromPlayerLedger(player: Player): void {
     const id = player.smallID();
     if (!player.isAlive() || !player.numTilesOwned()) {
@@ -204,62 +309,33 @@ export class FlowField {
     const ledger = player.troops();
     const prevSynced = this.syncedLedger.get(id);
     if (prevSynced === undefined) {
-      // Newly spawned player after initializePlayers (e.g. late spawn).
+      this.players.set(id, player);
       this.addNewPlayerMass(player);
       return;
     }
     const delta = ledger - prevSynced;
-    if (delta === 0) return;
-
-    const cells = this.playerCells.get(id);
-    if (!cells || !cells.size) {
-      this.syncedLedger.set(id, ledger);
-      this.playerMass.set(id, ledger);
-      return;
-    }
-
-    const totalTiles = player.numTilesOwned();
-    const currentMass = this.playerMass.get(id) ?? 0;
-
+    if (!delta) return;
+    const banks = this.balances(id).banks;
     if (delta > 0) {
-      // Recruitment: add uniformly per owned tile.
-      const perTile = delta / totalTiles;
-      for (const c of cells) {
-        if (this.cellOwner[c] === id) {
-          this.cellTroops[c] += perTile * this.topo.cellTileCount(c);
-        } else if (this.cellOwner[c] === MIXED_OWNER) {
-          const start = this.topo.cellTileOffset[c];
-          const end = this.topo.cellTileOffset[c + 1];
-          for (let i = start; i < end; i++) {
-            const t = this.topo.cellTiles[i];
-            if (this.map.ownerID(t) === id) {
-              this.tileTroops[t] += perTile;
-            }
-          }
-        }
+      for (const bank of banks.values())
+        this.adjustFree(
+          id,
+          bank,
+          (delta * bank.tiles) / player.numTilesOwned(),
+        );
+    } else {
+      const total = this.totalMass(id);
+      const keep = total > 0 ? Math.max(0, (total + delta) / total) : 0;
+      for (const bank of banks.values())
+        this.adjustFree(id, bank, bank.mass * (keep - 1));
+      for (const d of this.pushes.get(id) ?? []) d.budgetRemaining *= keep;
+      for (const h of this.holds.get(id) ?? []) {
+        h.reserve *= keep;
+        h.targetReserve *= keep;
       }
-      this.playerMass.set(id, currentMass + delta);
-    } else if (currentMass > 0) {
-      // External drain (e.g. cap attrition): scale down proportionally.
-      const keep = Math.max(0, (currentMass + delta) / currentMass);
-      for (const c of cells) {
-        if (this.cellOwner[c] === id) {
-          this.cellTroops[c] *= keep;
-        } else if (this.cellOwner[c] === MIXED_OWNER) {
-          const start = this.topo.cellTileOffset[c];
-          const end = this.topo.cellTileOffset[c + 1];
-          for (let i = start; i < end; i++) {
-            const t = this.topo.cellTiles[i];
-            if (this.map.ownerID(t) === id) {
-              this.tileTroops[t] *= keep;
-            }
-          }
-        }
-      }
-      this.playerMass.set(id, currentMass * keep);
     }
     this.syncedLedger.set(id, ledger);
-    this.dirtyView = true;
+    this.invalidate(id);
   }
 
   /**
@@ -272,7 +348,7 @@ export class FlowField {
       this.clearPlayer(id);
       return;
     }
-    const target = Math.max(0, Math.round(this.playerMass.get(id) ?? 0));
+    const target = Math.max(0, Math.round(this.totalMass(id)));
     const current = player.troops();
     if (target < current) {
       player.removeTroops(current - target);
@@ -305,12 +381,16 @@ export class FlowField {
     for (const c of set) {
       if (this.cellOwner[c] === MIXED_OWNER) this.repackIfHomogeneous(c);
     }
-    this.playerMass.set(id, total);
+    this.freeByPlayer.set(id, total);
     this.syncedLedger.set(id, total);
     this.dirtyView = true;
   }
 
   private clearPlayer(id: number): void {
+    this.pushes.delete(id);
+    this.holds.delete(id);
+    this.accounts.delete(id);
+    this.players.delete(id);
     const cells = this.playerCells.get(id);
     if (cells) {
       for (const c of cells) {
@@ -328,14 +408,28 @@ export class FlowField {
       }
       this.playerCells.delete(id);
     }
-    this.playerMass.set(id, 0);
-    this.syncedLedger.set(id, 0);
+    this.freeByPlayer.set(id, 0);
+    this.syncedLedger.delete(id);
   }
 
-  /**
-   * Read the troop density (troops per single tile) at pixel `tile`.
-   */
+  projection(id: number, tile: TileRef): Projection {
+    const bank = this.region(id, tile);
+    return (bank.projection ??= projectRegion(
+      this,
+      this.players.get(id)!,
+      bank,
+    ));
+  }
+
   tileDensity(tile: TileRef): number {
+    const id = this.map.ownerID(tile);
+    if (!id || !this.players.has(id)) return 0;
+    const { base, local } = this.projection(id, tile);
+    return base + (local.get(tile) ?? 0);
+  }
+
+  /** Prior to the first concentration step the original deployment is still local. */
+  deploymentDensity(tile: TileRef): number {
     const c = this.topo.tileToCell[tile];
     if (c < 0) return 0;
     const owner = this.cellOwner[c];
@@ -346,40 +440,12 @@ export class FlowField {
   }
 
   /**
-   * Read total troops owned by `ownerID` inside `cell` and how many pixels they occupy.
-   */
-  cellOwnerStats(
-    cell: number,
-    ownerID: number,
-  ): { troops: number; tiles: number } {
-    const co = this.cellOwner[cell];
-    if (co === ownerID) {
-      return {
-        troops: this.cellTroops[cell],
-        tiles: this.topo.cellTileCount(cell),
-      };
-    }
-    if (co !== MIXED_OWNER) return { troops: 0, tiles: 0 };
-    const start = this.topo.cellTileOffset[cell];
-    const end = this.topo.cellTileOffset[cell + 1];
-    let troops = 0;
-    let tiles = 0;
-    for (let i = start; i < end; i++) {
-      const t = this.topo.cellTiles[i];
-      if (this.map.ownerID(t) === ownerID) {
-        troops += this.tileTroops[t];
-        tiles++;
-      }
-    }
-    return { troops, tiles };
-  }
-
-  /**
    * Adjust mass on a single owned pixel (unpacking its cell if needed).
    * Returns actual delta applied (clamped so pixel mass never goes below 0).
    */
   addTileMass(tile: TileRef, ownerID: number, delta: number): number {
-    if (delta === 0) return 0;
+    if (delta === 0 || this.map.ownerID(tile) !== ownerID) return 0;
+    this.checkpoint(ownerID);
     const c = this.topo.tileToCell[tile];
     if (c < 0) return 0;
     if (this.cellOwner[c] === ownerID) {
@@ -387,9 +453,9 @@ export class FlowField {
       const next = Math.max(0, before + delta);
       const actual = next - before;
       this.cellTroops[c] = next;
-      this.playerMass.set(
+      this.freeByPlayer.set(
         ownerID,
-        Math.max(0, (this.playerMass.get(ownerID) ?? 0) + actual),
+        Math.max(0, (this.freeByPlayer.get(ownerID) ?? 0) + actual),
       );
       this.dirtyView = true;
       return actual;
@@ -399,70 +465,9 @@ export class FlowField {
     const next = Math.max(0, before + delta);
     const actual = next - before;
     this.tileTroops[tile] = next;
-    this.playerMass.set(
+    this.freeByPlayer.set(
       ownerID,
-      Math.max(0, (this.playerMass.get(ownerID) ?? 0) + actual),
-    );
-    this.dirtyView = true;
-    return actual;
-  }
-
-  /**
-   * Adjust mass directly inside a cell for `ownerID` (distributed across owned
-   * pixels if mixed). Returns actual delta applied.
-   */
-  addCellMass(cell: number, ownerID: number, delta: number): number {
-    if (delta === 0) return 0;
-    if (this.cellOwner[cell] === ownerID) {
-      const before = this.cellTroops[cell];
-      const next = Math.max(0, before + delta);
-      const actual = next - before;
-      this.cellTroops[cell] = next;
-      this.playerMass.set(
-        ownerID,
-        Math.max(0, (this.playerMass.get(ownerID) ?? 0) + actual),
-      );
-      this.dirtyView = true;
-      return actual;
-    }
-    if (this.cellOwner[cell] !== MIXED_OWNER) return 0;
-    const start = this.topo.cellTileOffset[cell];
-    const end = this.topo.cellTileOffset[cell + 1];
-    let total = 0;
-    let count = 0;
-    for (let i = start; i < end; i++) {
-      const t = this.topo.cellTiles[i];
-      if (this.map.ownerID(t) === ownerID) {
-        total += this.tileTroops[t];
-        count++;
-      }
-    }
-    if (!count) return 0;
-    let actual = 0;
-    if (delta < 0) {
-      if (total <= 0) return 0;
-      const loss = Math.min(total, -delta);
-      const keep = (total - loss) / total;
-      for (let i = start; i < end; i++) {
-        const t = this.topo.cellTiles[i];
-        if (this.map.ownerID(t) === ownerID) {
-          this.tileTroops[t] *= keep;
-        }
-      }
-      actual = -loss;
-    } else {
-      const each = delta / count;
-      for (let i = start; i < end; i++) {
-        const t = this.topo.cellTiles[i];
-        if (this.map.ownerID(t) === ownerID) {
-          this.tileTroops[t] += each;
-        }
-      }
-      actual = delta;
-    }
-    this.playerMass.set(
-      ownerID,
-      Math.max(0, (this.playerMass.get(ownerID) ?? 0) + actual),
+      Math.max(0, (this.freeByPlayer.get(ownerID) ?? 0) + actual),
     );
     this.dirtyView = true;
     return actual;
@@ -478,10 +483,22 @@ export class FlowField {
     const c = this.topo.tileToCell[tile];
     if (c < 0) return;
 
+    this.checkpoint(oldID);
+    this.checkpoint(newID);
     if (this.cellOwner[c] !== MIXED_OWNER) {
       this.unpackCell(c);
     }
     if (oldID > 0) {
+      // A lost guard pixel retreats with its own share via the same friendly
+      // edges as free troops. Never compress the whole reserve into one dot.
+      for (const h of this.holds.get(oldID) ?? []) {
+        if (!h.tiles.has(tile)) continue;
+        const released = h.reserve / h.tiles.size;
+        h.reserve -= released;
+        h.targetReserve -= h.targetReserve / h.tiles.size;
+        this.tileTroops[tile] += released;
+        this.freeByPlayer.set(oldID, this.freeMass(oldID) + released);
+      }
       const survivors = this.tileTroops[tile];
       this.tileTroops[tile] = 0;
       if (survivors > 0) {
@@ -511,9 +528,9 @@ export class FlowField {
           }
         } else {
           // Completely encircled with no friendly 4-neighbor: trapped troops perish.
-          this.playerMass.set(
+          this.freeByPlayer.set(
             oldID,
-            Math.max(0, (this.playerMass.get(oldID) ?? 0) - survivors),
+            Math.max(0, (this.freeByPlayer.get(oldID) ?? 0) - survivors),
           );
         }
       }
@@ -536,108 +553,46 @@ export class FlowField {
     this.dirtyView = true;
   }
 
-  /**
-   * Exact passable pixel crossing count between cell `u` and neighbor `edgeIdx`
-   * owned by `ownerID`. O(1) inland; exact <= 8 pixel pair check at mixed borders.
-   */
-  ownedEdgeWidth(u: number, edgeIdx: number, ownerID: number): number {
-    const v = this.topo.edgeTarget[edgeIdx];
-    const ou = this.cellOwner[u];
-    const ov = this.cellOwner[v];
-    if (ou === ownerID && ov === ownerID) {
-      return this.topo.edgeWidth[edgeIdx];
-    }
-    if (
-      (ou !== ownerID && ou !== MIXED_OWNER) ||
-      (ov !== ownerID && ov !== MIXED_OWNER)
-    ) {
-      return 0;
-    }
-    const undir = this.topo.edgeUndir[edgeIdx];
-    const pStart = this.topo.pairOffset[undir];
-    const pEnd = this.topo.pairOffset[undir + 1];
-    const { pairA, pairB } = this.topo;
-    let count = 0;
-    for (let k = pStart; k < pEnd; k++) {
-      if (
-        this.map.ownerID(pairA[k]) === ownerID &&
-        this.map.ownerID(pairB[k]) === ownerID
-      ) {
-        count++;
-      }
-    }
-    return count;
-  }
-
-  /**
-   * Verify exact troop conservation across every cell & pixel.
-   * Used in tests & diagnostics to guarantee zero drift.
-   */
+  /** Independent integration of the projected density, including every lock once. */
   computeExactMassByPlayer(): Map<number, number> {
     const totals = new Map<number, number>();
-    const { topo, map, cellOwner, cellTroops, tileTroops } = this;
-    for (let c = 0; c < topo.numCells; c++) {
-      const o = cellOwner[c];
-      if (o > 0) {
-        totals.set(o, (totals.get(o) ?? 0) + cellTroops[c]);
-      } else if (o === MIXED_OWNER) {
-        const start = topo.cellTileOffset[c];
-        const end = topo.cellTileOffset[c + 1];
-        for (let i = start; i < end; i++) {
-          const t = topo.cellTiles[i];
-          const oid = map.ownerID(t);
-          if (oid > 0) {
-            totals.set(oid, (totals.get(oid) ?? 0) + tileTroops[t]);
-          }
-        }
-      }
+    for (const [id, p] of this.players) {
+      let sum = 0;
+      p.tiles().forEach((t) => {
+        sum += this.tileDensity(t);
+      });
+      totals.set(id, sum);
     }
     return totals;
   }
 
-  /**
-   * Export density texture (`Uint8Array` matching existing QuickDensityView shader):
-   * - 0: unowned / water
-   * - 1..127: thinner than player mean (`ratio < 1`)
-   * - 128: exact mean (`ratio === 1`)
-   * - 129..255: denser than player mean (`ratio > 1`)
-   */
   exportDensityView(players: readonly Player[]): Uint8Array {
-    const { topo, map, cellOwner, cellTroops, tileTroops } = this;
-    const pixels = new Uint8Array(topo.width * topo.height);
-
-    // Precompute mean density per alive player.
-    const meanByID = new Float64Array(4096);
+    const pixels = new Uint8Array(this.topo.width * this.topo.height);
     for (const p of players) {
       if (!p.isAlive() || !p.numTilesOwned()) continue;
       const id = p.smallID();
-      const mass = this.playerMass.get(id) ?? p.troops();
-      meanByID[id] = mass / p.numTilesOwned();
-    }
-
-    for (let c = 0; c < topo.numCells; c++) {
-      const o = cellOwner[c];
-      if (o === 0) continue;
-      const start = topo.cellTileOffset[c];
-      const end = topo.cellTileOffset[c + 1];
-      if (o > 0) {
-        const mean = meanByID[o];
-        if (mean <= 0) continue;
-        const density = cellTroops[c] / (end - start);
-        const ratio = density / mean;
-        const v = encodeDensityRatio(ratio);
-        for (let i = start; i < end; i++) {
-          pixels[topo.cellTiles[i]] = v;
-        }
-      } else {
-        for (let i = start; i < end; i++) {
-          const t = topo.cellTiles[i];
-          const oid = map.ownerID(t);
-          if (oid <= 0) continue;
-          const mean = meanByID[oid];
-          if (mean <= 0) continue;
-          pixels[t] = encodeDensityRatio(tileTroops[t] / mean);
-        }
+      const mean = this.totalMass(id) / p.numTilesOwned();
+      if (mean <= 0) continue;
+      const { labels, banks } = this.balances(id);
+      const codes = new Map<number, number>();
+      for (const [key, bank] of banks) {
+        bank.projection ??= projectRegion(this, p, bank);
+        codes.set(key, encodeDensityRatio(bank.projection.base / mean));
+      }
+      if (labels)
+        p.tiles().forEach((t) => {
+          pixels[t] = codes.get(labels[t])!;
+        });
+      else {
+        const base = codes.get(0)!;
+        p.tiles().forEach((t) => {
+          pixels[t] = base;
+        });
+      }
+      for (const bank of banks.values()) {
+        const { base, local } = bank.projection!;
+        for (const [t, extra] of local)
+          pixels[t] = encodeDensityRatio((base + extra) / mean);
       }
     }
     this.dirtyView = false;
