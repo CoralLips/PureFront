@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,10 +30,7 @@ const pyCode = [
   "  print(f'Packaged {out}: {len(names)} files, {os.path.getsize(out)/1048576:.2f} MB')",
 ].join("\n");
 
-execSync(
-  `python -c "${pyCode.replace(/"/g, '\\"')}" "${distDir}" "${zipPath}"`,
-  {
-    cwd: root,
-    stdio: "inherit",
-  },
-);
+execFileSync("python", ["-c", pyCode, distDir, zipPath], {
+  cwd: root,
+  stdio: "inherit",
+});
