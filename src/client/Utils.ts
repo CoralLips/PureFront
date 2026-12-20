@@ -948,6 +948,16 @@ export function currentPagePath(path: string): string {
  * the same reason: "/" is version-free, so a player leaving to the menu
  * lands on `latest` rather than back on the build they were leaving.
  */
+export function pureFrontHomePath(): string {
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.purefrontBase
+  ) {
+    return document.documentElement.dataset.purefrontBase;
+  }
+  return currentPagePath("/");
+}
+
 export function homeHref(): string {
   const siteHost = ClientEnv.siteHost();
   if (siteHost !== undefined && window.location.host !== siteHost) {

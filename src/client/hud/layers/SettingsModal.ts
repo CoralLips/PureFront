@@ -308,6 +308,13 @@ export class SettingsModal extends LitElement implements Controller {
   }
 
   private onExitButtonClick() {
+    if (this.game?.quickPlay) {
+      this.closeModal({ keepPause: true });
+      document.dispatchEvent(
+        new CustomEvent("leave-lobby", { bubbles: true, composed: true }),
+      );
+      return;
+    }
     // redirect to the home page
     window.location.href = homeHref();
   }

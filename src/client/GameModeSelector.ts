@@ -332,6 +332,10 @@ export class GameModeSelector extends LitElement {
     const remembered = document.documentElement.dataset.territoryMap;
     return remembered ? quickMapFor(remembered as GameMapType) : getQuickMap();
   }
+
+  public setQuickMap(map: GameMapType): void {
+    this.quickMap = quickMapFor(map);
+  }
   @state() private choosingMap = false;
   @state() private showingGuide = false;
   @state() private launchingSolo = false;

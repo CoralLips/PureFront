@@ -5,6 +5,10 @@ import { isLanMode } from "./LanMode";
 // modules that Api.ts itself depends on (ServerList) can reach it without an
 // import cycle; Api.ts re-exports both for its existing importers.
 
+export function hasApiBackend(): boolean {
+  return isLanMode() || Boolean(getAudience());
+}
+
 export function getApiBase() {
   if (isLanMode()) return `${window.location.origin}/lan-api`;
   const domainname = getAudience();

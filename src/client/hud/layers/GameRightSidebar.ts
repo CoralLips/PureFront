@@ -126,6 +126,12 @@ export class GameRightSidebar extends LitElement implements Controller {
         this.onPauseButtonClick();
       }
     });
+    this.eventBus.on(PauseGameIntentEvent, ({ paused }) => {
+      if (this.isPaused !== paused) {
+        this.isPaused = paused;
+        this.requestUpdate();
+      }
+    });
 
     this.requestUpdate();
   }
@@ -295,6 +301,12 @@ export class GameRightSidebar extends LitElement implements Controller {
     }
     if (retry) {
       restartSolo(this.game.config().gameConfig(), false, this.game.quickPlay);
+      return;
+    }
+    if (this.game?.quickPlay) {
+      document.dispatchEvent(
+        new CustomEvent("leave-lobby", { bubbles: true, composed: true }),
+      );
       return;
     }
     await gamePortal.gameplayStop();

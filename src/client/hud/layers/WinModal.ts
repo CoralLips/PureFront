@@ -917,6 +917,12 @@ export class WinModal extends LitElement implements Controller {
 
   private _handleExit() {
     this.hide();
+    if (this.game?.quickPlay) {
+      document.dispatchEvent(
+        new CustomEvent("leave-lobby", { bubbles: true, composed: true }),
+      );
+      return;
+    }
     window.location.href = homeHref();
   }
 

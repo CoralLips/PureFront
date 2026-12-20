@@ -68,6 +68,16 @@ export function restartSolo(
   const root = document.documentElement;
   if (root.hasAttribute("data-solo-rematch") || !canRestartSolo(config, false))
     return;
+  if (quickPlay && typeof document !== "undefined") {
+    const rematchEvent = new CustomEvent("quick-rematch", {
+      detail: { config, changeMap },
+      cancelable: true,
+    });
+    document.dispatchEvent(rematchEvent);
+    if (rematchEvent.defaultPrevented) {
+      return;
+    }
+  }
   try {
     const id = generateID();
     const next = nextSoloConfig(config, changeMap, quickPlay);
@@ -77,7 +87,7 @@ export function restartSolo(
     );
     root.setAttribute("data-solo-rematch", "");
     const baseTarget = root.dataset.purefrontBase
-      ? `${window.location.pathname}?${quickPlay ? "" : "classic&"}${param}=${id}`
+      ? `${root.dataset.purefrontBase}?${quickPlay ? "" : "classic&"}${param}=${id}`
       : currentPagePath(`/?${quickPlay ? "" : "classic&"}${param}=${id}`);
     window.location.replace(baseTarget);
   } catch {

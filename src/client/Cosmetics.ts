@@ -25,6 +25,7 @@ import {
   PlayerEffect,
   PlayerPattern,
 } from "@openfront/shared/WireSchemas";
+import { hasApiBackend } from "./ApiBase";
 import {
   changeSubscriptionTier,
   getApiBase,
@@ -878,7 +879,7 @@ export function cosmeticsJsonUrl(): string {
 }
 
 export async function fetchCosmetics(): Promise<Cosmetics | null> {
-  if (isLanMode()) return null;
+  if (isLanMode() || !hasApiBackend()) return null;
   if (__cosmetics !== null) {
     return __cosmetics;
   }

@@ -402,8 +402,54 @@ export function createRenderer(
   );
 }
 
+const IN_GAME_HUD_TAGS = [
+  "attacks-display",
+  "tutorial-panel",
+  "control-panel",
+  "unit-display",
+  "chat-display",
+  "events-display",
+  "actionable-events",
+  "emoji-table",
+  "build-menu",
+  "win-modal",
+  "new-lobby-prompt",
+  "game-right-sidebar",
+  "replay-panel",
+  "settings-modal",
+  "player-panel",
+  "spawn-timer",
+  "immunity-timer",
+  "alert-frame",
+  "chat-modal",
+  "multi-tab-modal",
+  "game-left-sidebar",
+  "performance-overlay",
+  "player-info-overlay",
+  "heads-up-message",
+] as const;
+
+function resetInGameHudElements(): void {
+  if (typeof document === "undefined") return;
+  const gameSettings = document.querySelector("#game-settings") as
+    | { close?: () => void }
+    | null;
+  gameSettings?.close?.();
+  for (const tag of IN_GAME_HUD_TAGS) {
+    const el = document.querySelector(tag);
+    if (!el || !el.parentElement) continue;
+    if (tag === "game-right-sidebar") {
+      el.parentElement.style.marginTop = "";
+    }
+    el.replaceWith(el.cloneNode(false));
+  }
+}
+
 export class GameRenderer {
   private layerTickState = new Map<Controller, { lastTickAtMs: number }>();
+  private readonly onResize = () => {
+    this.transformHandler.updateCanvasBoundingRect();
+  };
 
   constructor(
     public transformHandler: TransformHandler,
@@ -415,8 +461,10 @@ export class GameRenderer {
   ) {}
 
   destroy() {
+    window.removeEventListener("resize", this.onResize);
     this.quickTacticalOverlay?.destroy();
     this.opponentHover?.destroy();
+    resetInGameHudElements();
   }
 
   initialize() {
@@ -426,9 +474,7 @@ export class GameRenderer {
 
     this.layers.forEach((l) => l.init?.());
 
-    window.addEventListener("resize", () =>
-      this.transformHandler.updateCanvasBoundingRect(),
-    );
+    window.addEventListener("resize", this.onResize);
 
     //show whole map on startup
     this.transformHandler.centerAll(0.9);

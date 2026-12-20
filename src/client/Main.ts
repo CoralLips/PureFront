@@ -1,4 +1,7 @@
-import { GAME_ID_REGEX } from "@openfront/engine-api/Schemas";
+import {
+  type GameConfig,
+  GAME_ID_REGEX,
+} from "@openfront/engine-api/Schemas";
 import {
   isRewardClaimable,
   UserMeResponse,
@@ -117,7 +120,11 @@ import {
   startServerListPolling,
 } from "./ServerList";
 import type { SinglePlayerModal } from "./SinglePlayerModal";
-import { clearRematchScreen, consumeSoloRematch } from "./SoloRematch";
+import {
+  clearRematchScreen,
+  consumeSoloRematch,
+  nextSoloConfig,
+} from "./SoloRematch";
 import {
   parseSteamGrantStore,
   recordSteamGrant,
@@ -171,7 +178,9 @@ import {
   homeHref,
   incrementGamesPlayed,
   presenceMapKey,
+  pureFrontHomePath,
   reloadForUpdate,
+  showToast,
   translateText,
 } from "./Utils";
 import { isReplayShellHost } from "./VersionedReplay";
@@ -270,6 +279,9 @@ class Client {
   private eventBus: EventBus = new EventBus();
 
   private currentUrl: string | null = null;
+  private activeQuickPlay = false;
+  private quickPlayHistoryPushed = false;
+  private rematchInFlight = false;
 
   private usernameInput: UsernameInput | null = null;
 
@@ -640,6 +652,11 @@ class Client {
       });
     });
     document.addEventListener("leave-lobby", this.handleLeaveLobby.bind(this));
+    document.addEventListener("quick-rematch", (event) => {
+      void this.handleQuickRematch(
+        event as CustomEvent<{ config: GameConfig; changeMap: boolean }>,
+      );
+    });
     document.addEventListener("kick-player", this.handleKickPlayer.bind(this));
     document.addEventListener(
       "toggle_game_start_timer",
@@ -1097,6 +1114,10 @@ class Client {
     };
 
     const leaveGame = () => {
+      if (this.activeQuickPlay) {
+        void this.handleLeaveLobby();
+        return;
+      }
       gamePortal.gameplayStop().then(() => {
         // redirect to the home page
         window.location.href = homeHref();
@@ -1816,7 +1837,11 @@ class Client {
       reloadForUpdate();
       return;
     }
-    const newLobbyHandle = joinLobby(this.eventBus, {
+    const matchEventBus = lobby.quickPlay ? new EventBus() : this.eventBus;
+    if (lobby.quickPlay && lobby.gameStartInfo?.config?.gameMap) {
+      this.gameModeSelector?.setQuickMap(lobby.gameStartInfo.config.gameMap);
+    }
+    const newLobbyHandle = joinLobby(matchEventBus, {
       gameID: lobby.gameID,
       cosmetics: lobby.quickPlay
         ? {}
@@ -1855,10 +1880,12 @@ class Client {
     }
 
     this.lobbyHandle = newLobbyHandle;
+    this.activeQuickPlay = lobby.quickPlay === true;
     // From here lobbyHandle is the guard.
     this.joinInFlight = false;
 
     this.lobbyHandle.prestart.then(() => {
+      if (this.lobbyHandle !== newLobbyHandle) return;
       // The game is actually starting now (lobby wait is over). Let listeners that stay up
       // through the wait hide at this point instead of on join.
       this.menuTornDown = true;
@@ -1899,6 +1926,7 @@ class Client {
     });
 
     this.lobbyHandle.join.then(() => {
+      if (this.lobbyHandle !== newLobbyHandle) return;
       this.loadedJoinModal()?.closeWithoutLeaving();
       this.gameModeSelector.stop();
       incrementGamesPlayed();
@@ -1913,8 +1941,12 @@ class Client {
       const lobbyIdHidden = !this.userSettings.lobbyIdVisibility();
       if (lobby.quickPlay) {
         // There is no hosted room or archived replay for a local run.
-        // Keep a history entry for Back, but no unjoinable room URL.
-        history.pushState(null, "", currentPagePath("/"));
+        // Keep a single Back-button entry without clobbering subpath hosts
+        // (such as itch.io /html/<id>/).
+        if (!this.quickPlayHistoryPushed) {
+          history.pushState(null, "", pureFrontHomePath());
+          this.quickPlayHistoryPushed = true;
+        }
       } else if (isReplayShellHost(window.location.hostname)) {
         // Keep the canonical replay URL (replay.<domain>/<gameId>): the
         // /game/<id> shape and the #refresh trampoline only exist on the
@@ -2088,9 +2120,14 @@ class Client {
     this.lobbyHandle.stop(true);
     this.lobbyHandle = null;
     this.currentUrl = null;
+    this.activeQuickPlay = false;
+    this.quickPlayHistoryPushed = false;
+    document
+      .querySelector<GameStartingModal>("game-starting-modal")
+      ?.hide();
 
     try {
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", pureFrontHomePath());
     } catch (e) {
       console.warn("Failed to restore URL on leave:", e);
     }
@@ -2138,6 +2175,59 @@ class Client {
     }
 
     gamePortal.gameplayStop();
+  }
+
+  private async handleQuickRematch(
+    event: CustomEvent<{ config: GameConfig; changeMap: boolean }>,
+  ) {
+    event.preventDefault();
+    if (this.rematchInFlight) return;
+    this.rematchInFlight = true;
+    const startingModal = document.querySelector<GameStartingModal>(
+      "game-starting-modal",
+    );
+    try {
+      const next = nextSoloConfig(
+        event.detail.config,
+        event.detail.changeMap,
+        true,
+      );
+      this.gameModeSelector?.setQuickMap(next.gameMap);
+      startingModal?.show();
+
+      this.joinInFlight = false;
+      this.mostRecentJoinEvent = performance.now();
+      if (this.lobbyHandle !== null) {
+        this.lobbyHandle.stop(true);
+        this.lobbyHandle = null;
+      }
+      this.currentUrl = null;
+      this.activeQuickPlay = false;
+
+      await loadModal("single-player-modal");
+      const modal = document.querySelector<SinglePlayerModal>(
+        "single-player-modal",
+      );
+      if (!modal || (this.usernameInput && !this.usernameInput.canPlay())) {
+        throw new Error("Could not initialize single-player rematch");
+      }
+      await modal.startRematch(next, true);
+    } catch (error) {
+      console.error("Could not restart quick play in place", error);
+      startingModal?.hide();
+      this.activeQuickPlay = false;
+      this.quickPlayHistoryPushed = false;
+      setInGameSignal(false);
+      if (menuChromeIsTornDown()) {
+        this.gameModeSelector?.start();
+        restoreMenuChrome();
+        this.menuTornDown = false;
+        document.dispatchEvent(new CustomEvent("menu-restored"));
+      }
+      showToast(translateText("quick_play.failed"), "red");
+    } finally {
+      this.rematchInFlight = false;
+    }
   }
 
   // Puts the player back into the ranked queue. From a pre-start match
