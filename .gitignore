@@ -4,6 +4,7 @@ node_modules
 out/
 static/
 dist-purefront/
+dist-purefront-itch.zip
 coverage/
 TODO.txt
 resources/images/.DS_Store

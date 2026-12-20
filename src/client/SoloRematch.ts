@@ -76,9 +76,10 @@ export function restartSolo(
       JSON.stringify({ id, config: next, quickPlay }),
     );
     root.setAttribute("data-solo-rematch", "");
-    window.location.replace(
-      currentPagePath(`/?${quickPlay ? "" : "classic&"}${param}=${id}`),
-    );
+    const baseTarget = root.dataset.purefrontBase
+      ? `${window.location.pathname}?${quickPlay ? "" : "classic&"}${param}=${id}`
+      : currentPagePath(`/?${quickPlay ? "" : "classic&"}${param}=${id}`);
+    window.location.replace(baseTarget);
   } catch {
     clearRematchScreen();
     showToast(translateText("quick_play.failed"), "red");
@@ -99,9 +100,12 @@ export function consumeSoloRematch(): {
   url.searchParams.delete(param);
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
   try {
+    const onValidPath =
+      url.pathname === currentPagePath("/") ||
+      Boolean(document.documentElement.dataset.purefrontBase);
     if (
       !id ||
-      url.pathname !== currentPagePath("/") ||
+      !onValidPath ||
       url.hash ||
       (url.search && url.search !== "?classic" && url.search !== "?classic=")
     )

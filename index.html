@@ -15,12 +15,16 @@
       (() => {
         const query = new URLSearchParams(location.search);
         const hash = new URLSearchParams(location.hash.slice(1));
-        const home = /^\/(?:v\/[^/]+\/)?$/.test(location.pathname);
+        const isStaticPureFront = <%- typeof pureFrontStatic !== "undefined" && pureFrontStatic ? "true" : "false" %>;
+        const home = isStaticPureFront || /^\/(?:v\/[^/]+\/)?$/.test(location.pathname);
         const quick = home && !query.has("classic") && !query.has("requeue") &&
           !query.has("lobby") && !query.has("desktop-layout") && !window.openfrontDesktop &&
           (!location.hash || (hash.get("modal") === "single-player" && hash.has("quickMap")));
         if (quick) {
           document.documentElement.setAttribute("data-territory", "");
+          if (isStaticPureFront) {
+            document.documentElement.dataset.purefrontBase = new URL(".", location.href).pathname;
+          }
           // Old map-picker links now arrive on the same standalone home.
           if (hash.has("quickMap")) {
             document.documentElement.dataset.territoryMap = hash.get("quickMap");
@@ -173,7 +177,7 @@
         lanOrigins: <%- typeof lanOrigins !== "undefined" ? lanOrigins : "[]" %>,
         gitCommit: <%- gitCommit %>,
         assetManifest: <%- assetManifest %>,
-        cdnBase: <%- cdnBase %>,
+        cdnBase: <%- typeof pureFrontStatic !== "undefined" && pureFrontStatic ? 'new URL(".", location.href).href.replace(/\\/+$/, "")' : cdnBase %>,
         gameEnv: <%- gameEnv %>,<%- typeof cluster !== "undefined" && cluster ? "\n        cluster: " + cluster + "," : "" %><%- typeof instanceLetter !== "undefined" && instanceLetter ? "\n        instanceLetter: " + instanceLetter + "," : "" %>
         turnstileSiteKey: <%- turnstileSiteKey %>,
         jwtAudience: <%- jwtAudience %>,<%- typeof stripePublishableKey !== "undefined" && stripePublishableKey ? "\n        stripePublishableKey: " + stripePublishableKey + "," : "" %><%- typeof faroCollectorUrl !== "undefined" && faroCollectorUrl ? "\n        faroCollectorUrl: " + faroCollectorUrl + "," : "" %><%- typeof instanceId !== "undefined" && instanceId ? "\n        instanceId: " + instanceId + "," : "" %><%- typeof serverHost !== "undefined" && serverHost ? "\n        serverHost: " + serverHost + "," : "" %><%- typeof siteHost !== "undefined" && siteHost ? "\n        siteHost: " + siteHost + "," : "" %>

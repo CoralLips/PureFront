@@ -959,5 +959,11 @@ export function homeHref(): string {
   ) {
     return currentPagePath("/?classic");
   }
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.purefrontBase
+  ) {
+    return document.documentElement.dataset.purefrontBase;
+  }
   return "/";
 }

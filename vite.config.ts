@@ -237,6 +237,28 @@ export default defineConfig(({ mode }) => {
     "lang/zh-CN.json",
     "lang/metadata.json",
   ]);
+  const pureFrontUsedFlags = new Set<string>();
+  if (isPureFrontStatic) {
+    for (const mapDir of PUREFRONT_MAP_DIRS) {
+      const manifestPath = path.join(
+        resourcesDir,
+        "maps",
+        mapDir,
+        "manifest.json",
+      );
+      if (!fs.existsSync(manifestPath)) continue;
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
+        nations?: Array<{ flag?: string }>;
+        additional_nations?: Array<{ flag?: string }>;
+      };
+      for (const n of parsed.nations ?? []) {
+        if (n.flag) pureFrontUsedFlags.add(`flags/${n.flag}.svg`);
+      }
+      for (const n of parsed.additional_nations ?? []) {
+        if (n.flag) pureFrontUsedFlags.add(`flags/${n.flag}.svg`);
+      }
+    }
+  }
   const includePureFrontAsset = (rel: string): boolean => {
     if (
       rel === "manifest.json" ||
@@ -252,6 +274,9 @@ export default defineConfig(({ mode }) => {
     }
     if (rel.startsWith("lang/")) {
       return PUREFRONT_LANG_FILES.has(rel);
+    }
+    if (rel.startsWith("flags/")) {
+      return pureFrontUsedFlags.has(rel);
     }
     return true;
   };
@@ -454,7 +479,7 @@ export default defineConfig(({ mode }) => {
       ],
     },
     root: "./",
-    base: "/",
+    base: isPureFrontStatic ? "./" : "/",
     publicDir: isProduction ? false : "resources",
 
     // Vite's JS preload helper (`__vitePreload`, used by dynamic import())

@@ -392,7 +392,7 @@ export class Config {
     const max = this.maxTroops(player);
 
     let toAdd = this.quickPlay
-      ? 25 + pow(player.troops(), 0.84) / 14
+      ? 18 + pow(player.troops(), 0.84) / 22
       : 10 + pow(player.troops(), 0.73) / 4;
 
     const ratio = 1 - player.troops() / max;
