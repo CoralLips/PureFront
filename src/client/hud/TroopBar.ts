@@ -120,17 +120,17 @@ export function renderTroopBar(state: TroopBarState, highlight = "") {
       <div
         class="absolute inset-0 flex items-center justify-center pointer-events-none"
       >
-        <div class="flex items-center gap-0.5 px-1 ${highlight}">
+        <div class="flex items-center gap-1.5 px-1 ${highlight}">
           <img
             src=${soldierIcon}
             alt=""
             aria-hidden="true"
             width="12"
             height="12"
-            class="brightness-0 invert ${textShadow}"
+            class="shrink-0 brightness-0 invert ${textShadow}"
           />
           <span
-            class="text-[10px] lg:text-xs font-bold ${textShadow} ${state.increasing ? "text-green-400" : "text-orange-400"}"
+            class="text-[10px] lg:text-xs font-bold leading-none whitespace-nowrap ${textShadow} ${state.increasing ? "text-green-400" : "text-orange-400"}"
             >+${format(state.perSecond)}/s</span
           >
         </div>

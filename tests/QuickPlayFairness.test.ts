@@ -49,17 +49,19 @@ describe.each(classic)(
   ({ difficulty, scale, growth }) => {
     it("uses the same initial army, cap and recruitment on the worker and HUD", async () => {
       const { game, config, human, nation } = await duel(difficulty);
-      expect(config.usesTroopFlow()).toBe(true);
+      expect(config.usesFlowV2()).toBe(true);
+      expect(config.usesTroopFlow()).toBe(false);
       expect(config.gameConfig().difficulty).toBe(difficulty);
       expect(human.troops()).toBe(25_000);
       expect(nation.troops()).toBe(human.troops());
       const hud = new Config(config.gameConfig(), false);
       hud.quickPlay = true;
-      const baseline = new Config(config.gameConfig(), false);
+      // Quick play has its own cap and growth curve on both worker and HUD.
+      const cap = 70_320; // One tile.
       for (const rules of [config, hud]) {
         for (const player of [human, nation]) {
-          expect(rules.maxTroops(player)).toBe(102_000);
-          expect(rules.maxTroopsWithoutCities(player)).toBe(102_000);
+          expect(rules.maxTroops(player)).toBe(cap);
+          expect(rules.maxTroopsWithoutCities(player)).toBe(cap);
         }
       }
       for (const player of [human, nation])
@@ -69,12 +71,21 @@ describe.each(classic)(
       expect(nation.troops()).toBe(human.troops());
 
       // A lost front can leave either side over cap. Both must settle identically.
-      for (const troops of [0, 1, 25_000, 101_999, 102_000, 1_000_000_000]) {
+      for (const troops of [0, 1, 25_000, cap - 1, cap, 1_000_000_000]) {
         human.setTroops(troops);
         nation.setTroops(troops);
-        const expected = baseline.troopIncreaseRate(human);
-        expect(config.troopIncreaseRate(human)).toBe(expected);
+        const expected = config.troopIncreaseRate(human);
+        // Math.pow and the deterministic simulation pow differ by a few
+        // ULPs for huge over-cap armies. Worker and HUD must agree exactly.
+        const rate = Math.min(
+          (18 + troops ** 0.84 / 22) * (1 - troops / cap),
+          cap - troops,
+        );
+        expect(Math.abs(expected - rate)).toBeLessThan(
+          1e-10 * Math.max(1, Math.abs(rate)),
+        );
         expect(config.troopIncreaseRate(nation)).toBe(expected);
+        expect(hud.troopIncreaseRate(human)).toBe(expected);
         expect(hud.troopIncreaseRate(nation)).toBe(expected);
       }
     });
@@ -151,39 +162,73 @@ describe.each(classic)(
       expect(nation.canAttackPlayer(human)).toBe(true);
     });
 
-    it("settles a real attack identically when the sides swap", async () => {
-      async function firstAdvance(attackWithAI: boolean) {
-        const { game, config, human, nation } = await duel(difficulty);
-        game.forEachTile((tile) => {
-          if (!game.hasOwner(tile))
-            (game.x(tile) < 50 ? human : nation).conquer(tile);
-        });
-        const attacker = attackWithAI ? nation : human;
-        const defender = attackWithAI ? human : nation;
-        expect(attacker.numTilesOwned()).toBe(defender.numTilesOwned());
-        expect(config.maxTroops(human)).toBeGreaterThan(102_000);
-        expect(config.maxTroops(nation)).toBe(config.maxTroops(human));
-        expect(config.troopIncreaseRate(nation)).toBe(
-          config.troopIncreaseRate(human),
-        );
-        const start = attacker.numTilesOwned();
-        for (let tick = 0; tick < 50; tick++) game.executeNextTick();
-        game.addExecution(new AttackExecution(null, attacker, defender.id()));
-        game.executeNextTick();
-        expect(attacker.troops()).toBe(20_000);
-        game.executeNextTick();
-        return {
-          gained: attacker.numTilesOwned() - start,
-          spent: 5_000 - attacker.outgoingAttacks()[0].troops(),
-          lost: 25_000 - defender.troops(),
-        };
-      }
-      const human = await firstAdvance(false);
-      expect(human.gained).toBeGreaterThan(0);
-      expect(human.spent).toBeGreaterThan(0);
-      expect(human.lost).toBeGreaterThan(0);
-      expect(await firstAdvance(true)).toEqual(human);
-    });
+    it.each([
+      { flowV2: false, troops: null },
+      { flowV2: true, troops: null },
+      { flowV2: true, troops: 25_000 },
+    ])(
+      "settles a real attack identically when the sides swap (FlowV2=$flowV2, troops=$troops)",
+      async ({ flowV2, troops }) => {
+        async function firstAdvance(attackWithAI: boolean) {
+          const { game, config, human, nation } = await duel(difficulty);
+          config.flowV2 = flowV2;
+          game.forEachTile((tile) => {
+            if (!game.hasOwner(tile))
+              (game.x(tile) < 50 ? human : nation).conquer(tile);
+          });
+          const attacker = attackWithAI ? nation : human;
+          const defender = attackWithAI ? human : nation;
+          expect(attacker.numTilesOwned()).toBe(defender.numTilesOwned());
+          expect(config.maxTroops(human)).toBeGreaterThan(102_000);
+          expect(config.maxTroops(nation)).toBe(config.maxTroops(human));
+          expect(config.troopIncreaseRate(nation)).toBe(
+            config.troopIncreaseRate(human),
+          );
+          const start = attacker.numTilesOwned();
+          for (let tick = 0; tick < 50; tick++) game.executeNextTick();
+          game.addExecution(
+            new AttackExecution(troops, attacker, defender.id()),
+          );
+          game.executeNextTick();
+          if (flowV2) {
+            // Committed troops remain in the displayed total; measure the
+            // actual losses and the default allocation on the spatial ledger.
+            const flow = game.flowV2!;
+            const id = attacker.smallID();
+            const [push] = flow.activePushes(id);
+            const budget = troops ?? 5_000;
+            expect(push.budgetInitial).toBe(budget);
+            expect(flow.field.freeMass(id, push.sourceTile!)).toBeCloseTo(
+              25_000 - budget,
+              6,
+            );
+            for (let tick = 1; tick < 10; tick++) game.executeNextTick();
+            const spent = 25_000 - flow.field.totalMass(id);
+            expect(push.budgetRemaining).toBeCloseTo(budget - spent, 6);
+            return {
+              gained: attacker.numTilesOwned() - start,
+              spent: Math.round(spent),
+              lost: 25_000 - defender.troops(),
+            };
+          }
+          expect(attacker.troops()).toBe(20_000);
+          game.executeNextTick();
+          return {
+            gained: attacker.numTilesOwned() - start,
+            spent: 5_000 - attacker.outgoingAttacks()[0].troops(),
+            lost: 25_000 - defender.troops(),
+          };
+        }
+        const human = await firstAdvance(false);
+        // A 20% probe into an equally sized army is pinned in FlowV2.
+        // An all-in push must actually advance on either side.
+        if (flowV2 && troops === null) expect(human.gained).toBe(0);
+        else expect(human.gained).toBeGreaterThan(0);
+        expect(human.spent).toBeGreaterThan(0);
+        expect(human.lost).toBeGreaterThan(0);
+        expect(await firstAdvance(true)).toEqual(human);
+      },
+    );
 
     it("retains classic bonuses and immunity with otherwise identical settings", async () => {
       const { config, nation, human } = await duel(difficulty, false);

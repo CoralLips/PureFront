@@ -16,18 +16,34 @@
         const query = new URLSearchParams(location.search);
         const hash = new URLSearchParams(location.hash.slice(1));
         const isStaticPureFront = <%- typeof pureFrontStatic !== "undefined" && pureFrontStatic ? "true" : "false" %>;
-        const home = isStaticPureFront || /^\/(?:v\/[^/]+\/)?$/.test(location.pathname);
-        const quick = home && !query.has("classic") && !query.has("requeue") &&
-          !query.has("lobby") && !query.has("desktop-layout") && !window.openfrontDesktop &&
-          (!location.hash || (hash.get("modal") === "single-player" && hash.has("quickMap")));
+        if (isStaticPureFront) {
+          // itch serves index.html but may return 404 for its asset directory.
+          // Keep the host's version, never a game handoff or modal.
+          const version = query.get("v");
+          document.documentElement.dataset.purefrontEntry = location.pathname +
+            (version === null ? "" : "?" + new URLSearchParams({ v: version }));
+        }
+        const home = isStaticPureFront || /^\/(?:v\/[^/]+\/)?(?:index\.html)?$/.test(location.pathname);
+        const picker = hash.get("modal") === "single-player" && hash.has("quickMap");
+        // Share anchors are not lobby instructions. The static archive has
+        // no multiplayer, accounts or replay server to handle those links.
+        // Keep the pre-mount list in sync with Main's modal registrations.
+        const serviceModal = [
+          "store", "settings", "leaderboard", "clan", "account", "account-settings",
+          "change-username", "subscription", "stats", "profile", "help", "news",
+          "language", "single-player", "ranked", "detailed-view", "troubleshooting", "inventory",
+        ].includes(hash.get("modal"));
+        const serviceLink = query.has("requeue") || query.has("lobby") ||
+          query.has("desktop-layout") || window.openfrontDesktop ||
+          (serviceModal && !picker) ||
+          /^#(?:replay-viewer=[A-Za-z0-9]{8,10}$|(?:steam-link|purchase-completed|token-login)(?:\?|$)|affiliate=|refresh$)/.test(location.hash);
+        const quick = home && !query.has("classic") && (isStaticPureFront || !serviceLink);
         if (quick) {
           document.documentElement.setAttribute("data-territory", "");
-          if (isStaticPureFront) {
-            document.documentElement.dataset.purefrontBase = new URL(".", location.href).pathname;
-          }
           // Old map-picker links now arrive on the same standalone home.
-          if (hash.has("quickMap")) {
-            document.documentElement.dataset.territoryMap = hash.get("quickMap");
+          // A restart must validate its complete URL, including any fragment.
+          if (location.hash && !query.has("solo-rematch")) {
+            if (picker) document.documentElement.dataset.territoryMap = hash.get("quickMap");
             history.replaceState(history.state, "", location.pathname + location.search);
           }
           document.querySelector('link[rel="manifest"]').remove();

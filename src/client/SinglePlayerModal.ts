@@ -598,13 +598,18 @@ export class SinglePlayerModal extends BaseModal {
   }
 
   protected onClose(): void {
-    // Retires whatever start is still in flight. resetOptions() below hands
-    // back a live button, so the player can close, reopen and start again
-    // while the previous attempt is still resolving — and that attempt is
-    // now describing settings the modal no longer holds. Without this, both
-    // attempts dispatch join-lobby with different gameIDs and whichever
-    // resolves last wins, which can be the one the player abandoned.
+    this.cancelPendingStart();
+    this.sharedSaveId = null;
+    this.resetOptions();
+  }
+
+  // Back from the inline quick menu retires preparation without closing a
+  // classic modal or navigating away from the current menu.
+  public cancelPendingStart(): void {
+    // A retry can begin before the old preparation finishes. Only the
+    // current attempt may dispatch join-lobby or clear the busy state.
     this.startAttempt++;
+    this.starting = false;
     // If the retired attempt still owned the starting overlay it never
     // dispatched join-lobby, so nothing downstream will hide it: without
     // this, dismissing the modal mid-preparation leaves a full-screen
@@ -616,8 +621,6 @@ export class SinglePlayerModal extends BaseModal {
         startingModal.hide();
       }
     }
-    this.sharedSaveId = null;
-    this.resetOptions();
   }
 
   /**

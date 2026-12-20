@@ -11,6 +11,14 @@ import { capturePagePin, resetPagePinForTests } from "../../src/client/PagePin";
 const captured = vi.hoisted(() => ({
   lobbyOnConnect: undefined as (() => void) | undefined,
   lobbyOnMessage: undefined as ((msg: unknown) => void) | undefined,
+  joinGame: vi.fn(),
+  leaveGame: vi.fn(),
+  initializeWorker: vi.fn(async () => {}),
+  cleanupWorker: vi.fn(),
+  startWorker: vi.fn(),
+  disposeView: vi.fn(),
+  destroyRenderer: vi.fn(),
+  player: vi.fn((): { isAlive(): boolean } | null => null),
 }));
 
 const envMocks = vi.hoisted(() => ({
@@ -48,10 +56,17 @@ vi.mock("../../src/client/Utils", () => ({
 }));
 vi.mock("../../src/client/TerrainMapFileLoader", () => ({
   terrainMapFileLoader: {},
-  loadCachedTerrainMap: vi.fn(async () => ({}) as never),
+  loadCachedTerrainMap: vi.fn(async () => ({
+    gameMap: { width: () => 1, height: () => 1 },
+  })),
 }));
 vi.mock("../../src/client/hud/GameRenderer", () => ({
-  createRenderer: vi.fn(),
+  createRenderer: vi.fn(() => ({
+    initialize: vi.fn(),
+    destroy: captured.destroyRenderer,
+    uiState: {},
+    transformHandler: {},
+  })),
 }));
 vi.mock("../../src/client/hud/layers/lib/GoldRateTracker", () => ({
   goldRateTracker: { resetAll: vi.fn() },
@@ -59,12 +74,19 @@ vi.mock("../../src/client/hud/layers/lib/GoldRateTracker", () => ({
 vi.mock("../../src/client/theme/ThemeProvider", () => ({
   themeProvider: { reset: vi.fn() },
 }));
+vi.mock("../../src/client/sound/AudioMixer", () => ({
+  audioMixer: () => ({}),
+}));
 vi.mock("../../src/client/sound/SoundManager", () => ({
-  SoundManager: class {},
+  SoundManager: class {
+    dispose() {}
+  },
 }));
 vi.mock("../../src/client/render/gl", () => ({
   GLUnavailableError: class extends Error {},
-  MapRenderer: class {},
+  MapRenderer: class {
+    dispose = captured.disposeView;
+  },
   applyGraphicsOverrides: vi.fn(),
   createRenderSettings: vi.fn(() => ({})),
   deepAssign: vi.fn(),
@@ -80,11 +102,19 @@ vi.mock("../../src/client/controllers/MapLayerController", () => ({
   MapLayerController: class {},
 }));
 vi.mock("../../src/client/view", () => ({
-  GameView: class {},
+  GameView: class {
+    quickPlay = true;
+    myPlayer = captured.player;
+    config = () => ({ isReplay: () => false });
+  },
   PlayerView: class {},
 }));
 vi.mock("../../src/client/WorkerClient", () => ({
-  WorkerClient: class {},
+  WorkerClient: class {
+    initialize = captured.initializeWorker;
+    cleanup = captured.cleanupWorker;
+    start = captured.startWorker;
+  },
 }));
 vi.mock("../../src/client/Transport", async (importOriginal) => {
   const actual =
@@ -95,8 +125,11 @@ vi.mock("../../src/client/Transport", async (importOriginal) => {
       captured.lobbyOnConnect = onconnect;
       captured.lobbyOnMessage = onmessage;
     }
-    joinGame() {}
-    leaveGame() {}
+    joinGame = captured.joinGame;
+    leaveGame = captured.leaveGame;
+    isLocal = true;
+    updateCallback() {}
+    rejoinGame() {}
   }
   return { ...actual, Transport: MockTransport };
 });
@@ -106,6 +139,8 @@ import {
   joinLobby,
   LobbyConfig,
 } from "../../src/client/ClientGameRunner";
+import { createRenderer } from "../../src/client/hud/GameRenderer";
+import { preloadAtlasData } from "../../src/client/render/gl";
 import { loadCachedTerrainMap } from "../../src/client/TerrainMapFileLoader";
 import { SendHashEvent } from "../../src/client/Transport";
 import { reloadForUpdate } from "../../src/client/Utils";
@@ -141,6 +176,7 @@ function makeStartedRunner(
   const transport = {
     updateCallback: vi.fn(),
     rejoinGame: vi.fn(),
+    reconnect: vi.fn(),
     turnComplete: vi.fn(),
     leaveGame: vi.fn(),
     isLocal: opts.isLocal ?? true,
@@ -245,6 +281,248 @@ describe("joinLobby lobby-phase messages", () => {
     expect(errorModalText()).toContain("error_modal.connection_error");
     expect(errorModalText()).toContain("game id: game1234");
     expect(errorModalText()).toContain("Error: missing gameStartInfo");
+  });
+});
+
+describe("leaving during startup", () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function beginGame() {
+    const config = { ...makeLobbyConfig(true), quickPlay: true };
+    const handle = joinLobby(new EventBus(), config);
+    captured.lobbyOnMessage!({
+      type: "start",
+      myClientID: "c0000001",
+      gameStartInfo: config.gameStartInfo,
+      turns: [],
+    });
+    return handle;
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn(() => 1),
+    );
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    captured.player.mockReset();
+  });
+
+  it("ignores late connection and start callbacks once the lobby is left", async () => {
+    const config = {
+      ...makeLobbyConfig(false),
+      clanTagCheck: Promise.resolve("tag"),
+    };
+    const handle = joinLobby(new EventBus(), config);
+    captured.lobbyOnConnect!();
+    handle.stop();
+    captured.lobbyOnMessage!({ type: "start" });
+    await flush();
+    expect(captured.joinGame).not.toHaveBeenCalled();
+    expect(document.querySelector("#error-modal")).toBeNull();
+  });
+
+  it("stops before a pending terrain load can create a worker", async () => {
+    const handle = beginGame();
+    expect(handle.stop()).toBe(true);
+    handle.stop(true);
+    await flush();
+    expect(captured.initializeWorker).not.toHaveBeenCalled();
+    expect(captured.leaveGame).toHaveBeenCalledTimes(1);
+    expect(createRenderer).not.toHaveBeenCalled();
+  });
+
+  it("disposes a late worker without replacing the next game's UI", async () => {
+    let ready!: () => void;
+    captured.initializeWorker.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    );
+    const handle = beginGame();
+    await flush();
+    expect(captured.initializeWorker).toHaveBeenCalledOnce();
+    handle.stop(true);
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    const next = beginGame();
+    try {
+      await flush();
+      const overlay = document.querySelector("#game-input-overlay");
+      expect(overlay).not.toBeNull();
+      ready();
+      await flush();
+      expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+      expect(captured.startWorker).toHaveBeenCalledOnce();
+      expect(createRenderer).toHaveBeenCalledOnce();
+      expect(document.querySelectorAll("#game-input-overlay")).toHaveLength(1);
+      expect(document.querySelector("#game-input-overlay")).toBe(overlay);
+      expect(document.querySelector("#error-modal")).toBeNull();
+    } finally {
+      next.stop(true);
+    }
+  });
+
+  it("releases an initialized worker even while the atlas is pending and ignores a late failure", async () => {
+    let fail!: (reason: Error) => void;
+    vi.mocked(preloadAtlasData).mockReturnValueOnce(
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const handle = beginGame();
+    await flush();
+    handle.stop();
+    await flush();
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    const loading = document.createElement("game-starting-modal");
+    document.body.appendChild(loading);
+    fail(new Error("old atlas failed"));
+    await flush();
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    expect(loading.classList.contains("hidden")).toBe(false);
+    expect(document.querySelector("#error-modal")).toBeNull();
+  });
+
+  it("guards a live quick player before the first click and releases the game once dead", async () => {
+    const handle = beginGame();
+    await flush();
+    try {
+      expect(captured.startWorker).toHaveBeenCalledOnce();
+      captured.player.mockReturnValue({ isAlive: () => true });
+      expect(handle.stop()).toBe(false);
+      expect(captured.leaveGame).not.toHaveBeenCalled();
+      captured.player.mockReturnValue({ isAlive: () => false });
+      expect(handle.stop()).toBe(true);
+      expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+      expect(captured.destroyRenderer).toHaveBeenCalledOnce();
+      expect(captured.disposeView).toHaveBeenCalledOnce();
+      expect(document.querySelector("#game-input-overlay")).toBeNull();
+      expect(document.querySelector("#webgl-debug-canvas")).toBeNull();
+    } finally {
+      handle.stop(true);
+    }
+  });
+
+  it("cancels a pending worker if loading the atlas fails first", async () => {
+    let rejectInit!: (reason: Error) => void;
+    captured.initializeWorker.mockReturnValueOnce(
+      new Promise<void>((_, reject) => {
+        rejectInit = reject;
+      }),
+    );
+    vi.mocked(preloadAtlasData).mockRejectedValueOnce(
+      new Error("atlas failed"),
+    );
+    const handle = beginGame();
+    await flush();
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    rejectInit(new Error("cancelled worker"));
+    await flush();
+    expect(errorModalText()).toContain("atlas failed");
+    expect(captured.startWorker).not.toHaveBeenCalled();
+    handle.stop(true);
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+  });
+
+  it("cleans up a failed renderer setup and still reports a current failure", async () => {
+    const leave = vi.fn();
+    document.addEventListener("leave-lobby", leave, { once: true });
+    const modal = document.createElement("game-starting-modal");
+    const hide = vi.fn();
+    Object.assign(modal, { hide });
+    document.body.appendChild(modal);
+    vi.mocked(createRenderer).mockImplementationOnce(() => {
+      throw new Error("renderer failed");
+    });
+    const handle = beginGame();
+    await flush();
+    expect(leave).toHaveBeenCalledOnce();
+    expect(hide).toHaveBeenCalled();
+    expect(modal.classList.contains("hidden")).toBe(false);
+    expect(errorModalText()).toContain("renderer failed");
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    expect(captured.disposeView).toHaveBeenCalledOnce();
+    expect(document.querySelector("#game-input-overlay")).toBeNull();
+    expect(document.querySelector("#webgl-debug-canvas")).toBeNull();
+    handle.stop(true);
+  });
+
+  it("tears down the mounted game when starting the worker fails", async () => {
+    captured.startWorker.mockImplementationOnce(() => {
+      throw new Error("worker start failed");
+    });
+    const handle = beginGame();
+    await flush();
+    expect(errorModalText()).toContain("worker start failed");
+    expect(handle.stop(true)).toBe(true);
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    expect(captured.destroyRenderer).toHaveBeenCalledOnce();
+    expect(captured.disposeView).toHaveBeenCalledOnce();
+    expect(cancelAnimationFrame).toHaveBeenCalledOnce();
+    expect(captured.leaveGame).toHaveBeenCalledOnce();
+    expect(document.querySelector("#game-input-overlay")).toBeNull();
+  });
+
+  it("releases a mounted runner even if it never starts", async () => {
+    const start = vi
+      .spyOn(ClientGameRunner.prototype, "start")
+      .mockImplementationOnce(() => {});
+    const handle = beginGame();
+    await flush();
+    expect(start).toHaveBeenCalledOnce();
+    expect(handle.stop()).toBe(true);
+    expect(captured.cleanupWorker).toHaveBeenCalledOnce();
+    expect(captured.destroyRenderer).toHaveBeenCalledOnce();
+    expect(captured.disposeView).toHaveBeenCalledOnce();
+    expect(captured.leaveGame).toHaveBeenCalledOnce();
+  });
+});
+
+describe("stopping an active game", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("cancels the delayed connection check and ignores late messages", () => {
+    const { runner, transport, workerCallback, onmessage } = makeStartedRunner(
+      true,
+      { isLocal: false },
+    );
+    runner.stop();
+    vi.advanceTimersByTime(25_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(transport.reconnect).not.toHaveBeenCalled();
+    workerCallback({ errMsg: "stale worker" });
+    onmessage({ type: "error", error: "stale transport" });
+    expect(document.querySelector("#error-modal")).toBeNull();
+  });
+
+  it("keeps the remote connection check until stop", () => {
+    const { runner, transport } = makeStartedRunner(true, { isLocal: false });
+    vi.advanceTimersByTime(21_000);
+    expect(transport.reconnect).toHaveBeenCalledOnce();
+    runner.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("never schedules a connection check in a local game", () => {
+    const { runner } = makeStartedRunner(true, { quickPlay: true });
+    expect(vi.getTimerCount()).toBe(0);
+    runner.stop();
   });
 });
 

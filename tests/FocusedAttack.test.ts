@@ -18,9 +18,9 @@ import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import { GameRunner } from "@openfront/engine/GameRunner";
 import { snapshotGameData } from "@openfront/engine/snapshot/GameSnapshot";
 import { encodeSnapshotValue } from "@openfront/engine/snapshot/SnapshotCodec";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { setup } from "./util/Setup";
 import { expectSnapshotRoundTrip, restoreTestGame } from "./util/Snapshot";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 // Same terrain, spawn, troops, random seed and real attack formula in every
 // run. Only the click changes. Keep a wide frontier on both sides.
@@ -52,7 +52,7 @@ async function arena(
       new PlayerInfo("rival", PlayerType.Nation, null, "player02"),
     ],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const player = game.player("player01");
@@ -151,7 +151,7 @@ describe("quick-play attack direction", () => {
         new PlayerInfo("rival", PlayerType.Nation, null, "player02"),
       ],
       undefined,
-      UseRealAttackLogic,
+      QuickTroopFlowConfig,
     );
     const player = game.player("player01");
     const rival = game.player("player02");
@@ -898,7 +898,7 @@ describe("quick-play attack direction", () => {
     const restored = await restoreTestGame(
       encodeSnapshotValue(data),
       "plains",
-      UseRealAttackLogic,
+      QuickTroopFlowConfig,
     );
     const player = restored.player("player01");
     const start = player.numTilesOwned();

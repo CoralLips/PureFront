@@ -1,6 +1,7 @@
-import { assetUrl } from "@openfront/shared/AssetUrls";
+import { assetUrl, getAssetManifest } from "@openfront/shared/AssetUrls";
 import { LitElement, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import { quickLangForLocale } from "./components/QuickMechanicsGuide";
 import { desktopSteamLocale } from "./DesktopShell";
 import { isTerritoryHome } from "./TerritoryHome";
 // The type-only use below is erased at runtime; keep this to register the modal.
@@ -11,6 +12,7 @@ import { formatDebugTranslation } from "./Utils";
 
 import en from "../../resources/lang/en.json";
 import metadata from "../../resources/lang/metadata.json";
+import zhCN from "../../resources/lang/zh-CN.json";
 
 type LanguageMetadata = {
   code: string;
@@ -29,8 +31,15 @@ export class LangSelector extends LitElement {
   @state() isVisible = true;
 
   private debugKeyPressed: boolean = false;
-  private languageMetadata: LanguageMetadata[] = metadata;
+  // The static archive ships only a subset of the full language catalog.
+  private languageMetadata: LanguageMetadata[] = document.documentElement
+    .dataset.purefrontEntry
+    ? metadata.filter(
+        ({ code }) => code === "en" || getAssetManifest()[`lang/${code}.json`],
+      )
+    : metadata;
   private languageCache = new Map<string, Record<string, string>>();
+  private languageRequest = 0;
 
   createRenderRoot() {
     return this;
@@ -48,6 +57,7 @@ export class LangSelector extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.languageRequest++;
     window.removeEventListener(
       "language-selected",
       this.handleLanguageSelected as EventListener,
@@ -72,6 +82,7 @@ export class LangSelector extends LitElement {
   private getClosestSupportedLang(lang: string): string {
     if (!lang) return "en";
     if (lang === "debug") return "debug";
+    if (isTerritoryHome()) return quickLangForLocale(lang);
     const supported = new Set(this.languageMetadata.map((entry) => entry.code));
     if (supported.has(lang)) return lang;
 
@@ -122,45 +133,38 @@ export class LangSelector extends LitElement {
       : steamLocale;
   }
 
-  private async initializeLanguage() {
+  private initializeLanguage() {
     // A saved choice is the last word on every platform. Everything else is
     // just how the DEFAULT is picked -- see defaultLocale, and note it is
     // consulted afresh each launch rather than persisted, so a player who
     // changes their Steam language sees the game follow.
-    const browserLocale = this.defaultLocale();
     const savedLang = localStorage.getItem("lang");
-    const userLang = this.getClosestSupportedLang(savedLang ?? browserLocale);
+    this.defaultTranslations = flattenTranslations(en);
+    this.languageCache.set("en", this.defaultTranslations);
+    this.languageCache.set("debug", {});
+    if (isTerritoryHome()) {
+      this.languageCache.set("zh-CN", flattenTranslations(zhCN));
+    }
+    return this.selectLanguage(savedLang ?? this.defaultLocale());
+  }
 
-    const [defaultTranslations, translations] = await Promise.all([
-      this.loadLanguage("en"),
-      this.loadLanguage(userLang),
-    ]);
+  private async selectLanguage(locale: string) {
+    const request = ++this.languageRequest;
+    const lang = this.getClosestSupportedLang(locale);
+    // Both quick menu dictionaries must be ready in the first render. Even
+    // awaiting an already resolved promise would defer the initial selection.
+    const translations =
+      this.languageCache.get(lang) ?? (await this.loadLanguage(lang));
+    if (request !== this.languageRequest) return;
 
-    this.defaultTranslations = defaultTranslations;
     this.translations = translations;
-    this.currentLang = userLang;
-
-    await this.loadLanguageList();
+    this.currentLang = lang;
+    document.documentElement.lang = lang === "debug" ? "en" : lang;
+    this.loadLanguageList();
     this.applyTranslation();
   }
 
   private async loadLanguage(lang: string): Promise<Record<string, string>> {
-    if (!lang) return {};
-    const cached = this.languageCache.get(lang);
-    if (cached) return cached;
-
-    if (lang === "debug") {
-      const empty: Record<string, string> = {};
-      this.languageCache.set(lang, empty);
-      return empty;
-    }
-
-    if (lang === "en") {
-      const flat = flattenTranslations(en);
-      this.languageCache.set(lang, flat);
-      return flat;
-    }
-
     try {
       const response = await fetch(
         assetUrl(`lang/${encodeURIComponent(lang)}.json`),
@@ -178,7 +182,7 @@ export class LangSelector extends LitElement {
     }
   }
 
-  private async loadLanguageList() {
+  private loadLanguageList() {
     try {
       let list: any[] = [];
 
@@ -238,11 +242,9 @@ export class LangSelector extends LitElement {
     }
   }
 
-  private async changeLanguage(lang: string) {
+  private changeLanguage(lang: string) {
     localStorage.setItem("lang", lang);
-    this.translations = await this.loadLanguage(lang);
-    this.currentLang = lang;
-    this.applyTranslation();
+    return this.selectLanguage(lang);
   }
 
   private applyTranslation() {
@@ -378,9 +380,9 @@ export class LangSelector extends LitElement {
     return text;
   }
 
-  private async openModal() {
+  private openModal() {
     this.debugMode = this.debugKeyPressed;
-    await this.loadLanguageList();
+    this.loadLanguageList();
 
     const languageModal = document.getElementById(
       "page-language",
@@ -400,7 +402,8 @@ export class LangSelector extends LitElement {
   }
 
   render() {
-    if (!this.isVisible) {
+    // The quick menu mounts a hidden translator without the flag picker.
+    if (!this.isVisible || this.hidden) {
       return html``;
     }
     const currentLang =

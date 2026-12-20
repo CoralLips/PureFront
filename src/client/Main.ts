@@ -1,7 +1,4 @@
-import {
-  type GameConfig,
-  GAME_ID_REGEX,
-} from "@openfront/engine-api/Schemas";
+import { type GameConfig, GAME_ID_REGEX } from "@openfront/engine-api/Schemas";
 import {
   isRewardClaimable,
   UserMeResponse,
@@ -88,6 +85,7 @@ import { LangSelector } from "./LangSelector";
 import { initLayout } from "./Layout";
 import { loadModal, prefetchModals, whenModalLoaded } from "./LazyModals";
 import {
+  QuickExitRequest,
   SendKickPlayerIntentEvent,
   SendToggleGameStartTimer,
   SendUpdateGameConfigIntentEvent,
@@ -279,8 +277,9 @@ class Client {
   private eventBus: EventBus = new EventBus();
 
   private currentUrl: string | null = null;
-  private activeQuickPlay = false;
+  private quickMatchBus: EventBus | null = null;
   private quickPlayHistoryPushed = false;
+  private returningToQuickMenu = false;
   private rematchInFlight = false;
 
   private usernameInput: UsernameInput | null = null;
@@ -386,7 +385,7 @@ class Client {
     // this against handleUrl() (which used to stash the code) risked
     // consuming an empty stash before the code was ever written, losing the
     // prefill for an already-signed-in visitor hitting /c/CODE directly.
-    consumeCreatorCodePath();
+    if (!isTerritoryHome()) consumeCreatorCodePath();
 
     // One mixer for the page: the menu theme here and the SoundManager a game
     // creates later both route through it, so the volume sliders reach both.
@@ -441,9 +440,7 @@ class Client {
 
     gamePortal.maybeInit();
 
-    // Every exit from a game (win screen, in-game quit, popstate) navigates to
-    // "/" and re-runs this, so announcing the menu here also covers "returned
-    // to the menu" without hooking each of those paths.
+    // Quick Play also restores menu presence on in-place exit.
     desktopPresence.set({ state: "menu" });
 
     // Register modals with the URL router. Lobby modals (join/host) and
@@ -626,6 +623,7 @@ class Client {
       }
     });
 
+    document.addEventListener("quick-launch", () => this.enterQuickHistory());
     document.addEventListener("join-lobby", (event) => {
       // A rejected handshake (Turnstile alerts then rejects) never assigns
       // lobbyHandle, so nothing downstream clears the "lobby" presence
@@ -633,14 +631,17 @@ class Client {
       // Join into a lobby the player never entered. Re-throw so the failure
       // still surfaces exactly as it does today.
       void this.handleJoinLobby(event).catch((error) => {
-        this.resetPresenceToMenu();
         // joinInFlight has exactly the same problem: set when the join
         // committed, and cleared only on the two paths that reach a handle.
         // Left set it would silence every boot interrupt for the rest of the
         // session. Guarded on the timestamp so a join that failed after being
         // superseded cannot clear the flag its successor is relying on.
         if (joinOwnsInFlightFlag(this.mostRecentJoinEvent, event.timeStamp)) {
+          this.resetPresenceToMenu();
           this.joinInFlight = false;
+          if (event.detail.quickPlay) {
+            document.dispatchEvent(new CustomEvent("leave-lobby"));
+          }
           if (event.detail.source === "singleplayer") {
             clearRematchScreen();
             document
@@ -1075,6 +1076,10 @@ class Client {
     });
 
     const onHashUpdate = () => {
+      // A hash navigation also fires after popstate. Do not let the lobby
+      // router bypass a live match's Back confirmation.
+      if (this.quickPlayHistoryPushed) return;
+      if (this.handleStaticMenuUrl()) return;
       if (this.replayViewerID !== null) {
         this.leaveReplayViewer();
         return;
@@ -1114,10 +1119,6 @@ class Client {
     };
 
     const leaveGame = () => {
-      if (this.activeQuickPlay) {
-        void this.handleLeaveLobby();
-        return;
-      }
       gamePortal.gameplayStop().then(() => {
         // redirect to the home page
         window.location.href = homeHref();
@@ -1125,6 +1126,27 @@ class Client {
     };
 
     const onPopState = () => {
+      const returning = this.returningToQuickMenu;
+      this.returningToQuickMenu = false;
+      if (this.quickPlayHistoryPushed) {
+        if (window.location.hash) {
+          // Undo a manually added fragment without piling up duplicate URLs.
+          history.back();
+          return;
+        }
+        if (history.state?.pureFrontMatch) return;
+        // Back has moved to the menu entry. Re-arm it synchronously so
+        // repeated Back cannot skip a pending confirmation or leave the site.
+        history.pushState({ pureFrontMatch: true }, "", pureFrontHomePath());
+        // The previous match's asynchronous history.back() arrived after
+        // the next join. Restore its marker without cancelling the new game.
+        if (returning) return;
+        const request = new QuickExitRequest();
+        this.quickMatchBus?.emit(request);
+        if (!request.handled)
+          document.dispatchEvent(new CustomEvent("leave-lobby"));
+        return;
+      }
       // Steam hardware back button fix (Issue #5514):
       // If we navigate back to root on Steam, push state forward so the back button doesn't exit the app
       // and show the blank 'Starting' screen.
@@ -1339,6 +1361,23 @@ class Client {
     }
   }
 
+  // Host paths and fragments in the standalone archive must never be
+  // interpreted as server routes. Keep the host's query (notably itch's v).
+  private handleStaticMenuUrl(): boolean {
+    if (!isTerritoryHome() || !document.documentElement.dataset.purefrontEntry)
+      return false;
+    const { pathname, search, hash } = window.location;
+    if (hash) {
+      const params = new URLSearchParams(hash.slice(1));
+      const map = params.get("quickMap");
+      if (params.get("modal") === "single-player" && map) {
+        this.gameModeSelector?.setQuickMap(map as GameConfig["gameMap"]);
+      }
+      history.replaceState(history.state, "", pathname + search);
+    }
+    return true;
+  }
+
   private async handleUrl() {
     if (new URLSearchParams(window.location.search).has("solo-rematch")) {
       const rematch = consumeSoloRematch();
@@ -1362,6 +1401,7 @@ class Client {
       }
       clearRematchScreen();
     }
+    if (this.handleStaticMenuUrl()) return;
     // Portals carry the invite in their own URL, not our hash.
     if (gamePortal.isOnGamePortal()) {
       const lobbyId = await gamePortal.getInviteGameId();
@@ -1401,7 +1441,13 @@ class Client {
     const hash = window.location.hash;
 
     // Decode the hash first to handle encoded characters
-    const decodedHash = decodeURIComponent(hash);
+    let decodedHash: string;
+    try {
+      decodedHash = decodeURIComponent(hash);
+    } catch {
+      strip();
+      return;
+    }
     const params = new URLSearchParams(decodedHash.split("?")[1] || "");
 
     // The replay viewer takes over the page (loaded on demand).
@@ -1721,9 +1767,24 @@ class Client {
     return true;
   }
 
+  private enterQuickHistory() {
+    if (this.quickPlayHistoryPushed) return;
+    // The menu and the match use identical URLs so hashchange cannot
+    // bypass confirmation. A retry may still have the previous marker.
+    if (!history.state?.pureFrontMatch) {
+      const home = pureFrontHomePath();
+      history.replaceState(history.state, "", home);
+      history.pushState({ pureFrontMatch: true }, "", home);
+    }
+    this.quickPlayHistoryPushed = true;
+  }
+
   private async handleJoinLobby(event: CustomEvent<JoinLobbyEvent>) {
     const lobby = event.detail;
-    if (this.usernameInput && !this.usernameInput.canPlay()) {
+    if (
+      (this.usernameInput && !this.usernameInput.canPlay()) ||
+      this.blockedJoin(lobby)
+    ) {
       // The singleplayer modal shows the starting overlay before dispatching
       // join-lobby; a refused join must release it or it stays over the menu.
       const startingModal = document.querySelector("game-starting-modal");
@@ -1731,9 +1792,14 @@ class Client {
         startingModal.hide();
       }
       clearRematchScreen();
-      return;
-    }
-    if (this.blockedJoin(lobby)) {
+      if (
+        lobby.quickPlay &&
+        this.quickPlayHistoryPushed &&
+        !this.joinInFlight &&
+        !this.lobbyHandle
+      ) {
+        document.dispatchEvent(new CustomEvent("leave-lobby"));
+      }
       return;
     }
     // Only once the join is actually going ahead: a refused dispatch that
@@ -1744,6 +1810,7 @@ class Client {
     // handle being assigned) and by handleLeaveLobby, which runs its reset
     // above its own lobbyHandle guard precisely because this window exists.
     this.joinInFlight = true;
+    if (lobby.quickPlay) this.enterQuickHistory();
 
     console.log(`joining lobby ${lobby.gameID}`);
     // Entering a lobby. Singleplayer, public lobbies and replays know their
@@ -1818,6 +1885,7 @@ class Client {
     // handshake. whenSeeded() always resolves (falling back to the generated
     // anon name on failure/timeout), so this can only delay, never block.
     await this.usernameInput?.whenSeeded();
+    if (this.mostRecentJoinEvent !== event.timeStamp) return;
     // One resolution for the whole join: the name and the verified badge have
     // to describe the same decision, so they are read together rather than
     // asked for separately.
@@ -1833,22 +1901,25 @@ class Client {
       console.error("game client failed to load:", err);
       if (this.mostRecentJoinEvent !== event.timeStamp) return;
       // The URL names the singleplayer game now, which no server has.
-      if (isSingleplayer) history.replaceState(null, "", "/");
+      if (isSingleplayer && !lobby.quickPlay)
+        history.replaceState(null, "", "/");
       reloadForUpdate();
       return;
     }
+    if (this.mostRecentJoinEvent !== event.timeStamp) return;
+    const cosmetics = lobby.quickPlay
+      ? {}
+      : await getPlayerCosmeticsRefs({ verified: resolvedName.verified });
+    const turnstileToken = await this.getTurnstileToken(lobby);
+    if (this.mostRecentJoinEvent !== event.timeStamp) return;
     const matchEventBus = lobby.quickPlay ? new EventBus() : this.eventBus;
     if (lobby.quickPlay && lobby.gameStartInfo?.config?.gameMap) {
       this.gameModeSelector?.setQuickMap(lobby.gameStartInfo.config.gameMap);
     }
     const newLobbyHandle = joinLobby(matchEventBus, {
       gameID: lobby.gameID,
-      cosmetics: lobby.quickPlay
-        ? {}
-        : await getPlayerCosmeticsRefs({
-            verified: resolvedName.verified,
-          }),
-      turnstileToken: await this.getTurnstileToken(lobby),
+      cosmetics,
+      turnstileToken,
       playerName: resolvedName.name,
       playerClanTag: this.usernameInput?.getClanTag() ?? null,
       clanTagCheck: this.usernameInput?.getClanCheck(),
@@ -1880,7 +1951,7 @@ class Client {
     }
 
     this.lobbyHandle = newLobbyHandle;
-    this.activeQuickPlay = lobby.quickPlay === true;
+    this.quickMatchBus = lobby.quickPlay ? matchEventBus : null;
     // From here lobbyHandle is the guard.
     this.joinInFlight = false;
 
@@ -1940,14 +2011,10 @@ class Client {
 
       const lobbyIdHidden = !this.userSettings.lobbyIdVisibility();
       if (lobby.quickPlay) {
-        // There is no hosted room or archived replay for a local run.
-        // Keep a single Back-button entry without clobbering subpath hosts
-        // (such as itch.io /html/<id>/).
-        if (!this.quickPlayHistoryPushed) {
-          history.pushState(null, "", pureFrontHomePath());
-          this.quickPlayHistoryPushed = true;
-        }
-      } else if (isReplayShellHost(window.location.hostname)) {
+        this.currentUrl = window.location.href;
+        return;
+      }
+      if (isReplayShellHost(window.location.hostname)) {
         // Keep the canonical replay URL (replay.<domain>/<gameId>): the
         // /game/<id> shape and the #refresh trampoline only exist on the
         // game-server origin, so rewriting here would leave a URL that 404s
@@ -2113,22 +2180,34 @@ class Client {
     // already under way and older than any dispatched after it.
     this.mostRecentJoinEvent = performance.now();
 
-    if (this.lobbyHandle === null) {
+    if (this.quickPlayHistoryPushed) {
+      document
+        .querySelector<SinglePlayerModal>("single-player-modal")
+        ?.cancelPendingStart?.();
+    }
+    document.querySelector<GameStartingModal>("game-starting-modal")?.hide();
+    if (this.lobbyHandle === null && !this.quickPlayHistoryPushed) {
       return;
     }
     console.log("leaving lobby, cancelling game");
-    this.lobbyHandle.stop(true);
+    this.lobbyHandle?.stop(true);
     this.lobbyHandle = null;
     this.currentUrl = null;
-    this.activeQuickPlay = false;
+    this.quickMatchBus = null;
+    const returnToMenu =
+      this.quickPlayHistoryPushed && history.state?.pureFrontMatch;
     this.quickPlayHistoryPushed = false;
-    document
-      .querySelector<GameStartingModal>("game-starting-modal")
-      ?.hide();
-
     try {
-      history.replaceState(null, "", pureFrontHomePath());
+      // Consume the entry we own. Replacing it with another menu entry
+      // would leave one duplicate for every play/exit cycle.
+      if (returnToMenu) {
+        if (!this.returningToQuickMenu) {
+          this.returningToQuickMenu = true;
+          history.back();
+        }
+      } else history.replaceState(null, "", pureFrontHomePath());
     } catch (e) {
+      this.returningToQuickMenu = false;
       console.warn("Failed to restore URL on leave:", e);
     }
 
@@ -2181,8 +2260,10 @@ class Client {
     event: CustomEvent<{ config: GameConfig; changeMap: boolean }>,
   ) {
     event.preventDefault();
-    if (this.rematchInFlight) return;
+    if (this.rematchInFlight || !this.quickPlayHistoryPushed) return;
     this.rematchInFlight = true;
+    const rematch = performance.now();
+    this.mostRecentJoinEvent = rematch;
     const startingModal = document.querySelector<GameStartingModal>(
       "game-starting-modal",
     );
@@ -2196,15 +2277,16 @@ class Client {
       startingModal?.show();
 
       this.joinInFlight = false;
-      this.mostRecentJoinEvent = performance.now();
       if (this.lobbyHandle !== null) {
         this.lobbyHandle.stop(true);
         this.lobbyHandle = null;
       }
       this.currentUrl = null;
-      this.activeQuickPlay = false;
+      this.quickMatchBus = null;
 
       await loadModal("single-player-modal");
+      if (this.mostRecentJoinEvent !== rematch || !this.quickPlayHistoryPushed)
+        return;
       const modal = document.querySelector<SinglePlayerModal>(
         "single-player-modal",
       );
@@ -2213,17 +2295,11 @@ class Client {
       }
       await modal.startRematch(next, true);
     } catch (error) {
+      if (this.mostRecentJoinEvent !== rematch || !this.quickPlayHistoryPushed)
+        return;
       console.error("Could not restart quick play in place", error);
       startingModal?.hide();
-      this.activeQuickPlay = false;
-      this.quickPlayHistoryPushed = false;
-      setInGameSignal(false);
-      if (menuChromeIsTornDown()) {
-        this.gameModeSelector?.start();
-        restoreMenuChrome();
-        this.menuTornDown = false;
-        document.dispatchEvent(new CustomEvent("menu-restored"));
-      }
+      await this.handleLeaveLobby();
       showToast(translateText("quick_play.failed"), "red");
     } finally {
       this.rematchInFlight = false;

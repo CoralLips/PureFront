@@ -581,6 +581,27 @@ describe("auto boat", () => {
 });
 
 describe("stop() (OPE-411)", () => {
+  it("drops pending actions and removes the runner from a reused bus", async () => {
+    const { runner, eventBus, gameView, myPlayer } = makeRunner({
+      hasOwner: true,
+      actions: { canAttack: true, buildableUnits: [] },
+    });
+    const off = vi.spyOn(eventBus, "off");
+    gameView.myPlayer = () => myPlayer;
+    // Classic retains its existing first-input gate.
+    expect(runner.shouldPreventWindowClose()).toBe(false);
+    eventBus.emit(new MouseUpEvent(CLICK.x, CLICK.y));
+    expect(runner.shouldPreventWindowClose()).toBe(true);
+    runner.stop();
+    const nextAttack = vi.fn();
+    eventBus.on(SendAttackIntentEvent, nextAttack);
+    await flushPromises();
+    expect(nextAttack).not.toHaveBeenCalled();
+    expect(off).toHaveBeenCalledWith(MouseUpEvent, expect.any(Function));
+    expect(off).toHaveBeenCalledWith(DoBoatAttackEvent, expect.any(Function));
+    expect(runner.shouldPreventWindowClose()).toBe(false);
+  });
+
   it("calls input.destroy()", () => {
     const { runner, input } = makeRunner({});
 

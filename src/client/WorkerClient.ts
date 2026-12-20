@@ -14,7 +14,6 @@ import {
   ErrorUpdate,
   GameUpdateViewData,
 } from "@openfront/engine-api/game/GameUpdates";
-import { MapFiles } from "@openfront/engine-api/game/MapFiles";
 import { SnapshotHeader } from "@openfront/engine-api/game/SnapshotHeader";
 import { ClientID, GameStartInfo, Turn } from "@openfront/engine-api/Schemas";
 import {
@@ -87,6 +86,8 @@ export async function readSnapshotHeader(
 
 export class WorkerClient {
   private worker: Worker | null = null;
+  private readonly lifetime = new AbortController();
+  private rejectInit?: (error: Error) => void;
   private isInitialized = false;
   private messageHandlers: Map<string, (message: WorkerMessage) => void>;
   private gameUpdateCallback?: (
@@ -136,59 +137,79 @@ export class WorkerClient {
     }
   }
 
-  async initialize(): Promise<void> {
-    // The engine fetches nothing: it gets the map in the init message.
-    const { gameMap, gameMapSize } = this.gameStartInfo.config;
-    const created = createGameWorker();
-    let map: MapFiles;
-    try {
-      map = this.quickPlay
-        ? await loadQuickMapFiles(gameMap, gameMapSize)
-        : await loadMapFiles(terrainMapFileLoader, gameMap, gameMapSize);
-    } catch (err) {
-      // Nothing will use the worker; don't leave it running.
-      created.then(
-        (w) => w.terminate(),
-        () => {},
-      );
-      throw err;
+  // Own the worker as soon as it exists, even if the map is still loading.
+  // The dynamic import itself may finish after cleanup().
+  private async attachWorker() {
+    const worker = await createGameWorker();
+    const { signal } = this.lifetime;
+    if (signal.aborted) {
+      worker.terminate();
+      return;
     }
-    const worker = await created;
     this.worker = worker;
-    worker.addEventListener("message", this.handleWorkerMessage.bind(this));
+    worker.addEventListener("message", this.handleWorkerMessage.bind(this), {
+      signal,
+    });
+    worker.addEventListener(
+      "error",
+      (e) => {
+        this.rejectInit?.(
+          new Error(e.message || "Worker initialization failed"),
+        );
+      },
+      { signal },
+    );
+  }
 
-    return new Promise((resolve, reject) => {
-      const messageId = generateID();
+  async initialize(): Promise<void> {
+    const { signal } = this.lifetime;
+    if (signal.aborted || this.rejectInit || this.isInitialized) {
+      throw new Error("Worker client already used");
+    }
+    const { gameMap, gameMapSize } = this.gameStartInfo.config;
+    const id = generateID();
+    const files = this.quickPlay
+      ? loadQuickMapFiles(gameMap, gameMapSize)
+      : loadMapFiles(terrainMapFileLoader, gameMap, gameMapSize);
 
-      this.messageHandlers.set(messageId, (message) => {
-        if (message.type === "initialized") {
-          this.isInitialized = true;
-          resolve();
-        } else if (message.type === "init_error") {
-          // No game will own this client, so nothing would stop the worker.
-          this.cleanup();
-          reject(new Error(message.error));
-        }
+    // Register before either load finishes so cleanup() can reject immediately.
+    const ready = new Promise<void>((resolve, reject) => {
+      this.rejectInit = reject;
+      this.messageHandlers.set(id, (message) => {
+        if (message.type === "initialized") resolve();
+        if (message.type === "init_error") reject(new Error(message.error));
       });
-
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sendInit = Promise.all([files, this.attachWorker()]).then(([map]) => {
+      if (!this.worker) return;
       const init: InitMessage = {
         type: "init",
-        id: messageId,
+        id,
         gameStartInfo: this.gameStartInfo,
         clientID: this.clientID,
         map,
         snapshot: this.snapshotToRestore,
         ...(this.quickPlay && { quickPlay: true }),
       };
-      worker.postMessage(init, mapFilesTransfer(map));
-
-      setTimeout(() => {
-        if (!this.isInitialized) {
-          this.cleanup();
-          reject(new Error("Worker initialization timeout"));
-        }
-      }, 60000);
+      timer = setTimeout(
+        () => this.rejectInit?.(new Error("Worker initialization timeout")),
+        60_000,
+      );
+      this.worker.postMessage(init, mapFilesTransfer(map));
     });
+
+    try {
+      await Promise.all([sendInit, ready]);
+      signal.throwIfAborted();
+      this.isInitialized = true;
+    } catch (error) {
+      this.cleanup();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      this.rejectInit = undefined;
+    }
   }
 
   start(gameUpdate: (gu: GameUpdateViewData | ErrorUpdate) => void) {
@@ -495,7 +516,12 @@ export class WorkerClient {
   }
 
   cleanup() {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.rejectInit?.(this.lifetime.signal.reason);
     this.worker?.terminate();
+    this.worker = null;
+    this.isInitialized = false;
     this.messageHandlers.clear();
     this.gameUpdateCallback = undefined;
   }

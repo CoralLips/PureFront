@@ -4,17 +4,24 @@ import {
   UnitType,
 } from "@openfront/engine-api/game/GameTypes";
 import { describe, expect, it } from "vitest";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { playerInfo, setup } from "./util/Setup";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
 
 const baseline = 20;
 
 async function board(barrier?: "river" | "enemy") {
-  const game = await setup("plains", {
-    gameMapSize: GameMapSize.Compact,
-    customAllianceDuration: 0,
-    disabledUnits: Object.values(UnitType),
-  });
+  const game = await setup(
+    "plains",
+    {
+      gameMapSize: GameMapSize.Compact,
+      customAllianceDuration: 0,
+      disabledUnits: Object.values(UnitType),
+    },
+    [],
+    undefined,
+    QuickTroopFlowConfig,
+  );
   game.config().quickPlay = true;
   const home = game.addPlayer(playerInfo("Home", PlayerType.Human));
   const enemy = game.addPlayer(playerInfo("Away", PlayerType.Nation));

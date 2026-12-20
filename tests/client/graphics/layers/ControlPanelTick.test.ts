@@ -583,14 +583,19 @@ describe("control-panel keybind attack ratio and tick visibility", () => {
   });
 
   it.each([
-    [zh.quick_play, "长按后拖动布防"],
-    [en.quick_play, "hold and drag to guard"],
+    [zh.quick_play, "单击自家领土集结重兵", "长按后拖动布防"],
+    [
+      en.quick_play,
+      "Click own land to rally and fortify",
+      "hold and drag to guard",
+    ],
   ] as const)(
     "keeps guard instructions in the focus tooltip only",
-    async (copy, hint) => {
+    async (copy, hint, obsoleteHint) => {
       const display = await quickHints(copy);
       expect(await display(1)).toBe("");
       expect(quickSlider("focusStrength").title).toContain(hint);
+      expect(quickSlider("focusStrength").title).not.toContain(obsoleteHint);
       expect(panel.textContent).not.toContain(hint);
       expect(panel.querySelectorAll('input[type="range"]')).toHaveLength(2);
       expect(

@@ -57,6 +57,8 @@ beforeEach(() => {
   capturePagePin();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.purefrontEntry;
   clearRematchScreen();
   sessionStorage.removeItem(key);
   history.replaceState(null, "", "/");
@@ -131,6 +133,39 @@ describe("solo rematch configuration", () => {
 });
 
 describe("single-use tab-local handoff", () => {
+  it.each([true, false])(
+    "restarts and consumes the handoff at the versioned iframe entry (quick=%s)",
+    (quickPlay) => {
+      const entry = "/html/123/index.html?v=456";
+      document.documentElement.dataset.purefrontEntry = entry;
+      history.replaceState(null, "", entry + "&live");
+      const replace = vi.fn<(url: string) => void>();
+      vi.stubGlobal("window", { location: { ...window.location, replace } });
+      restartSolo(config, false, quickPlay);
+      vi.unstubAllGlobals();
+      const target = replace.mock.calls[0][0];
+      const saved = JSON.parse(sessionStorage.getItem(key)!);
+      expect(target).toBe(
+        entry + (quickPlay ? "" : "&classic") + "&solo-rematch=" + saved.id,
+      );
+      history.replaceState(null, "", target);
+      expect(consumeSoloRematch()).toEqual({ config: saved.config, quickPlay });
+      expect(location.pathname).toBe("/html/123/index.html");
+      expect(location.search).toBe(quickPlay ? "?v=456" : "?v=456&classic=");
+      expect(sessionStorage.getItem(key)).toBeNull();
+    },
+  );
+
+  it.each(["/html/123/" + query, "/html/123/index.html" + query + "&lobby"])(
+    "rejects static handoffs outside the clean entry at %s",
+    (path) => {
+      document.documentElement.dataset.purefrontEntry = "/html/123/index.html";
+      arrange(path);
+      expect(consumeSoloRematch()).toBeNull();
+      expect(sessionStorage.getItem(key)).not.toBeNull();
+    },
+  );
+
   it("keeps a classic solo restart on its own home, with its custom timer", () => {
     arrange("/" + query + "&classic");
     sessionStorage.setItem(

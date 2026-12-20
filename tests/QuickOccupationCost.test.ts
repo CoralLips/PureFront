@@ -11,8 +11,8 @@ import { EngineConfig } from "@openfront/engine/configuration/EngineConfig";
 import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import { getSpawnTiles } from "@openfront/engine/execution/Util";
 import type { Player } from "@openfront/engine/game/Game";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { setup } from "./util/Setup";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 // Raw simulation units (10 per displayed soldier). No production ticks.
 const army = 100_000;
@@ -33,7 +33,7 @@ async function board() {
       new PlayerInfo("East", PlayerType.Human, "client02", "player02"),
     ],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const west = game.player("player01");

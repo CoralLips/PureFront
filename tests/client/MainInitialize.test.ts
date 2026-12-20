@@ -11,7 +11,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadModal } from "../../src/client/LazyModals";
-import { SendKickPlayerIntentEvent } from "../../src/client/LobbyEvents";
+import {
+  QuickExitRequest,
+  SendKickPlayerIntentEvent,
+} from "../../src/client/LobbyEvents";
 import { capturePagePin } from "../../src/client/PagePin";
 import { translateText } from "../../src/client/Utils";
 
@@ -274,6 +277,31 @@ describe("Client.initialize() booted from Main.ts module scope", () => {
     window.dispatchEvent(new Event("hashchange"));
     await vi.waitFor(() => expect(closeSpy).toHaveBeenCalled());
     closeSpy.mockRestore();
+  });
+
+  it("keeps host fragments out of the static lobby and replay routers", () => {
+    const home = "/html/321/index.html?v=17";
+    const root = document.documentElement;
+    root.dataset.purefrontEntry = home;
+    root.setAttribute("data-territory", "");
+    try {
+      for (const hash of [
+        "#share",
+        "#modal=store",
+        "#replay-viewer=dqKzit4cWu",
+        "#%E0%A4",
+      ]) {
+        history.replaceState({ host: true }, "", home + hash);
+        window.dispatchEvent(new Event("hashchange"));
+        expect(location.pathname + location.search + location.hash).toBe(home);
+        expect(history.state).toEqual({ host: true });
+        expect(document.querySelector("replay-viewer")).toBeNull();
+      }
+    } finally {
+      root.removeAttribute("data-territory");
+      delete root.dataset.purefrontEntry;
+      history.replaceState(null, "", "/");
+    }
   });
 
   it("reads the join-lobby detail and stops at the username gate", async () => {
@@ -638,6 +666,157 @@ describe("Client.initialize() booted from Main.ts module scope", () => {
         translateText("common.backend_unreachable"),
       );
     });
+  });
+
+  it("owns Back before the first quick game import and reuses its entry on join", async () => {
+    const home = "/html/321/index.html?v=17";
+    document.documentElement.dataset.purefrontEntry = home;
+    history.replaceState({ home: true }, "", home);
+    const input = document.querySelector("username-input") as unknown as {
+      canPlay: () => boolean;
+    };
+    const saved = input.canPlay;
+    try {
+      mocks.joinLobby.mockClear();
+      document.dispatchEvent(new CustomEvent("quick-launch"));
+      expect(history.state?.pureFrontMatch).toBe(true);
+      const length = history.length;
+      history.back();
+      await vi.waitFor(() => expect(history.state?.home).toBe(true));
+      expect(location.pathname + location.search).toBe(home);
+      document.dispatchEvent(new CustomEvent("quick-launch"));
+      expect(history.state?.pureFrontMatch).toBe(true);
+      input.canPlay = () => false;
+      document.dispatchEvent(
+        new CustomEvent("join-lobby", {
+          detail: { source: "singleplayer", quickPlay: true },
+        }),
+      );
+      await vi.waitFor(() => expect(history.state?.home).toBe(true));
+      expect(history.length).toBe(length);
+      expect(mocks.joinLobby).not.toHaveBeenCalled();
+    } finally {
+      input.canPlay = saved;
+      delete document.documentElement.dataset.purefrontEntry;
+      history.replaceState(null, "", "/");
+    }
+  });
+
+  it("keeps one quick match history entry, delegates Back and exits a pending start without a HUD", async () => {
+    const input = document.querySelector("username-input") as unknown as {
+      canPlay: () => boolean;
+    };
+    input.canPlay = () => true;
+    const home = "/html/321/index.html?v=17";
+    document.documentElement.dataset.purefrontEntry = home;
+    history.replaceState({ home: true }, "", home);
+    const start = async () => {
+      const stop = vi.fn(() => true);
+      mocks.joinLobby.mockClear();
+      mocks.joinLobby.mockReturnValueOnce({
+        join: Promise.resolve(),
+        prestart: new Promise<void>(() => {}),
+        stop,
+      });
+      document.dispatchEvent(
+        new CustomEvent("join-lobby", {
+          detail: {
+            gameID: "AbCd5678",
+            source: "singleplayer",
+            quickPlay: true,
+          },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(document.body.classList.contains("in-game")).toBe(true),
+      );
+      expect(location.pathname + location.search).toBe(home);
+      return { stop, bus: mocks.joinLobby.mock.calls[0][0] as EventBus };
+    };
+    const returned = async () => {
+      await vi.waitFor(() => expect(history.state?.home).toBe(true));
+      expect(document.body.classList.contains("in-game")).toBe(false);
+    };
+    try {
+      document.dispatchEvent(new CustomEvent("quick-launch"));
+      const beforeJoin = history.length;
+      const first = await start();
+      expect(history.length).toBe(beforeJoin);
+      const length = history.length;
+      document.dispatchEvent(new CustomEvent("leave-lobby"));
+      await returned();
+      expect(first.stop).toHaveBeenCalledTimes(1);
+      const second = await start();
+      expect(history.length).toBe(length);
+      const onExit = vi.fn((request: QuickExitRequest) => {
+        request.handled = true;
+      });
+      second.bus.on(QuickExitRequest, onExit);
+      window.dispatchEvent(new Event("hashchange"));
+      expect(second.stop).not.toHaveBeenCalled();
+      for (const count of [1, 2]) {
+        history.back();
+        await vi.waitFor(() => expect(onExit).toHaveBeenCalledTimes(count));
+        expect(history.length).toBe(length);
+        expect(second.stop).not.toHaveBeenCalled();
+      }
+      // A synchronous restart from the menu can race the pending popstate.
+      document.dispatchEvent(new CustomEvent("leave-lobby"));
+      const third = await start();
+      expect(second.stop).toHaveBeenCalledTimes(1);
+      expect(third.stop).not.toHaveBeenCalled();
+      expect(history.state?.pureFrontMatch).toBe(true);
+      document.dispatchEvent(new CustomEvent("leave-lobby"));
+      await returned();
+      expect(third.stop).toHaveBeenCalledOnce();
+      const loading = await start();
+      history.back();
+      await returned();
+      expect(loading.stop).toHaveBeenCalledTimes(1);
+      expect(history.length).toBe(length);
+      // Before joinLobby has even returned a handle, the same Back action
+      // must cancel preparation and dismiss the full-screen starting modal.
+      let finishSeed!: () => void;
+      const seed = new Promise<void>((resolve) => {
+        finishSeed = resolve;
+      });
+      const pending = vi
+        .spyOn(
+          document.querySelector("username-input") as HTMLElement & {
+            whenSeeded(): Promise<void>;
+          },
+          "whenSeeded",
+        )
+        .mockReturnValueOnce(seed);
+      const spinner = document.querySelector(
+        "game-starting-modal",
+      ) as HTMLElement & { show(): void; isVisible: boolean };
+      spinner.show();
+      mocks.joinLobby.mockClear();
+      try {
+        document.dispatchEvent(
+          new CustomEvent("join-lobby", {
+            detail: {
+              gameID: "Loading1",
+              source: "singleplayer",
+              quickPlay: true,
+            },
+          }),
+        );
+        expect(history.state?.pureFrontMatch).toBe(true);
+        history.back();
+        await returned();
+        expect(spinner.isVisible).toBe(false);
+      } finally {
+        finishSeed();
+        pending.mockRestore();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mocks.joinLobby).not.toHaveBeenCalled();
+    } finally {
+      delete document.documentElement.dataset.purefrontEntry;
+      history.replaceState(null, "", "/");
+    }
   });
 
   it("ignores the replay viewer hash while a game is running", async () => {

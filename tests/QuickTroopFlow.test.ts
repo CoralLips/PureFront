@@ -11,9 +11,9 @@ import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import { PlayerExecution } from "@openfront/engine/execution/PlayerExecution";
 import type { Player } from "@openfront/engine/game/Game";
 import { settleQuickEnclosures } from "@openfront/engine/game/QuickEnclosures";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { setup } from "./util/Setup";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 const north = 36;
 const south = 163;
@@ -49,7 +49,7 @@ async function arena({
       new PlayerInfo("East", PlayerType.Human, "client02", "player02"),
     ],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = quick;
   const west = game.player("player01");

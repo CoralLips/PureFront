@@ -3,6 +3,10 @@ import { translateText } from "../Utils";
 
 export type QuickLang = "zh-CN" | "en";
 
+export function quickLangForLocale(locale: string): QuickLang {
+  return locale.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+}
+
 export function activeQuickLang(): QuickLang {
   const langEl = document.querySelector("lang-selector") as {
     currentLang?: string;
@@ -11,7 +15,7 @@ export function activeQuickLang(): QuickLang {
     langEl?.currentLang ??
     localStorage.getItem("lang") ??
     (typeof navigator !== "undefined" ? navigator.language : "en");
-  return raw.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+  return quickLangForLocale(raw);
 }
 
 export function dispatchQuickLang(lang: QuickLang): void {

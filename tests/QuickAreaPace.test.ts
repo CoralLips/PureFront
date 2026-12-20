@@ -2,9 +2,9 @@ import { PlayerType, UnitType } from "@openfront/engine-api/game/GameTypes";
 import { AttackExecution } from "@openfront/engine/execution/AttackExecution";
 import { getSpawnTiles } from "@openfront/engine/execution/Util";
 import { beforeAll, describe, expect, it } from "vitest";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { playerInfo, setup } from "./util/Setup";
 import { expectSnapshotRoundTrip } from "./util/Snapshot";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 // No recruitment or AI decision ticks. All troop counts use simulation units
 // (10 per displayed soldier), including the force still in the field.
@@ -14,7 +14,7 @@ async function arena(map: string, type = PlayerType.Human) {
     { customAllianceDuration: 0, disabledUnits: Object.values(UnitType) },
     [],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const west = game.addPlayer(playerInfo("West", type));

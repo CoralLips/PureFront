@@ -15,8 +15,11 @@ import { ClientID, GameID } from "@openfront/engine-api/Schemas";
 import { Config } from "@openfront/engine-lib/configuration/Config";
 import { TerrainMapData } from "@openfront/engine-lib/game/TerrainMapLoader";
 import { findClosestBy } from "@openfront/engine-lib/Util";
-import { EventBus } from "@openfront/shared/EventBus";
-import { GameMapLoader } from "@openfront/shared/GameMapLoader";
+import {
+  EventBus,
+  EventConstructor,
+  GameEvent,
+} from "@openfront/shared/EventBus";
 import { replacer } from "@openfront/shared/SharedUtil";
 import {
   GameRecord,
@@ -31,6 +34,7 @@ import { reloadForUpdate, translateText } from "../client/Utils";
 import { MapLayerController } from "./controllers/MapLayerController";
 import { isDesktopShell } from "./DesktopShell";
 import { GameMetrics } from "./GameMetrics";
+import type { GameStartingModal } from "./GameStartingModal";
 import { guardTileAt, issueGroundOrder } from "./GroundOrders";
 import { createRenderer, GameRenderer } from "./hud/GameRenderer";
 import { goldRateTracker } from "./hud/layers/lib/GoldRateTracker";
@@ -159,11 +163,36 @@ export function joinLobby(
   const transport = new Transport(lobbyConfig, eventBus);
 
   let currentGameRunner: ClientGameRunner | null = null;
+  let stopped = false;
+  let starting = false;
+  let pendingWorker: WorkerClient | null = null;
+
+  const stop = (force = false) => {
+    if (stopped) return true;
+    if (!force && currentGameRunner?.shouldPreventWindowClose()) {
+      console.log("Player is active, prevent leaving game");
+      return false;
+    }
+    stopped = true;
+    console.log("leaving game");
+    if (currentGameRunner) {
+      currentGameRunner.stop();
+      currentGameRunner = null;
+    } else {
+      pendingWorker?.cleanup();
+      pendingWorker = null;
+      transport.leaveGame();
+    }
+    return true;
+  };
 
   const onconnect = async () => {
+    if (stopped) return;
     // Drop the tag if the ownership check failed; the server re-checks anyway.
     if (lobbyConfig.clanTagCheck !== undefined) {
-      lobbyConfig.playerClanTag = await lobbyConfig.clanTagCheck;
+      const tag = await lobbyConfig.clanTagCheck;
+      if (stopped) return;
+      lobbyConfig.playerClanTag = tag;
     }
     // Always send join - server will detect reconnection via persistentID
     console.log(`Joining game lobby ${lobbyConfig.gameID}`);
@@ -226,7 +255,44 @@ export function joinLobby(
     return load;
   };
 
+  const startGame = async (info: WireGameStartInfo) => {
+    if (!info) throw new Error("missing gameStartInfo");
+    const gameClientID = clientID;
+    const gameMap = await (terrainLoad ??
+      loadCachedTerrainMap(
+        info.config.gameMap,
+        info.config.gameMapSize,
+        lobbyConfig.quickPlay,
+      ));
+    if (stopped) return;
+
+    const worker = new WorkerClient(
+      info,
+      gameClientID,
+      lobbyConfig.snapshot,
+      lobbyConfig.quickPlay,
+    );
+    pendingWorker = worker;
+    await Promise.all([preloadAtlasData(), worker.initialize()]);
+    if (stopped) return;
+
+    // Mount and transfer ownership in the same turn. No await between adding
+    // the game's DOM and making its runner available to stop().
+    currentGameRunner = createClientGame(
+      lobbyConfig,
+      gameClientID,
+      eventBus,
+      transport,
+      userSettings,
+      gameMap,
+      worker,
+    );
+    pendingWorker = null;
+    currentGameRunner.start();
+  };
+
   const onmessage = (message: ServerMessage) => {
+    if (stopped) return;
     // Before the per-type handling below: the token rides two different
     // messages and the listener does not care which one delivered it.
     const groupToken = groupTokenOf(message);
@@ -279,6 +345,8 @@ export function joinLobby(
       resolvePrestart();
     }
     if (message.type === "start") {
+      if (starting) return;
+      starting = true;
       // Trigger prestart for singleplayer games
       resolvePrestart();
       // Everything in the start message EXCEPT the group token. This log is
@@ -296,46 +364,35 @@ export function joinLobby(
       resolveJoin();
       // For multiplayer games, GameStartInfo is not known until game starts.
       lobbyConfig.gameStartInfo = message.gameStartInfo;
-      createClientGame(
-        lobbyConfig,
-        clientID,
-        eventBus,
-        transport,
-        userSettings,
-        terrainLoad,
-        terrainMapFileLoader,
-      )
-        .then((r) => {
-          currentGameRunner = r;
-          r.start();
-        })
-        .catch((e) => {
-          console.error("error creating client game", e);
+      startGame(message.gameStartInfo).catch((e) => {
+        if (stopped) return;
+        stop(true);
+        console.error("error creating client game", e);
 
-          currentGameRunner = null;
-
-          const startingModal = document.querySelector(
-            "game-starting-modal",
-          ) as HTMLElement;
-          if (startingModal) {
-            startingModal.classList.add("hidden");
-          }
-          // No GPU-accelerated WebGL2: gate with an actionable message rather
-          // than the generic crash modal (the game would crawl at ~1fps).
-          if (e instanceof GLUnavailableError) {
-            showGLGate(e.glStatus);
-            return;
-          }
-          showErrorModal(
-            e.message,
-            e.stack,
-            lobbyConfig.gameID,
-            clientID,
-            true,
-            false,
-            "error_modal.connection_error",
-          );
-        });
+        document
+          .querySelector<GameStartingModal>("game-starting-modal")
+          ?.hide();
+        // The join promise resolves before the map, worker and HUD are ready.
+        // Unwind the shell as well so closing the error leaves a usable menu.
+        if (lobbyConfig.quickPlay) {
+          document.dispatchEvent(new CustomEvent("leave-lobby"));
+        }
+        // No GPU-accelerated WebGL2: gate with an actionable message rather
+        // than the generic crash modal (the game would crawl at ~1fps).
+        if (e instanceof GLUnavailableError) {
+          showGLGate(e.glStatus);
+          return;
+        }
+        showErrorModal(
+          e.message,
+          e.stack,
+          lobbyConfig.gameID,
+          clientID,
+          true,
+          false,
+          "error_modal.connection_error",
+        );
+      });
     }
     if (message.type === "error") {
       if (message.error === "full-lobby" || message.error === "game-started") {
@@ -348,6 +405,7 @@ export function joinLobby(
         );
       } else if (message.error === "kick_reason.host_left") {
         showInGameAlert(translateText("kick_reason.host_left")).then(() => {
+          if (stopped) return;
           document.dispatchEvent(
             new CustomEvent("leave-lobby", {
               detail: { lobby: lobbyConfig.gameID, cause: "host-left" },
@@ -423,7 +481,7 @@ export function joinLobby(
           } else {
             showInGameAlert(translateText("update_available.message")).then(
               () => {
-                reloadForUpdate();
+                if (!stopped) reloadForUpdate();
               },
             );
           }
@@ -443,20 +501,7 @@ export function joinLobby(
   };
   transport.connect(onconnect, onmessage);
   return {
-    stop: (force: boolean = false) => {
-      if (!force && currentGameRunner?.shouldPreventWindowClose()) {
-        console.log("Player is active, prevent leaving game");
-        return false;
-      }
-      console.log("leaving game");
-      if (currentGameRunner) {
-        currentGameRunner.stop();
-        currentGameRunner = null;
-      } else {
-        transport.leaveGame();
-      }
-      return true;
-    },
+    stop,
     prestart: prestartPromise,
     join: joinPromise,
   };
@@ -578,6 +623,7 @@ function mountWebGLFrameLoop(
   eventBus: EventBus,
   onFrame: (nowMs: number) => void,
 ): { builder: WebGLFrameBuilder; stopFrameLoop: () => void } {
+  const builder = new WebGLFrameBuilder(view);
   const gameMap = terrainMap.gameMap;
   const mapWidth = gameMap.width();
   const mapHeight = gameMap.height();
@@ -622,7 +668,7 @@ function mountWebGLFrameLoop(
   // animated chevron pass at the target tile. The renderer needs the target's
   // tile x/y and the warship's owner smallID (so the chevrons use the right
   // color).
-  eventBus.on(MoveWarshipIntentEvent, (e) => {
+  const showMoveIndicator = (e: MoveWarshipIntentEvent) => {
     const tile = e.tile;
     const tx = gameView.x(tile);
     const ty = gameView.y(tile);
@@ -630,7 +676,8 @@ function mountWebGLFrameLoop(
     const firstUnit = gameView.unit(e.unitIds[0]);
     if (firstUnit === undefined) return;
     view.showMoveIndicator(tx, ty, firstUnit.owner().smallID());
-  });
+  };
+  eventBus.on(MoveWarshipIntentEvent, showMoveIndicator);
 
   // Self-driving RAF: syncCamera reads the latest camera state from
   // TransformHandler, pushes it to WebGL, and synchronously invokes the
@@ -654,9 +701,8 @@ function mountWebGLFrameLoop(
       rafId = null;
     }
     resizeObs.disconnect();
+    eventBus.off(MoveWarshipIntentEvent, showMoveIndicator);
   };
-
-  const builder = new WebGLFrameBuilder(view);
 
   // When context is lost and restored, WebGL loses all textures and geometry.
   // Force a full re-upload of the simulation state.
@@ -689,15 +735,15 @@ function mountWebGLFrameLoop(
   return { builder, stopFrameLoop };
 }
 
-async function createClientGame(
+function createClientGame(
   lobbyConfig: LobbyConfig,
   clientID: ClientID | undefined,
   eventBus: EventBus,
   transport: Transport,
   userSettings: UserSettings,
-  terrainLoad: Promise<TerrainMapData> | null,
-  mapLoader: GameMapLoader,
-): Promise<ClientGameRunner> {
+  gameMap: TerrainMapData,
+  worker: WorkerClient,
+): ClientGameRunner {
   if (lobbyConfig.gameStartInfo === undefined) {
     throw new Error("missing gameStartInfo");
   }
@@ -708,28 +754,6 @@ async function createClientGame(
     lobbyConfig.spectator === true,
   );
   config.quickPlay = lobbyConfig.quickPlay === true;
-  let gameMap: TerrainMapData;
-
-  if (terrainLoad) {
-    gameMap = await terrainLoad;
-  } else {
-    gameMap = await loadCachedTerrainMap(
-      lobbyConfig.gameStartInfo.config.gameMap,
-      lobbyConfig.gameStartInfo.config.gameMapSize,
-      lobbyConfig.quickPlay,
-    );
-  }
-  // Kick off the font-atlas fetch so it overlaps with worker init; the
-  // render passes need it parsed before createWebGLView runs.
-  const atlasDataLoad = preloadAtlasData();
-  const worker = new WorkerClient(
-    lobbyConfig.gameStartInfo,
-    clientID,
-    lobbyConfig.snapshot,
-    lobbyConfig.quickPlay,
-  );
-  await worker.initialize();
-  await atlasDataLoad;
   const gameView = new GameView(
     worker,
     config,
@@ -754,7 +778,6 @@ async function createClientGame(
   inputOverlay.style.width = "100%";
   inputOverlay.style.height = "100%";
   inputOverlay.style.touchAction = "none";
-  document.body.appendChild(inputOverlay);
 
   // Main.ts creates the mixer on page load; fall back for entry points that
   // start a game without it (tests, embedded shells).
@@ -762,7 +785,25 @@ async function createClientGame(
     eventBus,
     audioMixer() ?? initAudioMixer(userSettings),
   );
+  const graphicsListenerAbort = new AbortController();
+  let gl: ReturnType<typeof createWebGLView> | undefined;
+  let gameRenderer: GameRenderer | undefined;
+  let stopFrameLoop: (() => void) | undefined;
+  // A failed mount and a running game own the same DOM and GPU resources.
+  const disposeRenderer = () => {
+    stopFrameLoop?.();
+    stopFrameLoop = undefined;
+    if (gl) {
+      const debugWindow = window as unknown as { __webglView?: unknown };
+      if (debugWindow.__webglView === gl.view) delete debugWindow.__webglView;
+      gl.view.dispose();
+      gl.glCanvas.remove();
+      gl = undefined;
+    }
+    inputOverlay.remove();
+  };
   try {
+    document.body.appendChild(inputOverlay);
     // Resolve render settings (defaults + user overrides) up front so the
     // renderer is built with the final values — no construct-with-defaults,
     // re-apply-overrides dance, and texture-baking passes (terrain) get the
@@ -776,13 +817,8 @@ async function createClientGame(
       return settings;
     };
 
-    const { view, glCanvas, cachedWebGLFrameCallback } = createWebGLView(
-      gameMap,
-      config,
-      resolveRenderSettings(),
-    );
-
-    const graphicsListenerAbort = new AbortController();
+    gl = createWebGLView(gameMap, config, resolveRenderSettings());
+    const { view, glCanvas, cachedWebGLFrameCallback } = gl;
 
     const mapLayerController = new MapLayerController(
       view,
@@ -790,7 +826,7 @@ async function createClientGame(
       userSettings,
       lobbyConfig.gameStartInfo.config.gameMap,
       lobbyConfig.gameStartInfo.config.gameMapSize,
-      mapLoader,
+      terrainMapFileLoader,
       graphicsListenerAbort.signal,
     );
 
@@ -855,12 +891,13 @@ async function createClientGame(
     // Two folders: "Effect Editor" and "Render Settings".
     let debugGui: { open(): void; destroy(): void } | null = null;
     let debugGuiLoading = false;
-    eventBus.on(ToggleRenderDebugGuiEvent, () => {
+    const toggleDebugGui = () => {
       if (debugGui === null) {
         if (debugGuiLoading) return;
         debugGuiLoading = true;
         import("./render/gl/debug/index")
           .then(({ createDebugGui }) => {
+            if (graphicsListenerAbort.signal.aborted) return;
             debugGui = createDebugGui(
               view.getSettings(),
               {
@@ -879,9 +916,14 @@ async function createClientGame(
         debugGui.destroy();
         debugGui = null;
       }
+    };
+    eventBus.on(ToggleRenderDebugGuiEvent, toggleDebugGui);
+    graphicsListenerAbort.signal.addEventListener("abort", () => {
+      eventBus.off(ToggleRenderDebugGuiEvent, toggleDebugGui);
+      debugGui?.destroy();
     });
 
-    const gameRenderer = createRenderer(
+    gameRenderer = createRenderer(
       inputOverlay,
       gameView,
       eventBus,
@@ -891,7 +933,7 @@ async function createClientGame(
     );
 
     const metrics = new GameMetrics(lobbyConfig.gameID, clientID);
-    const { builder: webglBuilder, stopFrameLoop } = mountWebGLFrameLoop(
+    const frameLoop = mountWebGLFrameLoop(
       gameMap,
       view,
       glCanvas,
@@ -902,19 +944,8 @@ async function createClientGame(
       (nowMs) => metrics.recordFrame(nowMs),
     );
 
-    // Releases all WebGL/DOM resources this game created. Without it, stopping
-    // a game (e.g. joining another without a page reload) leaks the WebGL
-    // context, canvas and input overlay — a few games and mobile browsers hit
-    // their WebGL context limit. Idempotent: stop() may be called more than once.
-    let rendererDisposed = false;
-    const disposeRenderer = (): void => {
-      if (rendererDisposed) return;
-      rendererDisposed = true;
-      stopFrameLoop();
-      view.dispose();
-      glCanvas.remove();
-      inputOverlay.remove();
-    };
+    const webglBuilder = frameLoop.builder;
+    stopFrameLoop = frameLoop.stopFrameLoop;
 
     console.log(
       `creating private game got difficulty: ${lobbyConfig.gameStartInfo.config.difficulty}`,
@@ -937,6 +968,9 @@ async function createClientGame(
       metrics,
     );
   } catch (err) {
+    graphicsListenerAbort.abort();
+    gameRenderer?.destroy();
+    disposeRenderer();
     soundManager.dispose();
     throw err;
   }
@@ -944,7 +978,8 @@ async function createClientGame(
 
 export class ClientGameRunner {
   private myPlayer: PlayerView | null = null;
-  private isActive = false;
+  private state: "ready" | "active" | "stopped" = "ready";
+  private readonly unsubscribers: Array<() => void> = [];
 
   private turnsSeen = 0;
   // True from a (re)join request until the server's start message answers it.
@@ -954,6 +989,7 @@ export class ClientGameRunner {
   private lastMousePosition: { x: number; y: number } | null = null;
 
   private lastMessageTime: number = 0;
+  private connectionCheckTimeout: NodeJS.Timeout | null = null;
   private connectionCheckInterval: NodeJS.Timeout | null = null;
   private goToPlayerTimeout: NodeJS.Timeout | null = null;
 
@@ -983,6 +1019,19 @@ export class ClientGameRunner {
     return modeCapabilities(this.gameView);
   }
 
+  private get isActive() {
+    return this.state === "active";
+  }
+
+  private subscribe<T extends GameEvent>(
+    type: EventConstructor<T>,
+    handler: (event: T) => void,
+  ) {
+    const bound = handler.bind(this);
+    this.eventBus.on(type, bound);
+    this.unsubscribers.push(() => this.eventBus.off(type, bound));
+  }
+
   /**
    * Determines whether window closing should be prevented.
    *
@@ -994,51 +1043,44 @@ export class ClientGameRunner {
    * (when the player is not alive or doesn't exist)
    */
   public shouldPreventWindowClose(): boolean {
-    // Show confirmation dialog if player is alive in the game
-    return !!this.myPlayer?.isAlive();
+    if (!this.isActive) return false;
+    // Quick Play can spawn the player before any input populates myPlayer.
+    const player = this.gameView.quickPlay
+      ? this.gameView.myPlayer()
+      : this.myPlayer;
+    return !!player?.isAlive();
   }
 
   public start() {
+    if (this.state !== "ready") return;
+    this.state = "active";
     if (!this.lobby.quickPlay) {
       this.soundManager.playBackgroundMusic();
     }
     console.log("starting client game");
 
-    this.isActive = true;
     this.lastMessageTime = Date.now();
     this.metrics?.start();
-    setTimeout(() => {
-      this.connectionCheckInterval = setInterval(
-        () => this.onConnectionCheck(),
-        1000,
-      );
-    }, 20000);
+    if (!this.transport.isLocal) {
+      this.connectionCheckTimeout = setTimeout(() => {
+        this.connectionCheckTimeout = null;
+        this.connectionCheckInterval = setInterval(
+          () => this.onConnectionCheck(),
+          1000,
+        );
+      }, 20000);
+    }
 
-    this.eventBus.on(MouseUpEvent, this.inputEvent.bind(this));
-    this.eventBus.on(MouseMoveEvent, this.onMouseMove.bind(this));
-    this.eventBus.on(DoGroundAttackEvent, () => this.doGroundAttack());
-    this.eventBus.on(
-      DoRetaliateAttackEvent,
-      this.doRetaliateAttackMostRecent.bind(this),
-    );
+    this.subscribe(MouseUpEvent, this.inputEvent);
+    this.subscribe(MouseMoveEvent, this.onMouseMove);
+    this.subscribe(DoGroundAttackEvent, () => this.doGroundAttack());
+    this.subscribe(DoRetaliateAttackEvent, this.doRetaliateAttackMostRecent);
     if (this.mode.classicActions) {
-      this.eventBus.on(AutoUpgradeEvent, this.autoUpgradeEvent.bind(this));
-      this.eventBus.on(
-        DoBoatAttackEvent,
-        this.doBoatAttackUnderCursor.bind(this),
-      );
-      this.eventBus.on(
-        DoRequestAllianceEvent,
-        this.doRequestAllianceUnderCursor.bind(this),
-      );
-      this.eventBus.on(
-        DoBreakAllianceEvent,
-        this.doBreakAllianceUnderCursor.bind(this),
-      );
-      this.eventBus.on(
-        DoTargetPlayerEvent,
-        this.doTargetPlayerUnderCursor.bind(this),
-      );
+      this.subscribe(AutoUpgradeEvent, this.autoUpgradeEvent);
+      this.subscribe(DoBoatAttackEvent, this.doBoatAttackUnderCursor);
+      this.subscribe(DoRequestAllianceEvent, this.doRequestAllianceUnderCursor);
+      this.subscribe(DoBreakAllianceEvent, this.doBreakAllianceUnderCursor);
+      this.subscribe(DoTargetPlayerEvent, this.doTargetPlayerUnderCursor);
     }
 
     this.renderer.initialize();
@@ -1053,12 +1095,13 @@ export class ClientGameRunner {
           guardTileAt(this.gameView, this.renderer, this.isActive, x, y),
         paint: (tile, phase) => this.doGroundAttack(tile, phase),
       });
-      this.eventBus.on(PauseGameIntentEvent, this.onQuickPause);
+      this.subscribe(PauseGameIntentEvent, this.onQuickPause);
       if (this.lobby.snapshot) this.input.setQuickPaused(true);
     } else {
       this.input.initialize();
     }
     this.worker.start((gu: GameUpdateViewData | ErrorUpdate) => {
+      if (!this.isActive) return;
       if (this.lobby.gameStartInfo === undefined) {
         throw new Error("missing gameStartInfo");
       }
@@ -1097,6 +1140,7 @@ export class ClientGameRunner {
     });
 
     const onconnect = () => {
+      if (!this.isActive) return;
       console.log("Connected to game server!");
       this.awaitingStart = true;
       this.transport.rejoinGame(this.turnsSeen);
@@ -1104,13 +1148,18 @@ export class ClientGameRunner {
 
     let hasGoneToPlayer = false;
     const onmessage = (message: ServerMessage) => {
+      if (!this.isActive) return;
       this.lastMessageTime = Date.now();
       if (message.type === "start") {
         console.log("starting game! in client game runner");
         this.awaitingStart = false;
 
         if (this.gameView.config().isRandomSpawn()) {
+          if (this.goToPlayerTimeout !== null)
+            clearTimeout(this.goToPlayerTimeout);
           const goToPlayer = () => {
+            this.goToPlayerTimeout = null;
+            if (!this.isActive) return;
             const myPlayer = this.gameView.myPlayer();
 
             if (this.gameView.inSpawnPhase() && !myPlayer?.hasSpawned()) {
@@ -1249,29 +1298,26 @@ export class ClientGameRunner {
   }
 
   public stop() {
+    this.input.destroy();
+    if (this.state === "stopped") return;
+    this.state = "stopped";
     this.soundManager.dispose();
     this.graphicsListenerAbort?.abort();
-    this.eventBus.off(PauseGameIntentEvent, this.onQuickPause);
-    // Detach the input handler's window/canvas listeners and its EventBus
-    // subscription. Nothing else ever did, and the bus is created once per
-    // page, so a handler from a finished game kept translating keys into
-    // events that the next game receives, and joining another game without a
-    // page reload stacked a second live handler on top. Idempotent, like the
-    // disposals around it.
-    this.input.destroy();
+    for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.renderer?.destroy?.();
     this.disposeRenderer?.();
-    if (!this.isActive) return;
-
-    this.isActive = false;
     this.metrics?.stop();
     this.worker.cleanup();
     this.transport.leaveGame();
-    if (this.connectionCheckInterval) {
+    if (this.connectionCheckTimeout !== null) {
+      clearTimeout(this.connectionCheckTimeout);
+      this.connectionCheckTimeout = null;
+    }
+    if (this.connectionCheckInterval !== null) {
       clearInterval(this.connectionCheckInterval);
       this.connectionCheckInterval = null;
     }
-    if (this.goToPlayerTimeout) {
+    if (this.goToPlayerTimeout !== null) {
       clearTimeout(this.goToPlayerTimeout);
       this.goToPlayerTimeout = null;
     }
@@ -1315,6 +1361,7 @@ export class ClientGameRunner {
     this.myPlayer
       .actions(tile, [UnitType.TransportShip])
       .then((actions) => {
+        if (!this.isActive) return;
         if (actions.canAttack) {
           this.eventBus.emit(
             new SendAttackIntentEvent(
@@ -1363,6 +1410,7 @@ export class ClientGameRunner {
   private findAndUpgradeNearestBuilding(clickedTile: TileRef) {
     this.myPlayer!.actions(clickedTile, Structures.types)
       .then((actions) => {
+        if (!this.isActive) return;
         const upgradeUnits: {
           unitId: number;
           unitType: UnitType;
@@ -1457,6 +1505,7 @@ export class ClientGameRunner {
     this.myPlayer
       .buildables(tile, [UnitType.TransportShip])
       .then((buildables) => {
+        if (!this.isActive) return;
         if (this.canBoatAttack(buildables) !== false) {
           this.sendBoatAttackIntent(tile);
         } else {
@@ -1588,6 +1637,7 @@ export class ClientGameRunner {
     myPlayer
       .actions(tile)
       .then((actions) => {
+        if (!this.isActive) return;
         if (actions.interaction?.canSendAllianceRequest) {
           this.eventBus.emit(
             new SendAllianceRequestIntentEvent(myPlayer, recipient),
@@ -1622,6 +1672,7 @@ export class ClientGameRunner {
     myPlayer
       .actions(tile)
       .then((actions) => {
+        if (!this.isActive) return;
         if (actions.interaction?.canBreakAlliance) {
           this.eventBus.emit(
             new SendBreakAllianceIntentEvent(myPlayer, recipient),
@@ -1652,6 +1703,7 @@ export class ClientGameRunner {
     this.myPlayer
       .actions(tile)
       .then((actions) => {
+        if (!this.isActive) return;
         if (actions.interaction?.canTarget) {
           this.eventBus.emit(new SendTargetPlayerIntentEvent(target.id()));
         }

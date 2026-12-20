@@ -11,6 +11,7 @@ import type { EmojiTable } from "../../../src/client/hud/layers/EmojiTable";
 import type { WinModal } from "../../../src/client/hud/layers/WinModal";
 import { ShowEmojiMenuEvent } from "../../../src/client/InputHandler";
 import type { MapRenderer } from "../../../src/client/render/gl";
+import type { UserSettingModal } from "../../../src/client/UserSettingModal";
 import type { GameView } from "../../../src/client/view";
 
 // Every custom element createRenderer looks up with document.querySelector.
@@ -66,7 +67,7 @@ describe("createRenderer", () => {
     vi.restoreAllMocks();
   });
 
-  it("wires the HUD components and returns a renderer", () => {
+  function setup() {
     const eventBus = new EventBus();
     const game = {
       layers: () => [],
@@ -86,6 +87,36 @@ describe("createRenderer", () => {
     const view = {} as MapRenderer;
     const inputEl = document.createElement("div");
 
+    const settings = document.createElement("user-setting") as UserSettingModal;
+    settings.id = "game-settings";
+    document.body.appendChild(settings);
+    return { inputEl, game, eventBus, view, settings };
+  }
+
+  it("clears partially mounted HUD references when setup throws", () => {
+    const { inputEl, game, eventBus, view, settings } = setup();
+    // The persistent settings dialog is already wired when this layer mounts.
+    const layer = elements.get("unit-display")!;
+    Object.defineProperty(layer, "game", {
+      set() {
+        expect(settings.onLayerVisibilityChange).toBeTypeOf("function");
+        throw new Error("HUD setup failed");
+      },
+    });
+    try {
+      expect(() => createRenderer(inputEl, game, eventBus, null, view)).toThrow(
+        "HUD setup failed",
+      );
+      expect(settings.uiState).toBeUndefined();
+      expect(settings.onLayerVisibilityChange).toBeNull();
+      expect(settings.onLayerAlphaChange).toBeNull();
+    } finally {
+      settings.remove();
+    }
+  });
+
+  it("wires the HUD components and returns a renderer", () => {
+    const { inputEl, game, eventBus, view, settings } = setup();
     const renderer = createRenderer(inputEl, game, eventBus, null, view);
 
     expect(renderer).toBeInstanceOf(GameRenderer);
@@ -101,5 +132,13 @@ describe("createRenderer", () => {
     expect(emojiTable.game).toBe(game);
     eventBus.emit(new ShowEmojiMenuEvent(1, 1));
     expect(emojiTable.isVisible).toBe(true);
+    expect(settings.uiState).toBe(renderer.uiState);
+    expect(settings.onLayerVisibilityChange).toBeTypeOf("function");
+    renderer.destroy();
+    expect(settings.uiState).toBeUndefined();
+    expect(settings.onLayerVisibilityChange).toBeNull();
+    expect(settings.onLayerAlphaChange).toBeNull();
+    expect(settings.mapLayers).toEqual([]);
+    settings.remove();
   });
 });

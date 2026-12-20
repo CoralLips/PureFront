@@ -1,3 +1,6 @@
+import ejs from "ejs";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientEnv } from "../../src/client/ClientEnv";
 import { capturePagePin, resetPagePinForTests } from "../../src/client/PagePin";
@@ -6,6 +9,7 @@ import {
   apexPathFor,
   currentPagePath,
   homeHref,
+  pureFrontHomePath,
   reloadForUpdate,
 } from "../../src/client/Utils";
 
@@ -54,9 +58,108 @@ describe("apex-aware navigation", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     ClientEnv.reset();
     delete window.BOOTSTRAP_CONFIG;
   });
+
+  function bootMenu(path: string, pureFrontStatic: boolean) {
+    stubPage("html.itch.zone", path);
+    const doc = new DOMParser().parseFromString(
+      readFileSync("index.html", "utf8"),
+      "text/html",
+    );
+    const boot = ejs.render(doc.querySelector("script")!.textContent!, {
+      pureFrontStatic,
+    });
+    vi.stubGlobal("document", doc);
+    runInNewContext(boot, {
+      document: doc,
+      window,
+      history: { replaceState: vi.fn() },
+      location: new URL(window.location.href),
+      URL,
+      URLSearchParams,
+    });
+    return doc.documentElement.dataset;
+  }
+
+  it.each([
+    ["/html/321/index.html?v=17#share", true, true],
+    ["/?utm_source=link#%E0%A4", true, true],
+    ["/demo/?requeue&lobby#modal=store", true, true],
+    ["/demo/#replay-viewer=abcd1234", true, true],
+    ["/demo/?classic", true, false],
+    ["/#share", false, true],
+    ["/v/abc/index.html#share", false, true],
+    ["/#modal=unknown", false, true],
+    ["/#refreshing", false, true],
+    ["/#replay-viewer=bad", false, true],
+    ["/#refresh", false, false],
+    ["/#purchase-completed?type=stripe", false, false],
+    ["/#token-login?token-login=abc", false, false],
+    ["/?classic", false, false],
+    ["/?requeue", false, false],
+    ["/game/abcd1234", false, false],
+    ["/#replay-viewer=abcd1234", false, false],
+    ["/#modal=single-player&save=abc", false, false],
+    ["/#steam-link?token=abc", false, false],
+  ] as const)(
+    "selects the correct menu at %s (static=%s)",
+    (path, standalone, quick) => {
+      const data = bootMenu(path, standalone);
+      expect("territory" in data).toBe(quick);
+      expect("classic" in data).toBe(!quick);
+    },
+  );
+
+  it("retains all registered modal links on the server build", () => {
+    const client = readFileSync("src/client/Main.ts", "utf8");
+    const routes = [...client.matchAll(/modalRouter\.register\(\s*"([^"]+)"/g)];
+    expect(routes.length).toBeGreaterThan(0);
+    for (const [, name] of routes) {
+      expect(bootMenu("/#modal=" + name, false).classic, name).toBeDefined();
+    }
+  });
+
+  it("accepts the legacy picker but ignores unrelated quickMap fragments", () => {
+    expect(
+      bootMenu("/#modal=single-player&quickMap=Iceland", true).territoryMap,
+    ).toBe("Iceland");
+    expect(
+      bootMenu("/#share&quickMap=Iceland", true).territoryMap,
+    ).toBeUndefined();
+    expect(
+      bootMenu("/?solo-rematch=x#modal=single-player&quickMap=Iceland", true)
+        .territoryMap,
+    ).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "/html/123/index.html?v=456&solo-rematch=abc",
+      "/html/123/index.html?v=456",
+    ],
+    [
+      "/html/123/index.html?live#modal=single-player&quickMap=World",
+      "/html/123/index.html",
+    ],
+    ["/html/123/index.html?classic&v=a%2Bb", "/html/123/index.html?v=a%2Bb"],
+    ["/demo/", "/demo/"],
+  ])(
+    "keeps the boot entry for static history and exits from %s",
+    (path, home) => {
+      // Run the actual pre-mount script. The address bar may be rewritten later.
+      bootMenu(path, true);
+      window.location.href = "https://html.itch.zone/game/abc?live";
+      expect(pureFrontHomePath()).toBe(home);
+      expect(homeHref()).toBe(
+        path.includes("?classic") ? home + "&classic" : home,
+      );
+      reloadForUpdate();
+      expect(replace).toHaveBeenCalledWith(homeHref());
+    },
+  );
 
   it("homeHref leaves a deployment host for the apex", () => {
     stubPage("green.openfront.io", "/", "openfront.io");

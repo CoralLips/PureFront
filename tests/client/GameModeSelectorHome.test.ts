@@ -350,6 +350,29 @@ describe("standalone untimed quick play", () => {
     }
   });
 
+  it("cancels a cold start and ignores its result while a retry loads", async () => {
+    await mount(true);
+    let finish!: () => void;
+    let retry!: () => void;
+    vi.mocked(loadModal)
+      .mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)))
+      .mockReturnValueOnce(new Promise<void>((resolve) => (retry = resolve)));
+    const start = control("start");
+    start.click();
+    await selector.updateComplete;
+    expect(start.disabled).toBe(true);
+    document.dispatchEvent(new CustomEvent("leave-lobby"));
+    await selector.updateComplete;
+    expect(start.disabled).toBe(false);
+    start.click();
+    finish();
+    await selector.updateComplete;
+    expect(quick).not.toHaveBeenCalled();
+    expect(start.disabled).toBe(true);
+    retry();
+    await vi.waitFor(() => expect(quick).toHaveBeenCalledOnce());
+  });
+
   it("disables launching with an invalid username", async () => {
     await mount(true);
     window.dispatchEvent(

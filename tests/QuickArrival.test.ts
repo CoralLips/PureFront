@@ -9,9 +9,9 @@ import { Executor } from "@openfront/engine/execution/ExecutionManager";
 import { snapshotGameData } from "@openfront/engine/snapshot/GameSnapshot";
 import { encodeSnapshotValue } from "@openfront/engine/snapshot/SnapshotCodec";
 import { describe, expect, it } from "vitest";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { setup } from "./util/Setup";
 import { expectSnapshotRoundTrip, restoreTestGame } from "./util/Snapshot";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 const reserves = 600_000;
 const sent = 360_000;
@@ -27,7 +27,7 @@ async function field(terrain: "flat" | "wide" | "detour" | "road" = "flat") {
       new PlayerInfo("East", PlayerType.Nation, null, "player02"),
     ],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const west = game.player("player01");
@@ -187,7 +187,7 @@ describe("quick-play enemy point orders after arrival", () => {
     const restored = await restoreTestGame(
       encodeSnapshotValue(data),
       "plains",
-      UseRealAttackLogic,
+      QuickTroopFlowConfig,
     );
     const west = restored.player("player01");
     const start = west.numTilesOwned();

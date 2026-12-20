@@ -52,6 +52,18 @@ import { QuickPlayTacticalOverlayController } from "./QuickTacticalVisuals";
 import { loadAllSprites } from "./SpriteLoader";
 
 export function createRenderer(
+  ...args: Parameters<typeof mountRenderer>
+): GameRenderer {
+  try {
+    return mountRenderer(...args);
+  } catch (error) {
+    // The runner has no renderer to destroy if mounting fails midway.
+    resetInGameHudElements();
+    throw error;
+  }
+}
+
+function mountRenderer(
   inputEl: HTMLElement,
   game: GameView,
   eventBus: EventBus,
@@ -431,10 +443,17 @@ const IN_GAME_HUD_TAGS = [
 
 function resetInGameHudElements(): void {
   if (typeof document === "undefined") return;
-  const gameSettings = document.querySelector("#game-settings") as
-    | { close?: () => void }
-    | null;
-  gameSettings?.close?.();
+  const gameSettings =
+    document.querySelector<UserSettingModal>("#game-settings");
+  if (gameSettings) {
+    gameSettings.close();
+    // This dialog survives HUD replacement. Drop its references to the
+    // departing sidebar, map and WebGL view even if no new match starts.
+    gameSettings.uiState = undefined;
+    gameSettings.mapLayers = [];
+    gameSettings.onLayerVisibilityChange = null;
+    gameSettings.onLayerAlphaChange = null;
+  }
   for (const tag of IN_GAME_HUD_TAGS) {
     const el = document.querySelector(tag);
     if (!el || !el.parentElement) continue;

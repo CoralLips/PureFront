@@ -236,6 +236,24 @@ describe("SinglePlayerModal start", () => {
     });
   });
 
+  it("retires an inline quick start without closing the modal or cancelling its retry", async () => {
+    const { modal, events } = createModal();
+    const close = vi.spyOn(modal, "close");
+    document.documentElement.setAttribute("data-territory", "");
+    try {
+      const abandoned = modal.startQuickGame(GameMapType.Asia);
+      modal.cancelPendingStart();
+      expect(modal.starting).toBe(false);
+      const retry = modal.startQuickGame(GameMapType.China);
+      await Promise.all([abandoned, retry]);
+      expect(close).not.toHaveBeenCalled();
+      expect(events).toHaveLength(1);
+      expect(events[0].gameStartInfo!.config.gameMap).toBe(GameMapType.China);
+    } finally {
+      document.documentElement.removeAttribute("data-territory");
+    }
+  });
+
   it("shares loading, duplicate prevention and cancellation across all start paths", async () => {
     const { modal, events } = createModal();
     const overlay = new GameStartingModal();

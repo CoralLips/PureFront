@@ -514,10 +514,13 @@ export class GameModeSelector extends LitElement {
 
   private onJoinLobby = () => {
     this.joinSequence++;
+    this.launchingSolo = false;
     this.inLobby = true;
   };
 
   private onLeaveLobby = () => {
+    this.joinSequence++;
+    this.launchingSolo = false;
     this.inLobby = false;
     if (this.updateDeferred) {
       this.updateDeferred = false;
@@ -1349,6 +1352,9 @@ export class GameModeSelector extends LitElement {
     const sequence = ++this.joinSequence;
     this.launchingSolo = true;
     try {
+      // Register Back before the very first lazy import. The normal join
+      // takes over the same entry once the modal dispatches join-lobby.
+      document.dispatchEvent(new CustomEvent("quick-launch"));
       await loadModal("single-player-modal");
       // A newer join or another page supersedes this lazy load. A rejected
       // join may not emit leave-lobby; it must not prevent a new click.
@@ -1363,10 +1369,16 @@ export class GameModeSelector extends LitElement {
         this.quickDifficulty,
       );
     } catch (error) {
+      if (sequence !== this.joinSequence) return;
       console.error("Could not start quick play", error);
       showToast(translateText("quick_play.failed"), "red");
     } finally {
-      this.launchingSolo = false;
+      // No join or Back consumed this attempt (failed import or early return).
+      // A stale attempt must never clear a newer launch's busy state.
+      if (sequence === this.joinSequence) {
+        this.launchingSolo = false;
+        document.dispatchEvent(new CustomEvent("leave-lobby"));
+      }
     }
   }
 

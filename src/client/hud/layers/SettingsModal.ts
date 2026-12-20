@@ -18,6 +18,7 @@ import {
   AlternateViewEvent,
   ToggleRenderDebugGuiEvent,
 } from "../../InputHandler";
+import { QuickExitRequest } from "../../LobbyEvents";
 import { type SavedGameError, uploadSavedGame } from "../../SavedGamesApi";
 import { lastUserMeResponse } from "../../UserMeBroadcast";
 import type { UserSettingModal } from "../../UserSettingModal";
@@ -133,6 +134,11 @@ export class SettingsModal extends LitElement implements Controller {
 
   private handleKeyDown = (event: KeyboardEvent) => {
     if (this.isVisible && event.key === "Escape") {
+      if (
+        this.game?.quickPlay &&
+        document.querySelector("body > confirm-dialog")
+      )
+        return;
       this.closeModal();
     }
   };
@@ -309,10 +315,8 @@ export class SettingsModal extends LitElement implements Controller {
 
   private onExitButtonClick() {
     if (this.game?.quickPlay) {
-      this.closeModal({ keepPause: true });
-      document.dispatchEvent(
-        new CustomEvent("leave-lobby", { bubbles: true, composed: true }),
-      );
+      // Keep the menu and its pause underneath the exit confirmation.
+      this.eventBus.emit(new QuickExitRequest());
       return;
     }
     // redirect to the home page

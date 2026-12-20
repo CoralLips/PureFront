@@ -12,7 +12,10 @@ import { isDesktopShell } from "../../DesktopShell";
 import { gamePortal } from "../../GamePortal";
 import { showInGameAlert, showInGameConfirm } from "../../InGameModal";
 import { TogglePauseIntentEvent } from "../../InputHandler";
-import { QuickResultVisibilityEvent } from "../../LobbyEvents";
+import {
+  QuickExitRequest,
+  QuickResultVisibilityEvent,
+} from "../../LobbyEvents";
 import { canRestartSolo, restartSolo } from "../../SoloRematch";
 import { PauseGameIntentEvent, SendWinnerEvent } from "../../Transport";
 import type { UserSettingModal } from "../../UserSettingModal";
@@ -116,6 +119,15 @@ export class GameRightSidebar extends LitElement implements Controller {
     this.eventBus.on(QuickResultVisibilityEvent, ({ visible }) => {
       this.showingQuickResult = visible;
     });
+    if (this.game.quickPlay) {
+      this.eventBus.on(QuickExitRequest, (request) => {
+        // The results screen can leave immediately. During a confirmation
+        // even a second Back belongs to this dialog.
+        if (this.showingQuickResult && !this.confirmingLeave) return;
+        request.handled = true;
+        void this.leaveGame("exit", true);
+      });
+    }
     this.eventBus.on(TogglePauseIntentEvent, () => {
       const isReplayOrSingleplayer =
         this._isSinglePlayer || this.game?.config()?.isReplay();
@@ -272,8 +284,9 @@ export class GameRightSidebar extends LitElement implements Controller {
     else gamePortal.gameplayStart();
   }
 
-  private async leaveGame(action: "retry" | "exit") {
-    if (this.confirmingLeave || this.quickDialogOpen) return;
+  private async leaveGame(action: "retry" | "exit", fromMenuOrBack = false) {
+    if (this.confirmingLeave || (!fromMenuOrBack && this.quickDialogOpen))
+      return;
     const retry = action === "retry";
     const needsConfirmation = retry
       ? !this.game.inSpawnPhase()
@@ -296,8 +309,11 @@ export class GameRightSidebar extends LitElement implements Controller {
       } finally {
         this.confirmingLeave = false;
         if (!confirmed && pauseForDialog) this.setPaused(false);
+        else if (!confirmed && this.game.quickPlay && this.isPaused) {
+          void gamePortal.gameplayStop();
+        }
       }
-      if (!confirmed) return;
+      if (!confirmed || !this.isConnected) return;
     }
     if (retry) {
       restartSolo(this.game.config().gameConfig(), false, this.game.quickPlay);
@@ -366,10 +382,13 @@ export class GameRightSidebar extends LitElement implements Controller {
     const config = this.game.config();
     const gameConfig = config.gameConfig();
     const showRematch = canRestartSolo(gameConfig, config.isReplay());
-    // Make room for the leaderboard controls at the other edge on phones.
+    // Make room for the leaderboard controls at the other edge on phones while
+    // keeping generous touch targets for each icon button.
     const spacing = showRematch
-      ? "gap-3 px-3 max-[380px]:gap-1.5 max-[380px]:px-2 max-[380px]:text-sm"
-      : "gap-3 px-3";
+      ? "gap-1.5 px-2.5 sm:gap-3 sm:px-3 max-[360px]:gap-1 max-[360px]:px-2 max-[380px]:text-sm"
+      : "gap-2 px-2.5 sm:gap-3 sm:px-3";
+    const iconBtnClass =
+      "cursor-pointer inline-flex items-center justify-center min-w-[30px] min-h-[30px] -my-1 p-1 rounded active:bg-white/20 sm:min-w-0 sm:min-h-0 sm:my-0 sm:p-0 sm:active:bg-transparent";
     const maxTimerValue = gameConfig.maxTimerValue;
     const isEndTimerActive =
       maxTimerValue !== undefined &&
@@ -441,11 +460,11 @@ export class GameRightSidebar extends LitElement implements Controller {
         </div>
 
         <!-- Buttons -->
-        ${this.maybeRenderReplayButtons(showRematch)}
+        ${this.maybeRenderReplayButtons(showRematch, iconBtnClass)}
 
         <button
           type="button"
-          class="cursor-pointer"
+          class=${iconBtnClass}
           title=${translateText("main.settings")}
           @click=${this.onSettingsButtonClick}
         >
@@ -461,7 +480,7 @@ export class GameRightSidebar extends LitElement implements Controller {
           document.fullscreenEnabled && !this.hideFullscreenButton
             ? html`<button
                 type="button"
-                class="cursor-pointer"
+                class=${iconBtnClass}
                 title=${translateText(this.isFullscreen ? "fullscreen.exit" : "fullscreen.enter")}
                 @click=${this.onFullscreenButtonClick}
               >
@@ -481,7 +500,7 @@ export class GameRightSidebar extends LitElement implements Controller {
 
         <button
           type="button"
-          class="cursor-pointer"
+          class=${iconBtnClass}
           title=${translateText("win_modal.exit")}
           @click=${() => this.leaveGame("exit")}
         >
@@ -506,7 +525,7 @@ export class GameRightSidebar extends LitElement implements Controller {
     `;
   }
 
-  maybeRenderReplayButtons(showRematch: boolean) {
+  maybeRenderReplayButtons(showRematch: boolean, iconBtnClass: string) {
     const isReplayOrSingleplayer =
       this._isSinglePlayer || this.game?.config()?.isReplay();
     const showPauseButton =
@@ -522,7 +541,7 @@ export class GameRightSidebar extends LitElement implements Controller {
           ? html`
               <button
                 type="button"
-                class="cursor-pointer"
+                class=${iconBtnClass}
                 title=${translateText("replay_panel.game_speed")}
                 @click=${this.toggleReplayPanel}
               >
@@ -541,7 +560,7 @@ export class GameRightSidebar extends LitElement implements Controller {
           ? html`
               <button
                 type="button"
-                class="cursor-pointer"
+                class=${iconBtnClass}
                 title=${translateText(this.isPaused ? "quick_play.resume" : "quick_play.pause")}
                 @click=${this.onPauseButtonClick}
               >
@@ -560,7 +579,7 @@ export class GameRightSidebar extends LitElement implements Controller {
           ? html`
               <button
                 type="button"
-                class="cursor-pointer"
+                class=${iconBtnClass}
                 title=${translateText("quick_play.retry")}
                 @click=${() => this.leaveGame("retry")}
               >

@@ -49,6 +49,16 @@ describe("fetchCosmetics is bounded", () => {
     vi.restoreAllMocks();
   });
 
+  it("skips the catalog on static pages before resolving the API or caching a request", async () => {
+    vi.stubGlobal("BOOTSTRAP_CONFIG", { jwtAudience: "" });
+    await expect(fetchCosmetics()).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchCosmetics()).resolves.toMatchObject(catalog);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   // The defect this pins: the catalog request used to carry no signal at all,
   // so a connection that stalled rather than being refused (Steam offline
   // mode, a captive portal, a dead DNS server) never came back, and every

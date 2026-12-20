@@ -884,6 +884,12 @@ export function getSecondsUntilServerTimestamp(
  * re-resolves a /game/<id>) minus the origin-specific worker prefix.
  */
 export function reloadForUpdate(): void {
+  // An embedded archive has no deployment router. Its host owns the v
+  // parameter and may only serve the exact original document URL.
+  if (staticEntry()) {
+    window.location.replace(homeHref());
+    return;
+  }
   const url = new URL(window.location.href);
   const siteHost = ClientEnv.siteHost();
   if (siteHost !== undefined && url.host !== siteHost) {
@@ -937,6 +943,19 @@ export function currentPagePath(path: string): string {
   return commit === null ? path : `/v/${commit}${path}`;
 }
 
+// The static document captured its reloadable URL before the first history edit.
+function staticEntry(): string | undefined {
+  return typeof document === "undefined"
+    ? undefined
+    : document.documentElement.dataset.purefrontEntry;
+}
+
+export function pureFrontHomePath(query = ""): string {
+  const path = staticEntry() ?? currentPagePath("/");
+  if (!query) return path;
+  return path + (path.includes("?") ? "&" : "?") + query;
+}
+
 /**
  * Where "leave to the menu" navigations should land. On a deployment host
  * the local homepage may belong to a drained deployment whose public lobby
@@ -948,16 +967,6 @@ export function currentPagePath(path: string): string {
  * the same reason: "/" is version-free, so a player leaving to the menu
  * lands on `latest` rather than back on the build they were leaving.
  */
-export function pureFrontHomePath(): string {
-  if (
-    typeof document !== "undefined" &&
-    document.documentElement.dataset.purefrontBase
-  ) {
-    return document.documentElement.dataset.purefrontBase;
-  }
-  return currentPagePath("/");
-}
-
 export function homeHref(): string {
   const siteHost = ClientEnv.siteHost();
   if (siteHost !== undefined && window.location.host !== siteHost) {
@@ -967,13 +976,7 @@ export function homeHref(): string {
     typeof document !== "undefined" &&
     document.documentElement.hasAttribute("data-classic")
   ) {
-    return currentPagePath("/?classic");
+    return pureFrontHomePath("classic");
   }
-  if (
-    typeof document !== "undefined" &&
-    document.documentElement.dataset.purefrontBase
-  ) {
-    return document.documentElement.dataset.purefrontBase;
-  }
-  return "/";
+  return staticEntry() ?? "/";
 }

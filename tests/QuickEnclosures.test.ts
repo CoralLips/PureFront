@@ -5,8 +5,8 @@ import { AttackExecution } from "@openfront/engine/execution/AttackExecution";
 import { WinCheckExecution } from "@openfront/engine/execution/WinCheckExecution";
 import type { Game, Player } from "@openfront/engine/game/Game";
 import { describe, expect, it, vi } from "vitest";
+import { QuickTroopFlowConfig } from "./util/QuickBoard";
 import { playerInfo, setup } from "./util/Setup";
-import { UseRealAttackLogic } from "./util/TestConfig";
 
 async function board(quickPlay = true) {
   const game = await setup("plains");
@@ -44,7 +44,7 @@ async function siege(enemy: boolean, width = 10, height = 10) {
     { customAllianceDuration: 0, disabledUnits: Object.values(UnitType) },
     [],
     undefined,
-    UseRealAttackLogic,
+    QuickTroopFlowConfig,
   );
   game.config().quickPlay = true;
   const player = game.addPlayer(playerInfo("A", PlayerType.Human));
@@ -442,6 +442,9 @@ describe("quick land enclosures", () => {
         undefined,
         EngineConfig,
       );
+      // This tests the queued attack's next-tick enclosure charge with
+      // production spawn protection, which the test config disables.
+      game.config().flowV2 = false;
       game.config().quickPlay = true;
       const human = game.addPlayer(playerInfo("human", PlayerType.Human));
       const nation = game.addPlayer(playerInfo("nation", PlayerType.Nation));

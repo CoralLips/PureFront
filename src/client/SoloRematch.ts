@@ -12,7 +12,7 @@ import {
   quickMapFor,
   quickOpponentCount,
 } from "./utilities/GameConfigHelpers";
-import { currentPagePath, showToast, translateText } from "./Utils";
+import { pureFrontHomePath, showToast, translateText } from "./Utils";
 
 const key = "openfront.solo-rematch";
 const param = "solo-rematch";
@@ -86,10 +86,9 @@ export function restartSolo(
       JSON.stringify({ id, config: next, quickPlay }),
     );
     root.setAttribute("data-solo-rematch", "");
-    const baseTarget = root.dataset.purefrontBase
-      ? `${root.dataset.purefrontBase}?${quickPlay ? "" : "classic&"}${param}=${id}`
-      : currentPagePath(`/?${quickPlay ? "" : "classic&"}${param}=${id}`);
-    window.location.replace(baseTarget);
+    window.location.replace(
+      pureFrontHomePath(`${quickPlay ? "" : "classic&"}${param}=${id}`),
+    );
   } catch {
     clearRematchScreen();
     showToast(translateText("quick_play.failed"), "red");
@@ -110,16 +109,10 @@ export function consumeSoloRematch(): {
   url.searchParams.delete(param);
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
   try {
-    const onValidPath =
-      url.pathname === currentPagePath("/") ||
-      Boolean(document.documentElement.dataset.purefrontBase);
-    if (
-      !id ||
-      !onValidPath ||
-      url.hash ||
-      (url.search && url.search !== "?classic" && url.search !== "?classic=")
-    )
-      return null;
+    // After removing the one-shot id, only the entry URL and mode may remain.
+    const home = new URL(pureFrontHomePath(), url);
+    if (url.searchParams.has("classic")) home.searchParams.set("classic", "");
+    if (!id || url.href !== home.href) return null;
     const entry = JSON.parse(sessionStorage.getItem(key) ?? "null");
     if (
       entry?.id !== id ||

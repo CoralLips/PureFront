@@ -418,7 +418,7 @@ describe("InputHandler AutoUpgrade", () => {
       ]);
     });
 
-    test("long press, Shift+drag back to the origin, pinch, and cancel never attack or select ships", () => {
+    test("a stationary touch clicks on release, while Shift+drag, pinch and cancel suppress clicks", () => {
       const emit = vi.spyOn(eventBus, "emit");
       const down = () =>
         dispatchDomPointer(mockCanvas, "pointerdown", 10, 20, 1, "touch");
@@ -448,6 +448,7 @@ describe("InputHandler AutoUpgrade", () => {
       expect(mockCanvas.style.cursor).toBe("");
       expect(emit.mock.calls.map(([event]) => event.constructor)).toEqual([
         MouseDownEvent,
+        MouseUpEvent,
         MouseDownEvent,
         DragEvent,
         MouseDownEvent,
@@ -458,15 +459,15 @@ describe("InputHandler AutoUpgrade", () => {
       ]);
     });
 
-    describe("guard brush", () => {
+    describe("map gestures with a guard map", () => {
       const paint = vi.fn();
       const tap = vi.fn();
       const drag = vi.fn();
       const tileAt = (x: number) => (x >= 0 && x < 100 ? x : null);
       const down = (type = "mouse", x = 0) =>
         dispatchDomPointer(mockCanvas, "pointerdown", x, 20, 1, type);
-      const move = (x: number) =>
-        dispatchDomPointer(window, "pointermove", x, 20);
+      const move = (x: number, type = "mouse") =>
+        dispatchDomPointer(window, "pointermove", x, 20, 1, type);
       const up = (type = "mouse", x = 0) =>
         dispatchDomPointer(window, "pointerup", x, 20, 1, type);
       beforeEach(() => {
@@ -484,84 +485,61 @@ describe("InputHandler AutoUpgrade", () => {
       });
 
       test.each(["mouse", "touch"])(
-        "%s keeps a short tap and paints tile zero without any hold indicator",
+        "%s sends one click on release even after a long press on tile zero",
         (type) => {
           const indicator = vi.fn();
           eventBus.on(TouchLongPressStartEvent, indicator);
           down(type);
-          vi.advanceTimersByTime(399);
-          up(type);
-          expect(tap).toHaveBeenCalledOnce();
-          expect(paint).not.toHaveBeenCalled();
-          down(type);
-          vi.advanceTimersByTime(400);
-          expect(paint).toHaveBeenCalledExactlyOnceWith(0, "start");
-          expect(mockCanvas.childElementCount).toBe(0);
           vi.advanceTimersByTime(3000);
-          expect(paint).toHaveBeenCalledTimes(30);
+          expect(tap).not.toHaveBeenCalled();
           expect(mockCanvas.childElementCount).toBe(0);
           expect(mockCanvas.style.cursor).toBe("");
           expect(indicator).not.toHaveBeenCalled();
-          vi.advanceTimersByTime(900);
-          expect(paint).toHaveBeenCalledTimes(31);
-          move(50);
-          vi.advanceTimersByTime(100);
-          expect(paint).toHaveBeenLastCalledWith(50, "move");
-          up(type, 50);
-          vi.advanceTimersByTime(2000);
-          expect(paint).toHaveBeenCalledTimes(32);
-          expect(tap).toHaveBeenCalledOnce();
+          up(type);
+          expect(tap).toHaveBeenCalledExactlyOnceWith(new MouseUpEvent(0, 20));
+          expect(paint).not.toHaveBeenCalled();
           expect(drag).not.toHaveBeenCalled();
         },
       );
 
-      test("samples the latest tile, breaks off land even between samples, and flushes a new endpoint", () => {
-        down();
-        vi.advanceTimersByTime(400);
-        move(10);
-        move(20);
-        expect(paint).toHaveBeenCalledOnce();
-        vi.advanceTimersByTime(100);
-        move(101);
-        move(40);
-        vi.advanceTimersByTime(100);
-        move(101);
-        vi.advanceTimersByTime(500);
-        up("mouse", 55);
-        expect(paint.mock.calls).toEqual([
-          [0, "start"],
-          [20, "move"],
-          [40, "resume"],
-          [55, "resume"],
-        ]);
-        expect(tap).not.toHaveBeenCalled();
-        expect(drag).not.toHaveBeenCalled();
-      });
+      test.each(["mouse", "touch"])(
+        "%s pans after a long press even when crossing the edge of owned land",
+        (type) => {
+          down(type);
+          vi.advanceTimersByTime(1000);
+          move(101, type);
+          move(40, type);
+          up(type, 40);
+          expect(drag.mock.calls).toEqual([
+            [new DragEvent(101, 0)],
+            [new DragEvent(-61, 0)],
+          ]);
+          expect(tap).not.toHaveBeenCalled();
+          expect(paint).not.toHaveBeenCalled();
+        },
+      );
 
-      test("checks a newly opened dialog before committing a pending hold", () => {
-        let open = false;
+      test("a press begun in a dialog stays suppressed after the dialog closes", () => {
+        let open = true;
         inputHandler.uiState.quickDialogOpen = () => open;
         down();
-        vi.advanceTimersByTime(399);
-        open = true;
-        vi.advanceTimersByTime(1);
+        open = false;
         up();
         expect(paint).not.toHaveBeenCalled();
         expect(tap).not.toHaveBeenCalled();
-        open = false;
         down();
         up();
         expect(tap).toHaveBeenCalledOnce();
       });
 
-      test("jitter before a guard hold updates the brush origin without panning", () => {
+      test("mouse jitter keeps the release point as the click without panning", () => {
         down();
         move(4);
         vi.advanceTimersByTime(400);
         up("mouse", 4);
-        expect(paint).toHaveBeenCalledExactlyOnceWith(4, "start");
+        expect(tap).toHaveBeenCalledExactlyOnceWith(new MouseUpEvent(4, 20));
+        expect(paint).not.toHaveBeenCalled();
         expect(drag).not.toHaveBeenCalled();
-        expect(tap).not.toHaveBeenCalled();
       });
 
       test.each([0, 2])(
@@ -612,12 +590,12 @@ describe("InputHandler AutoUpgrade", () => {
         expect(drag).toHaveBeenCalledTimes(3);
       });
 
-      test("a touch starting outside cannot arm a guard hold by moving onto land", () => {
+      test("a touch dragged onto owned land still pans without painting or clicking", () => {
         down("touch", 101);
-        dispatchDomPointer(window, "pointermove", 99, 20, 1, "touch");
-        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(-2, 0));
+        move(91, "touch");
+        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(-10, 0));
         vi.advanceTimersByTime(900);
-        up("touch", 99);
+        up("touch", 91);
         expect(paint).not.toHaveBeenCalled();
         expect(tap).not.toHaveBeenCalled();
       });
@@ -632,19 +610,25 @@ describe("InputHandler AutoUpgrade", () => {
           dispatchDomPointer(toast, "pointerdown", 10, 20, 1, "touch");
           vi.advanceTimersByTime(1000);
           dispatchDomPointer(toast, "pointerup", 10, 20, 1, "touch");
-          expect(tap).toHaveBeenCalledOnce();
+          expect(tap.mock.calls).toEqual([
+            [new MouseUpEvent(10, 20)],
+            [new MouseUpEvent(10, 20)],
+          ]);
           expect(paint).not.toHaveBeenCalled();
         } finally {
           toast.remove();
         }
       });
 
-      test("wheel zoom cancels a pending hold and a hidden page cancels an active one", () => {
+      test("wheel zoom works during a pan and hiding the page cancels the next press", () => {
+        const zoom = vi.fn();
+        eventBus.on(ZoomEvent, zoom);
         down();
-        mockCanvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
-        vi.advanceTimersByTime(500);
+        move(20);
+        wheel({ deltaY: 100 });
         up();
-        expect(paint).not.toHaveBeenCalled();
+        expect(zoom).toHaveBeenCalledExactlyOnceWith(new ZoomEvent(0, 0, 100));
+        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(20, 0));
         down();
         vi.advanceTimersByTime(400);
         const hidden = vi
@@ -657,11 +641,11 @@ describe("InputHandler AutoUpgrade", () => {
         }
         vi.advanceTimersByTime(500);
         up();
-        expect(paint).toHaveBeenCalledOnce();
+        expect(paint).not.toHaveBeenCalled();
         expect(tap).not.toHaveBeenCalled();
       });
 
-      test("trackpad zoom interrupts painting without losing subsequent pinch deltas", () => {
+      test("trackpad zoom preserves subsequent pinch deltas during a pan", () => {
         const zoom = vi.fn();
         eventBus.on(ZoomEvent, zoom);
         const gesture = (type: string, scale: number) =>
@@ -670,6 +654,7 @@ describe("InputHandler AutoUpgrade", () => {
           );
         down();
         vi.advanceTimersByTime(400);
+        move(20);
         gesture("gesturestart", 1);
         gesture("gesturechange", 1.1);
         gesture("gesturechange", 1.2);
@@ -677,54 +662,31 @@ describe("InputHandler AutoUpgrade", () => {
         vi.advanceTimersByTime(500);
         up();
         expect(zoom).toHaveBeenCalledTimes(2);
-        expect(paint).toHaveBeenCalledOnce();
-        expect(tap).not.toHaveBeenCalled();
-      });
-
-      test("rechecks ownership at recognition and on stationary samples", () => {
-        let owned = true;
-        inputHandler.initialize({ tileAt: () => (owned ? 0 : null), paint });
-        down();
-        owned = false;
-        vi.advanceTimersByTime(500);
-        up();
+        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(20, 0));
         expect(paint).not.toHaveBeenCalled();
         expect(tap).not.toHaveBeenCalled();
-        owned = true;
-        down();
-        vi.advanceTimersByTime(400);
-        owned = false;
-        vi.advanceTimersByTime(500);
-        owned = true;
-        vi.advanceTimersByTime(100);
-        up();
-        expect(paint.mock.calls).toEqual([
-          [0, "start"],
-          [0, "resume"],
-        ]);
       });
 
       test.each([200, 500])(
-        "a pinch at %ims cancels the hold and still zooms",
+        "a pinch at %ims zooms without painting or clicking",
         (delay) => {
           const zoom = vi.fn();
           eventBus.on(ZoomEvent, zoom);
           down("touch");
           vi.advanceTimersByTime(delay);
-          const count = paint.mock.calls.length;
           dispatchDomPointer(mockCanvas, "pointerdown", 10, 20, 2, "touch");
           dispatchDomPointer(window, "pointermove", 30, 20, 2, "touch");
           vi.advanceTimersByTime(1000);
           up("touch");
           dispatchDomPointer(window, "pointerup", 30, 20, 2, "touch");
           expect(zoom).toHaveBeenCalledOnce();
-          expect(paint).toHaveBeenCalledTimes(count);
+          expect(paint).not.toHaveBeenCalled();
           expect(tap).not.toHaveBeenCalled();
         },
       );
 
       test.each(["cancel", "blur", "pause", "result", "escape", "destroy"])(
-        "%s drops the active stroke without a final order or click",
+        "%s cancels the press even when the pointer is released in place",
         (reason) => {
           down();
           vi.advanceTimersByTime(400);
@@ -744,14 +706,14 @@ describe("InputHandler AutoUpgrade", () => {
               new KeyboardEvent("keydown", { code: "Escape" }),
             );
           if (reason === "destroy") inputHandler.destroy();
-          up("mouse", 45);
+          up();
           vi.advanceTimersByTime(1000);
-          expect(paint).toHaveBeenCalledExactlyOnceWith(0, "start");
+          expect(paint).not.toHaveBeenCalled();
           expect(tap).not.toHaveBeenCalled();
         },
       );
 
-      test("double-click own land immediately starts a quick fortified stroke without panning", () => {
+      test("double-clicking owned land sends two ordinary clicks at their release points", () => {
         down("mouse", 10);
         vi.advanceTimersByTime(80);
         up("mouse", 10);
@@ -760,33 +722,31 @@ describe("InputHandler AutoUpgrade", () => {
 
         vi.advanceTimersByTime(150);
         down("mouse", 12);
-        expect(paint).toHaveBeenCalledExactlyOnceWith(12, "quick");
-
-        up("mouse", 12);
         expect(tap).toHaveBeenCalledOnce();
+        up("mouse", 12);
+        expect(tap.mock.calls).toEqual([
+          [new MouseUpEvent(10, 20)],
+          [new MouseUpEvent(12, 20)],
+        ]);
+        expect(paint).not.toHaveBeenCalled();
         expect(drag).not.toHaveBeenCalled();
       });
 
-      test("double-click and drag paints a continuous defense line immediately", () => {
+      test("dragging on the second press pans and only the first click is sent", () => {
         down("mouse", 10);
         vi.advanceTimersByTime(60);
         up("mouse", 10);
 
         vi.advanceTimersByTime(120);
         down("mouse", 10);
-        expect(paint).toHaveBeenCalledExactlyOnceWith(10, "quick");
 
         move(35);
         vi.advanceTimersByTime(100);
         up("mouse", 50);
 
-        expect(paint.mock.calls).toEqual([
-          [10, "quick"],
-          [35, "move"],
-          [50, "move"],
-        ]);
-        expect(drag).not.toHaveBeenCalled();
-        expect(tap).toHaveBeenCalledOnce();
+        expect(paint).not.toHaveBeenCalled();
+        expect(drag).toHaveBeenCalledExactlyOnceWith(new DragEvent(25, 0));
+        expect(tap).toHaveBeenCalledExactlyOnceWith(new MouseUpEvent(10, 20));
       });
 
       test("double-click outside own land emits normal taps and never paints", () => {

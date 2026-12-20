@@ -25,7 +25,6 @@ import {
   PlayerEffect,
   PlayerPattern,
 } from "@openfront/shared/WireSchemas";
-import { hasApiBackend } from "./ApiBase";
 import {
   changeSubscriptionTier,
   getApiBase,
@@ -879,7 +878,14 @@ export function cosmeticsJsonUrl(): string {
 }
 
 export async function fetchCosmetics(): Promise<Cosmetics | null> {
-  if (isLanMode() || !hasApiBackend()) return null;
+  // The static build explicitly sets an empty audience. Keep all other
+  // configuration/URL resolution inside the guarded request below.
+  if (
+    isLanMode() ||
+    (typeof window !== "undefined" &&
+      window.BOOTSTRAP_CONFIG?.jwtAudience === "")
+  )
+    return null;
   if (__cosmetics !== null) {
     return __cosmetics;
   }

@@ -10,7 +10,10 @@ import {
   ReplaySpeedChangeEvent,
   TogglePauseIntentEvent,
 } from "../../src/client/InputHandler";
-import { QuickResultVisibilityEvent } from "../../src/client/LobbyEvents";
+import {
+  QuickExitRequest,
+  QuickResultVisibilityEvent,
+} from "../../src/client/LobbyEvents";
 import { restartSolo } from "../../src/client/SoloRematch";
 import { PauseGameIntentEvent } from "../../src/client/Transport";
 import "../../src/client/UserSettingModal";
@@ -196,13 +199,11 @@ describe("quick game dialogs", () => {
       open.click();
       pressPause();
       await menu.updateComplete;
-      menu.querySelector<HTMLButtonElement>("[data-open-settings]")!.click();
-      expect(settings.isOpen()).toBe(true);
-      pressPause();
-      settings.close();
+      expect(menu.querySelector("[data-quick-settings]")).not.toBeNull();
       expect(menu.open).toBe(true);
       pressPause();
-      menu.closeModal();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(menu.open).toBe(false);
       expect(pauses).toEqual(paused ? [] : [true, false]);
       pressPause();
       expect(pauses[pauses.length - 1]).toBe(!paused);
@@ -237,6 +238,55 @@ describe("quick game dialogs", () => {
       expect(restartSolo).not.toHaveBeenCalled();
       el.eventBus.emit(new TogglePauseIntentEvent());
       expect(pauses[pauses.length - 1]).toBe(!paused);
+    },
+  );
+
+  it.each([false, true])(
+    "shares one paused exit confirmation between Back, settings and the sidebar (paused=%s)",
+    async (paused) => {
+      const el = await mount(paused, { quickPlay: true });
+      const menu = document.createElement("settings-modal") as SettingsModal;
+      menu.game = el.game;
+      menu.eventBus = el.eventBus;
+      menu.init();
+      document.body.append(menu);
+      const pauses = trackPauses(el);
+      const leave = vi.fn();
+      document.addEventListener("leave-lobby", leave);
+      try {
+        el.querySelector<HTMLButtonElement>('[title="main.settings"]')!.click();
+        await menu.updateComplete;
+        menu.querySelector<HTMLButtonElement>("[data-quick-exit]")!.click();
+        expect(leave).not.toHaveBeenCalled();
+        el.eventBus.emit(new QuickExitRequest());
+        expect(document.querySelectorAll("confirm-dialog")).toHaveLength(1);
+        document
+          .querySelector("confirm-dialog")!
+          .dispatchEvent(new Event("cancel"));
+        await el.updateComplete;
+        expect(menu.open).toBe(true);
+        expect(pauses).toEqual(paused ? [] : [true]);
+        menu.closeModal();
+        expect(pauses).toEqual(paused ? [] : [true, false]);
+        pauses.length = 0;
+        const back = new QuickExitRequest();
+        el.eventBus.emit(back);
+        expect(back.handled).toBe(true);
+        el.eventBus.emit(new QuickExitRequest());
+        el.querySelector<HTMLButtonElement>(
+          '[title="win_modal.exit"]',
+        )!.click();
+        expect(document.querySelectorAll("confirm-dialog")).toHaveLength(1);
+        expect(pauses).toEqual(paused ? [] : [true]);
+        document
+          .querySelector("confirm-dialog")!
+          .dispatchEvent(new Event("confirm"));
+        await el.updateComplete;
+        expect(leave).toHaveBeenCalledTimes(1);
+        expect(document.querySelector("confirm-dialog")).toBeNull();
+      } finally {
+        document.removeEventListener("leave-lobby", leave);
+      }
     },
   );
 

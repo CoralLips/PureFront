@@ -26,3 +26,9 @@ export class SendSpectateEvent implements GameEvent {
 export class QuickResultVisibilityEvent implements GameEvent {
   constructor(public readonly visible: boolean) {}
 }
+
+// Sent on the current match bus only. Before the HUD mounts, Back can
+// cancel loading directly without waiting for a confirmation listener.
+export class QuickExitRequest implements GameEvent {
+  handled = false;
+}
