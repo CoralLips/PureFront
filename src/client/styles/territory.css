@@ -476,7 +476,28 @@ territory-preview canvas {
   border-color: #4b7da1;
 }
 .territory-guide-body {
-  padding: 14px 16px 16px;
+  padding: 14px 16px 14px;
+}
+.territory-guide-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid #20394f;
+  font-size: 11px;
+  color: #7ea3be;
+}
+.territory-guide-foot a {
+  color: #74caff;
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.territory-guide-foot a:hover {
+  color: #bce8ff;
+  text-decoration: underline;
 }
 .quick-mechanics-list {
   display: flex;

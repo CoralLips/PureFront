@@ -1,153 +1,73 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="proprietary/images/OpenFrontLogoDark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="proprietary/images/OpenFrontLogo.svg">
-    <img src="proprietary/images/OpenFrontLogo.svg" alt="OpenFrontIO Logo" width="300">
-  </picture>
+  <img src="docs/purefront-mark.svg" alt="PureFront · 极简战线" width="72" height="72" />
 </p>
 
-[OpenFront.io](https://openfront.io/) is an online real-time strategy game focused on territorial control and alliance building. Players compete to expand their territory, build structures, and form strategic alliances in various maps based on real-world geography.
+<h1 align="center">PureFront · 极简战线</h1>
 
-![CI](https://github.com/openfrontio/OpenFrontIO/actions/workflows/ci.yml/badge.svg)
-[![Crowdin](https://badges.crowdin.net/openfront-mls/localized.svg)](https://crowdin.com/project/openfront-mls)
+<p align="center">
+  <strong>极简实时像素领土策略 · Minimalist Spatial-Flow Territory Strategy</strong>
+</p>
 
-## 🌟 Features
+<p align="center">
+  基于 <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> 深度魔改的纯前端极简分支：去掉繁杂建筑/核弹/外交外设，重写了一套真正的<strong>空间兵力流战斗内核</strong>，让兵力像流体一样集结、合围、断流与吞并。
+</p>
 
-- **Real-time Strategy Gameplay**: Expand your territory and engage in strategic battles
-- **Alliance System**: Form alliances with other players for mutual defense
-- **Multiple Maps**: Play across various geographical regions including Europe, Asia, Africa, and more
-- **Resource Management**: Balance your expansion with defensive capabilities
-- **Cross-platform**: Play in any modern web browser
+<p align="center">
+  An unofficial minimalist fork of <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> featuring a rewritten <strong>spatial troop-flow combat engine</strong> — click to rally continuous defensive ridges, focus breakthroughs, sever supply lines, and swallow 360° encircled pockets.
+</p>
 
-## 📋 Prerequisites
+---
 
-- [Node.js](https://nodejs.org/) v24.15.0 or newer in the Node 24 release line
-- [npm](https://www.npmjs.com/) v12.1.0 or newer in the npm 12 release line
-- A modern web browser (Chrome, Firefox, Edge, etc.)
+## 核心玩法改动 / What's Different
 
-Node.js may bundle an older npm version. Upgrade it before installing project dependencies:
+| 机制 / Mechanic | 说明（中文） | Description (EN) |
+|---|---|---|
+| **空间兵力流 (`FlowV3`)** | 兵力真实分布在地图上，不再全图共享；陆路被切断即自然断流，局部多打少立竿见影。 | Troops live spatially on the map instead of a global pool; severing land links cuts off reinforcements immediately. |
+| **单击连片集结** | 单击自家领土即可集结重兵，多点点击通过连续场平滑融合为整片防线，带 **4×4 正交盾格** 视觉提示。 | Single-click own land to rally; nearby clicks fuse seamlessly into a continuous fortified ridge rendered with a crisp **4×4 orthogonal shield grid**. |
+| **引力集中突破** | 自由调节 `0%–100%` 集中度：低集中均匀平推，高集中产生引力聚拢，精准撕开口子或双翼绕后。 | Tune attack focus (`0%–100%`) from even frontline sweeps to sharp gravity-pulled breakthroughs and two-wing pincers. |
+| **断流虚弱 & 360° 吞并** | 切断敌军陆路后孤立区呈现 **45° 发白斜纹** 虚弱提示；360° 完全围死且兵力充足时瞬间整块吞并。 | Cut-off enemy pockets display subtle **45° pale diagonal hatching** relative to your strength; fully enclosing a pocket 360° with enough troops swallows it whole. |
+| **纯静态零后端 + 双语** | 16 张精选地图 + 中英文一键免刷新秒切（首页 & 局内），纯浏览器本地 Worker 运行，开箱即玩。 | 16 curated maps, instant `中 / EN` switching (home & in-game), 100% client-side Web Worker execution with zero backend required. |
 
-```bash
-npm install --global --ignore-scripts npm@12.1.0
-```
+---
 
-## 🚀 Installation
+## 操作速查 / Controls
 
-1. **Clone the repository**
+- **左键点空地 / 敌方** (`Click`): 扩张空地或进攻敌方领土
+- **单击自家领土** (`Click own land`): 集结重兵防线（多点自动连片）
+- **`Shift + 滚轮`** (`Shift + Wheel`): 调节下次出兵比例
+- **`Ctrl + 滚轮`** (`Ctrl + Wheel`): 调节进攻集中度（每格 20%）
+- **`空格 / , .`** (`Space / , .`): 暂停与调节对局倍速
+- **滚轮 / 拖动** (`Wheel / Drag`): 缩放与平移地图
 
-   ```bash
-   git clone https://github.com/openfrontio/OpenFrontIO.git
-   cd OpenFrontIO
-   ```
+---
 
-2. **Install dependencies**
+## 本地运行与纯静态打包 / Development & Static Build
 
-   ```bash
-   npm run inst
-   ```
-
-   Do NOT use `npm install` nor `npm i` for project dependencies. Use `npm run inst`; it runs the safer `npm ci --ignore-scripts` to install exactly the versions in `package-lock.json` without running lifecycle scripts.
-
-   The repository also rejects dependency releases less than seven days old and dependencies sourced from Git, remote URLs, local tarballs, or directories. Wait until a new release passes the seven-day window before updating it; security exceptions require explicit maintainer review.
-
-## 🎮 Running the Game
-
-### Development Mode
-
-Run both the client and server in development mode with live reloading:
+Requires Node.js 24 (`npm >= 12`).
 
 ```bash
-npm run dev
-```
+# Install exact dependencies / 安装依赖
+npm run inst
 
-This will:
-
-- Start the webpack dev server for the client
-- Launch the game server with development settings
-- Open the game in your default browser (to disable this behavior, set `SKIP_BROWSER_OPEN=true` in your environment)
-
-### LAN multiplayer
-
-On Windows, double-click `start-lan.cmd` (checks Node/npm and installs missing
-dependencies on first launch), or run `npm run lan` on the host computer.
-Friends on the same local network
-open the address shown in the console or on the home page, choose nicknames,
-and join a room. The host must keep the server running. LAN mode uses local
-guest identities and does not need the official account or matchmaking API.
-Normal `npm run dev` and production modes keep their existing behavior.
-See [the LAN guide](docs/LAN.md) for setup and verification.
-
-### Client Only
-
-To run just the client with hot reloading:
-
-```bash
+# Local dev server (http://localhost:9000/) / 本地开发
 npm run start:client
+
+# Pure-static production bundle (dist-purefront/, ~74 MB, 575 files, zero backend)
+# 打纯静态发布包（可直接拖入 Cloudflare Pages / Vercel）
+npm run build:purefront
+
+# Build + package POSIX zip for itch.io HTML5 embed (dist-purefront-itch.zip, ~23 MB)
+# 一键打出 itch.io HTML5 直玩 zip 包
+npm run build:itch
 ```
 
-### Server Only
+Core spatial-flow engine source lives in [`packages/engine/src/flow/`](packages/engine/src/flow/).
 
-To run just the server with development settings:
+---
 
-```bash
-npm run start:server-dev
-```
+## 致谢与协议 / Credits & Licensing
 
-### Connecting to staging or production backends
-
-Sometimes it's useful to connect to production servers when replaying a game, testing user profiles, purchases, or login flow.
-
-> To replay a production game, make sure you're on the same commit that the game you want to replay was executed on, you can find the `gitCommit` value via `https://api.openfront.io/game/[gameId]`.
-> Unfinished games cannot be replayed on localhost.
-
-To connect to staging api servers:
-
-```bash
-npm run dev:staging
-```
-
-To connect to production api servers:
-
-```bash
-npm run dev:prod
-```
-
-## 🛠️ Development Tools
-
-- **Format code**:
-
-  ```bash
-  npm run format
-  ```
-
-- **Lint code with Oxlint**:
-
-  ```bash
-  npm run lint
-  ```
-
-- **Lint and fix code with Oxlint**:
-
-  ```bash
-  npm run lint:fix
-  ```
-
-- **Testing**
-  ```bash
-  npm test
-  ```
-
-## 🏗️ Project Structure
-
-- `/src/client` - Frontend game client
-- `/src/server` - Backend game server
-- `/packages/engine` - Deterministic game simulation (`@openfront/engine`)
-- `/packages/engine-api` - The engine's contract: types, schemas, game updates and the worker protocol (`@openfront/engine-api`)
-- `/packages/engine-lib` - Engine code also used outside the engine: map grid, rules, helpers (`@openfront/engine-lib`)
-- `/packages/shared` - Code shared by client and server: wire schemas, env, asset URLs (`@openfront/shared`)
-- `/packages/zbin` - Compact binary wire format for zod schemas (self-contained, zod-only)
-- `/resources` - Static assets (images, maps, etc.)
-
-## 🤝 Contributing
-
-Contributions and translations are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow, the approved-issue process, project governance, and translation info.
+- **PureFront** is an **unofficial, independent derivative work** based on [OpenFrontIO](https://github.com/openfrontio/OpenFrontIO) and is not affiliated with or endorsed by OpenFront Inc.
+- **Source Code**: Licensed under **GNU AGPL v3.0** (with upstream Section 7 attribution terms preserved) — see [`LICENSE`](LICENSE) and [`LICENSING.md`](LICENSING.md).
+- **Open Assets (`/resources`)**: Licensed under **Creative Commons BY-SA 4.0** — see [`LICENSE-ASSETS`](LICENSE-ASSETS).
+- **Proprietary Assets Excluded**: All upstream `proprietary/` files (OpenFront logos, fonts, and music tracks) have been removed from this repository and are never included in `dist-purefront/` builds.

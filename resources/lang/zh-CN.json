@@ -82,7 +82,8 @@
     "mech_cutoff_title": "断流虚弱",
     "mech_cutoff_desc": "切断敌军陆路即断补给，斜纹区极易击穿。",
     "mech_swallow_title": "合围吞并",
-    "mech_swallow_desc": "360° 围死敌军且兵力充足时直接整块吞并。"
+    "mech_swallow_desc": "360° 围死敌军且兵力充足时直接整块吞并。",
+    "guide_oss_note": "开源项目（AGPL-3.0）· 基于 OpenFrontIO 魔改"
   },
   "room_list": {
     "waiting": "等待房主开始",

@@ -2181,7 +2181,8 @@
     "mech_cutoff_title": "Cut supply",
     "mech_cutoff_desc": "Sever rival land links; striped pockets fold fast.",
     "mech_swallow_title": "Encircle & swallow",
-    "mech_swallow_desc": "Enclose a pocket 360° with enough troops to swallow it whole."
+    "mech_swallow_desc": "Enclose a pocket 360° with enough troops to swallow it whole.",
+    "guide_oss_note": "Open-source (AGPL-3.0) · Modded from OpenFrontIO"
   },
   "radial_menu": {
     "delete_unit_description": "Click to delete the nearest unit",

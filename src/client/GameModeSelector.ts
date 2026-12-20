@@ -1046,6 +1046,16 @@ export class GameModeSelector extends LitElement {
                 </div>
                 <div class="territory-guide-body">
                   ${renderQuickMechanicsList()}
+                  <div class="territory-guide-foot">
+                    <span>${translateText("quick_play.guide_oss_note")}</span>
+                    <a
+                      href="https://github.com/CoralLips/PureFront"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      GitHub ↗
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>`
