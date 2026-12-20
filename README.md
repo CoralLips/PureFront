@@ -1,73 +1,75 @@
 <p align="center">
-  <img src="docs/purefront-mark.svg" alt="PureFront · 极简战线" width="72" height="72" />
+  <img src="docs/purefront-mark.svg" alt="PureFront" width="72" height="72" />
 </p>
 
-<h1 align="center">PureFront · 极简战线</h1>
+<h1 align="center">PureFront</h1>
 
 <p align="center">
-  <strong>极简实时像素领土策略 · Minimalist Spatial-Flow Territory Strategy</strong>
-</p>
-
-<p align="center">
-  基于 <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> 深度魔改的纯前端极简分支：去掉繁杂建筑/核弹/外交外设，重写了一套真正的<strong>空间兵力流战斗内核</strong>，让兵力像流体一样集结、合围、断流与吞并。
+  <strong>Minimalist Spatial-Flow Territory Strategy</strong>
 </p>
 
 <p align="center">
-  An unofficial minimalist fork of <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> featuring a rewritten <strong>spatial troop-flow combat engine</strong> — click to rally continuous defensive ridges, focus breakthroughs, sever supply lines, and swallow 360° encircled pockets.
+  <a href="./README.md"><img src="https://img.shields.io/badge/Language-English-1fa7f0?style=for-the-badge" alt="English" /></a>
+  <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-182738?style=for-the-badge" alt="简体中文" /></a>
+</p>
+
+<p align="center">
+  An unofficial minimalist fork of <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> stripped down to pure territory strategy — no buildings, nukes, or diplomacy menus — powered by a rewritten <strong>spatial troop-flow combat engine</strong> where armies rally, focus, sever supply lines, and swallow encircled pockets like fluid.
 </p>
 
 ---
 
-## 核心玩法改动 / What's Different
+## What's Different
 
-| 机制 / Mechanic | 说明（中文） | Description (EN) |
-|---|---|---|
-| **空间兵力流 (`FlowV3`)** | 兵力真实分布在地图上，不再全图共享；陆路被切断即自然断流，局部多打少立竿见影。 | Troops live spatially on the map instead of a global pool; severing land links cuts off reinforcements immediately. |
-| **单击连片集结** | 单击自家领土即可集结重兵，多点点击通过连续场平滑融合为整片防线，带 **4×4 正交盾格** 视觉提示。 | Single-click own land to rally; nearby clicks fuse seamlessly into a continuous fortified ridge rendered with a crisp **4×4 orthogonal shield grid**. |
-| **引力集中突破** | 自由调节 `0%–100%` 集中度：低集中均匀平推，高集中产生引力聚拢，精准撕开口子或双翼绕后。 | Tune attack focus (`0%–100%`) from even frontline sweeps to sharp gravity-pulled breakthroughs and two-wing pincers. |
-| **断流虚弱 & 360° 吞并** | 切断敌军陆路后孤立区呈现 **45° 发白斜纹** 虚弱提示；360° 完全围死且兵力充足时瞬间整块吞并。 | Cut-off enemy pockets display subtle **45° pale diagonal hatching** relative to your strength; fully enclosing a pocket 360° with enough troops swallows it whole. |
-| **纯静态零后端 + 双语** | 16 张精选地图 + 中英文一键免刷新秒切（首页 & 局内），纯浏览器本地 Worker 运行，开箱即玩。 | 16 curated maps, instant `中 / EN` switching (home & in-game), 100% client-side Web Worker execution with zero backend required. |
-
----
-
-## 操作速查 / Controls
-
-- **左键点空地 / 敌方** (`Click`): 扩张空地或进攻敌方领土
-- **单击自家领土** (`Click own land`): 集结重兵防线（多点自动连片）
-- **`Shift + 滚轮`** (`Shift + Wheel`): 调节下次出兵比例
-- **`Ctrl + 滚轮`** (`Ctrl + Wheel`): 调节进攻集中度（每格 20%）
-- **`空格 / , .`** (`Space / , .`): 暂停与调节对局倍速
-- **滚轮 / 拖动** (`Wheel / Drag`): 缩放与平移地图
+| Mechanic | How It Works |
+|---|---|
+| **Spatial Troop Flow (`FlowV3`)** | Troops live physically across your territory instead of a global pool. Cut a rival's land bridge and reinforcements stop flowing immediately — local superiority actually matters. |
+| **Seamless Click-to-Rally** | Single-click anywhere inside your territory to fortify a position. Nearby clicks fuse smoothly into a continuous defensive ridge rendered with a crisp **4×4 orthogonal shield grid**. |
+| **Gravity-Pulled Focus (`0%–100%`)** | Dial attack focus continuously from `0%` (even frontline sweep) up to `100%` (gravity-pulled spearhead & two-wing pincers that punch straight through weak points). |
+| **Cut-Off Weakness & 360° Swallow** | Isolated enemy pockets render subtle **45° pale diagonal hatching** relative to your strength. Fully enclose an enemy pocket 360° with enough troops to swallow it whole in one burst. |
+| **100% Client-Side & Bilingual** | 16 curated maps, instant `中 / EN` switching on both the home screen and in-game settings, running entirely inside a local Web Worker with zero backend required. |
 
 ---
 
-## 本地运行与纯静态打包 / Development & Static Build
+## Controls
 
-Requires Node.js 24 (`npm >= 12`).
+| Action | Input |
+|---|---|
+| Expand into open land / Attack neighboring rival | **Left-click** target territory |
+| Rally & fortify defensive line (multi-clicks merge) | **Single-click** your own territory |
+| Adjust next send ratio | **`Shift` + Mouse Wheel** |
+| Adjust attack focus (`20%` per step) | **`Ctrl` + Mouse Wheel** |
+| Pause / Adjust match speed | **`Space`** / **`,` `.`** |
+| Zoom & pan map | **Mouse Wheel** / **Drag** |
+
+---
+
+## Development & Static Build
+
+Requires **Node.js 24** (`npm >= 12`).
 
 ```bash
-# Install exact dependencies / 安装依赖
+# Install dependencies
 npm run inst
 
-# Local dev server (http://localhost:9000/) / 本地开发
+# Local dev server (http://localhost:9000/)
 npm run start:client
 
 # Pure-static production bundle (dist-purefront/, ~74 MB, 575 files, zero backend)
-# 打纯静态发布包（可直接拖入 Cloudflare Pages / Vercel）
+# Ready to deploy directly to Cloudflare Pages / Vercel
 npm run build:purefront
 
 # Build + package POSIX zip for itch.io HTML5 embed (dist-purefront-itch.zip, ~23 MB)
-# 一键打出 itch.io HTML5 直玩 zip 包
 npm run build:itch
 ```
 
-Core spatial-flow engine source lives in [`packages/engine/src/flow/`](packages/engine/src/flow/).
+The rewritten spatial troop-flow combat kernel lives in [`packages/engine/src/flow/`](packages/engine/src/flow/).
 
 ---
 
-## 致谢与协议 / Credits & Licensing
+## Credits & Licensing
 
 - **PureFront** is an **unofficial, independent derivative work** based on [OpenFrontIO](https://github.com/openfrontio/OpenFrontIO) and is not affiliated with or endorsed by OpenFront Inc.
-- **Source Code**: Licensed under **GNU AGPL v3.0** (with upstream Section 7 attribution terms preserved) — see [`LICENSE`](LICENSE) and [`LICENSING.md`](LICENSING.md).
+- **Source Code**: Licensed under **GNU AGPL v3.0** (preserving upstream Section 7 attribution terms) — see [`LICENSE`](LICENSE) and [`LICENSING.md`](LICENSING.md).
 - **Open Assets (`/resources`)**: Licensed under **Creative Commons BY-SA 4.0** — see [`LICENSE-ASSETS`](LICENSE-ASSETS).
 - **Proprietary Assets Excluded**: All upstream `proprietary/` files (OpenFront logos, fonts, and music tracks) have been removed from this repository and are never included in `dist-purefront/` builds.
