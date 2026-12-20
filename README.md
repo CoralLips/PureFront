@@ -14,6 +14,11 @@
 </p>
 
 <p align="center">
+  <a href="https://purefront.thoughtlink.co"><img src="https://img.shields.io/badge/%E2%96%B6%20Play%20Now-purefront.thoughtlink.co-1fa7f0?style=for-the-badge" alt="Play PureFront in Browser" /></a>
+  <a href="https://poqlin.itch.io/purefront"><img src="https://img.shields.io/badge/itch.io-poqlin.itch.io%2Fpurefront-fa5c5c?style=for-the-badge&logo=itchdotio&logoColor=white" alt="Play on itch.io" /></a>
+</p>
+
+<p align="center">
   An unofficial minimalist fork of <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> stripped down to pure territory strategy — no buildings, nukes, or diplomacy menus — powered by a rewritten <strong>spatial troop-flow combat engine</strong> where armies rally, focus, sever supply lines, and swallow encircled pockets like fluid.
 </p>
 

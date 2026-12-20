@@ -14,6 +14,11 @@
 </p>
 
 <p align="center">
+  <a href="https://purefront.thoughtlink.co"><img src="https://img.shields.io/badge/%E2%96%B6%20%E5%9C%A8%E7%BA%BF%E7%9B%B4%E7%8E%A9-purefront.thoughtlink.co-1fa7f0?style=for-the-badge" alt="在线试玩 PureFront" /></a>
+  <a href="https://poqlin.itch.io/purefront"><img src="https://img.shields.io/badge/itch.io-poqlin.itch.io%2Fpurefront-fa5c5c?style=for-the-badge&logo=itchdotio&logoColor=white" alt="itch.io 在线试玩" /></a>
+</p>
+
+<p align="center">
   基于 <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> 深度魔改的非官方极简分支：去掉繁杂建筑、核弹与外交面板，专注纯粹的像素领土博弈，并重写了一套真正的<strong>空间兵力流战斗内核</strong>——让兵力像流体一样连片集结、引力突破、断流围剿与整块吞并。
 </p>
 
