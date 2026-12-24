@@ -22,6 +22,8 @@
   An unofficial minimalist fork of <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> stripped down to pure territory strategy — no buildings, nukes, or diplomacy menus — powered by a rewritten <strong>spatial troop-flow combat engine</strong> where armies rally, focus, sever supply lines, and swallow encircled pockets like fluid.
 </p>
 
+> **Archive Note:** This repository is frozen as the **V1 public prototype archive** of PureFront. Ongoing development has moved to a separate repository; you can always play the latest live build at [purefront.thoughtlink.co](https://purefront.thoughtlink.co).
+
 ---
 
 ## What's Different

@@ -22,6 +22,8 @@
   基于 <a href="https://github.com/openfrontio/OpenFrontIO">OpenFrontIO</a> 深度魔改的非官方极简分支：去掉繁杂建筑、核弹与外交面板，专注纯粹的像素领土博弈，并重写了一套真正的<strong>空间兵力流战斗内核</strong>——让兵力像流体一样连片集结、引力突破、断流围剿与整块吞并。
 </p>
 
+> **归档说明：** 本仓库作为 **PureFront V1 公开原型归档版** 封存，不再推送新代码；最新在线版本请直接访问 [purefront.thoughtlink.co](https://purefront.thoughtlink.co)。
+
 ---
 
 ## 核心玩法改动
